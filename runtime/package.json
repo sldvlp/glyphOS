@@ -1,0 +1,17 @@
+{
+  "name": "glyphos-runtime",
+  "version": "0.4.0",
+  "private": true,
+  "description": "glyphOS host runtime: runs the apps (one tab each) and draws them on the glasses.",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types --no-warnings src/main.ts"
+  },
+  "dependencies": {
+    "@gabrielevierti/glyph": "github:gabrielevierti/glyph"
+  }
+}

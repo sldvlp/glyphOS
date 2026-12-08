@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The network core image is net_core/ (cmake/modules/mcuboot). With network
+# core updates on and no NCS Bluetooth sample selected, NCS would add its
+# empty_net_core sample to the same core instead; the option has no prompt
+# there, so it gets one here and prj.conf turns it off.
+config NCS_SAMPLE_EMPTY_NET_CORE_CHILD_IMAGE
+	bool "Add the NCS empty_net_core sample as the network core child image"
+	depends on SOC_NRF5340_CPUAPP && BOARD_ENABLE_CPUNET
+
+source "Kconfig.zephyr"

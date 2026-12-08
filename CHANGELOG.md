@@ -1,5 +1,259 @@
 # Changelog
 
+## 0.8.2 (2026-12-08)
+
+- **Flow control on the bridge.** An app opening sends a burst of messages;
+  the bridge wrote them as fast as Bluetooth took them, the arm's queue
+  overflowed and pieces of the app went missing (an empty screen after
+  "opening"). The bridge now keeps at most 6 messages on their way to each
+  arm, waiting for the arm's answer to each, and the arm's queue holds 48.
+
+## 0.8.1 (2026-12-08)
+
+- **The two lenses in step, frame by frame.** The master sends when what is
+  on show started, and its clock; the left arm learns the offset between the
+  two clocks and starts every animation, page turn and refresh at the
+  master's moment, with its frames on the master's ticks. Before, the left
+  lens ran one link delay behind.
+- **The screen fades** in (rising into place) and out (sinking), 260 ms,
+  instead of popping on and off with the head.
+- **Apps open on real glasses.** The runtime sent some uploads longer than
+  the glasses take over Bluetooth ("a message was too long"); it now cuts
+  every upload to fit, batched ones too.
+
+## 0.8.0 (2026-12-08)
+
+- **Both lenses tell the same time.** The left lens had its own clock (from
+  its own start, or the host's), a minute apart at times; now it takes the
+  master's, and the minute turns on both at once.
+- **Head-up, calibrated.** In the carousel (hold the touch bar), *Head-up*:
+  look ahead and tap, look up where the dashboard should open and tap. Or
+  from the computer: `scripts/glasses.sh headup` (`reset` for the default).
+  The IMU sits differently in every pair, so a fixed angle was wrong; the
+  calibration is kept across restarts and updates.
+- A screen the head opened goes off after a minute without a touch, even if
+  the head stays up: no screen stuck on.
+- **The apps with one command:** `scripts/apps.sh` starts the Bluetooth
+  bridge and the runtime together (and installs the runtime the first time).
+- **The touch bar after a real power-up.** The controller then starts asleep
+  and slower than after a restart; glyphOS waits for it, resets it again if
+  it does not say it started, and wakes it. `scripts/glasses.sh touch`
+  shows its state and signal live.
+
+## 0.7.3 (2026-12-08)
+
+- **The panel recovers by itself.** It was stuck: the PMIC never cut its
+  power, and with only its rails off the panel was still fed through its
+  pins (chip select idles high). At every start glyphOS now cuts the rails
+  with the four pins low, longer if the panel does not answer.
+- If it still does not answer, the arm restarts cold by itself (3 s of the
+  PMIC's hibernate) as soon as it leaves the case: the manual
+  `scripts/glasses.sh off` should not be needed any more.
+
+## 0.7.2 (2026-12-08)
+
+- `scripts/glasses.sh off` switches an arm off completely (the PMIC's ship
+  mode): every rail goes to 0 V and the PMIC starts over, which a restart of
+  the chip never does. The arm comes back when it goes in the case. It does
+  not work while the arm charges.
+
+## 0.7.1 (2026-12-08)
+
+- The panel's rails are switched off for 300 ms before they are switched on:
+  the PMIC keeps them on across a restart of the chip, so the panel had not
+  been powered up from scratch since Even's firmware, and one left in a bad
+  state stayed in it.
+
+## 0.7.0 (2026-12-08)
+
+- **The panel's pins are the application core's.** The nRF5340 DK board file
+  this build starts from forwards P0.10 and P0.11 to the network core (its
+  UART). On the G1 they are the panel's MISO and CS: with them taken, the
+  panel was never selected, read as 0x0000 and stayed dark, however it was
+  driven. Even's firmware forwards only P1.01 and P1.00; so does glyphOS now.
+  The emulator does not model which core owns a pin, so it never showed.
+
+## 0.6.9 (2026-12-08)
+
+- The -2 V line is reported as what the pin drives (its OUT bit) and how it is
+  configured: 0.6.8 read it as an input, which says 0 for an output pin.
+
+## 0.6.8 (2026-12-08)
+
+- After powering the panel up, the log says what the PMIC reports: the load
+  switch and BUCK2 registers and status, and the -2 V line. The panel answers
+  0x0000 however it is driven (0.6.7): is it powered?
+
+## 0.6.7 (2026-12-08)
+
+The panel still answered 0x0000 at every speed and mode (0.6.6), while the left
+arm's touch bar now works. The panel is now driven exactly as Even's firmware
+drives it: SPIM4 through nrfx, not Zephyr's SPI driver (32 MHz, mode 0, RX
+delay 2, SS duration 2, the SS pin driven by nrfx, high drive set by nrfx).
+
+## 0.6.6 (2026-12-08)
+
+- **The panel's SPI pins at high drive** (H0H1), as nrfx sets them for SPIM4 at
+  32 MHz in Even's firmware; Zephyr's pin control left them at standard drive,
+  too weak for 32 MHz. The panel's ID still read 0x0000 in both modes.
+- The panel is probed at 32 and 8 MHz, modes 0 and 3; the log says which answers.
+- The IMU/microphone rail (LDSW2) is powered on both arms, as Even's firmware
+  does: the left arm's touch bar is on that I2C bus. A touch bar that did not
+  come up is no longer polled (the left arm's log was full of I2C errors).
+
+## 0.6.5 (2026-12-08)
+
+From the real glasses (0.6.4): screens drawn, frames counted, nothing on the lens.
+Compared with Even's own panel code (the reconstruction):
+
+- **SPI mode 0** for the panel, as Even's firmware sets SPIM4 up (it was mode
+  3). If the panel does not answer its ID (0x4010) in mode 0, mode 3 is tried;
+  the log says which answered.
+- **The luminance register is set**, with the display off and on again around
+  it, as Even's firmware does after bringing the panel up. It never was: the
+  panel's luminance stayed at its reset value.
+- The touch bar is given up to two seconds to answer.
+
+## 0.6.4 (2026-12-08)
+
+First readings from real glasses (0.6.3): the link and the IMU work; the panel
+answers its ID as 0x0000 and the touch bar does not answer at power-up.
+
+- The panel no longer counts as failed when its ID reads 0x0000 (on the G1 it
+  may not be wired for reading): the splash and the screens go to it.
+- The touch bar: asked for its ID for up to half a second after power-up; if
+  it never answers, the I2C devices that do are logged. An unknown chip ID is
+  a warning. Its ID is in the diagnostics.
+- The diagnostics carry the tilt in full degrees (it was clipped at -127).
+
+## 0.6.3 (2026-12-08)
+
+- **Fix**: the glyphOS link's messages were handled on Bluetooth's receive
+  thread, whose stack is small (1.2 KB): a hello (which can draw a whole screen)
+  or a diagnostics request overran it. They are now copied and handled on the
+  display server's thread. The receive thread's stack is 2 KB as well.
+- **Diagnostics and log over SMP** too (group 64, firmware/src/smp_diag.c): the
+  channel updates use, so `scripts/glasses.sh info` and `log` work whenever
+  `scripts/ota.sh` does. `info` then checks the glyphOS link on its own.
+
+## 0.6.2 (2026-12-08)
+
+- **Looking into real glasses**: `scripts/glasses.sh info | log | wake | sleep |
+  tap | double | hold | display | bridge` (tools/glasses.py), over the glyphOS
+  link. Each arm says how it came up (panel and its ID, touch bar, IMU and the
+  tilt it reads, screen, frames drawn, gestures seen) and sends its log, kept
+  in RAM (firmware/src/debug.c). `bridge` puts the runtime's apps on the glasses.
+- The display server starts even if the panel did not answer, so the arm can
+  still be looked into and updated; `glasses.sh display` tries the panel again.
+- Link v2: 0x10-0x14 for this, answered by either arm (0x90, 0x91).
+
+## 0.6.1 (2026-12-08)
+
+- **Status's dials go round**: once the page has arrived, the lit ticks come
+  on one by one, clockwise, at an even pace, and stop at the value. While the
+  page slides in, the dial is dim; nothing fills up and snaps back.
+- **`scripts/ota.sh` does the first install**: from Even's firmware (bind mode:
+  in the case, lid open), with the Even app's heartbeat so the arm keeps the
+  link, a question before replacing Even's firmware, and a wait for the arm to
+  come back as glyphOS. README, Real glasses: the steps, one arm at a time.
+  It reads Even's update zips too (their manifest is in a folder).
+- Images are signed as version 0.0.0+0, as Even's are (was 1.6.6+0): no
+  version check can refuse glyphOS, or Even's firmware put back afterwards.
+
+## 0.6.0 (2026-12-08)
+
+- **Home has a Dashboard**: the time, big; the next event from your calendar;
+  the latest notification and how many; a ticker of stocks and news that
+  scrolls by. Then Status and About. Tap / double tap move between them.
+- **Apps back in the carousel** (long press), with two letters on each tile.
+- **Status's dials fill clockwise**, tick by tick, up to their value (the left
+  half from the bottom up, then the right half from the top down).
+- **Link v2 DASH** (0x05): the Dashboard's lines, per section, from the host.
+- **The runtime gathers the Dashboard's data**: calendar (iCalendar links),
+  stocks (Yahoo Finance), news (RSS), notifications (`ui.notify` and
+  `POST 127.0.0.1:8343/notify`). `runtime/config.json` (not in git).
+- **Apps that do something**: Timer, Notes, Weather, Music (Spotify / Music on
+  the Mac), next to Mac and Hello.
+- Text goes to the glasses a character at a time, each kept there: a timer or a
+  new slide costs a few bytes. Resource ids are used again once evicted, so an
+  app can redraw all day. The glasses keep 256 resources; an app 64 KB; Home's
+  memory is given back while an app is on show; the system heap is 192 KB.
+- Both lenses show the same, pixel for pixel (compared in glyphsim).
+
+## 0.5.0 (2026-12-08)
+
+- **One row of tabs.** Status, About, then every app; tap goes to the next tab,
+  double tap back, round and round. No carousel. Each tab slides in the way you
+  moved, apps' screens too (the runtime slides an app's first screen in, and
+  draws the same page indicator). In an app the long press is the app's; on
+  Status and About it turns the screen off.
+- **Both lenses always the same.** No more Left/Right on screen; the left lens
+  shows the right arm's numbers (sent with its view over the arms' link,
+  packet version 3), refreshed when the right lens refreshes.
+- **Status**, Status and System together: three animated dials (battery, free
+  memory, frame time against 17 ms) that fill as the page comes in, and uptime,
+  the link and its messages. Refreshed every second. Clock and Motion are gone;
+  the time is in the top bar of every screen.
+- **New look**: one grid, a top bar (dot, name in small capitals, time,
+  battery), labels in small capitals, a thin page indicator. Two new fonts,
+  `small` and `clock`, for the firmware and for apps (`screen.header()`).
+- **Apps in the emulator too.** The runtime reaches every pair of glasses it
+  finds: glyphsim over TCP, and the emulator through its virtual phones, over
+  the firmware's real Bluetooth link. Each pair gets its own copy of the apps.
+  Uploads are cut below the firmware's 2048-byte message limit.
+- The glyphOS link now lives on the **Nordic UART Service** (6e400001-...).
+- 60 frames a second at most (was 90).
+
+## 0.4.0 (2026-12-08)
+
+- **Apps as tabs.** The glasses are a screen; apps run on a host (your
+  computer now, the phone later) and draw on the lens. `shell/system.c` is the
+  system: Home (the shell), the app tabs, the carousel, and what every input
+  does. The firmware and glyphsim run the same code.
+- **Link v2** (`shell/link_v2.h`): HELLO, TABS, TIME, SELECT and Glyph CFW's
+  draw messages from the host; HELLO, TAB, INPUT and HEAD from the glasses. Over
+  Bluetooth in the firmware (events as `0xA8` notifications, right arm only),
+  over TCP (port 8342) in glyphsim.
+- **The runtime** (`runtime/`): runs `apps/*/app.ts` on a computer with Node
+  22.6+, draws with Glyph CFW, reloads an app when it is saved. Two apps:
+  **Hello** and **Mac**. `scripts/run.sh` starts them.
+- **Gestures**: long press opens the carousel (tap next, double tap back, long
+  press open; the last item turns the screen off). Any gesture turns the screen
+  on; a screen a gesture turned on goes off by itself after 30 s.
+- **OTA updater**: `scripts/ota.sh list | flash | reset`. Both arms one after the
+  other, skipped if already on that build, application core only unless
+  `--net-core`.
+- The arms' link carries the whole view (screen, tab, page, carousel), version 2
+  of its packet: flash both arms with 0.4.0.
+- Known: an app's tab on the left lens shows what the host draws for it only if
+  the host is connected to that arm too.
+
+## 0.3.0 (2026-12-08)
+
+- glyphOS is its own firmware: written from scratch on nRF Connect SDK 2.5.1 in
+  `firmware/` (board and power, JBD013 display, AW93203 touch bar, LSM6DSO head
+  tracking, Bluetooth with SMP updates and the glyphOS link service). No code of
+  the reconstructed G1 firmware, which is no longer needed.
+- `docs/hardware.md`: the G1's hardware, as facts.
+- Fonts of its own: Inter, generated by `tools/mkfont.py`.
+- `scripts/setup.sh` fetches only the simulator; `scripts/build.sh` builds
+  `firmware/` into `out/`.
+- The network core is the reconstructed G1 one (`firmware/net_core/`, personal
+  use only): it is what runs on the glasses, so the application talks to it as
+  Even's does (role and pairing from the external flash, Bluetooth on the
+  standard HCI endpoint, the ESB link between the arms).
+- Both arms together: the master sends the shell's state to the slave over ESB
+  every 250 ms and on every change; the slave's taps go to the master.
+- Touch bar gestures (`shell/gesture.c`, shared by the firmware and glyphsim):
+  tap, double tap, long press. The server also reads the bar's interrupt line
+  itself, so no event is lost if an interrupt is.
+- New splash: only the name and the version, Glyph-style motion.
+- glyphsim (`make sim`): both lenses in real time in a browser, from the same
+  drawing code.
+- `scripts/run.sh`: glyphsim and the emulator on one page, with one command;
+  the controls at the top drive both.
+- Known: the clock starts at 00:00 until a phone sets it.
+
 ## 0.2.2 (2026-12-08)
 
 - The display server's stack is 8 KB, taken from the system heap when the dashboard first

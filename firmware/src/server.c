@@ -1,0 +1,725 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "server.h"
+
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/sys_heap.h>
+
+#include "board.h"
+#include "buffers.h"
+#include "debug.h"
+#include "display.h"
+#include "fonts.h"
+#include "gx_list.h"
+#include "gesture.h"
+#include "headcal.h"
+#include "imu.h"
+#include "lens.h"
+#include "link.h"
+#include "radio.h"
+#include "shell.h"
+#include "splash.h"
+#include "system.h"
+#include "link_v2.h"
+#include "touch.h"
+#include "version.h"
+
+LOG_MODULE_REGISTER(server, LOG_LEVEL_INF);
+
+/* Looking up opens the shell, looking down closes it. Degrees, with some hysteresis. */
+#define TILT_UP 62
+#define TILT_DOWN 50
+#define TILT_UP_MS 150
+#define TILT_DOWN_MS 300
+#define TILT_POLL_MS 40
+#define IDLE_POLL_MS 20 /* the touch bar and gestures, while nothing moves */
+#define IDLE_CLOSE_MS 30000 /* a screen woken by a gesture goes off by itself */
+#define HEAD_OPEN_MAX_MS 60000 /* one the head opened, after a minute without a touch */
+#define CAL_UP_PCT 80
+#define CAL_DOWN_PCT 55
+#define SPLASH_MAX_MS 6000
+
+enum { EV_TOUCH = 1, EV_HOST, EV_FOLLOW, EV_SLAVE_GESTURE };
+K_MSGQ_DEFINE(events, sizeof(uint8_t), 16, 1);
+
+static uint8_t fb[DISPLAY_STRIDE * DISPLAY_H]; /* the canvas, 640 x 200 */
+static uint32_t sums[DISPLAY_H];               /* a checksum per row: only changed rows are sent */
+static K_MUTEX_DEFINE(lock);                   /* the system, between the link and the server */
+
+static struct gsys gs;                 /* what is on the lens, and why (shell/system.h) */
+static struct lens_state published;    /* master: what the slave was last told */
+static struct lens_state followed;     /* slave: the master's latest view */
+static K_MUTEX_DEFINE(follow_lock);
+static bool head_up;
+static int64_t head_since;
+static int64_t last_input;
+/* For the diagnostics (debug_message): how the arm came up, and what it has seen. */
+static int touch_err = -EAGAIN, imu_err = -EAGAIN;
+static int last_tilt = 127; /* degrees; 127: never read */
+static uint16_t touch_events, gesture_count;
+static uint32_t stat_frames, stat_frame_us, link_messages;
+
+/* ── memory: the system heap ───────────────────────────────────────────── */
+
+void *gx_alloc(size_t size) { return k_malloc(size); }
+void gx_free(void *p) { k_free(p); }
+
+extern struct k_heap _system_heap;
+static int32_t heap_free(void)
+{
+	struct sys_memory_stats st;
+	return sys_heap_runtime_stats_get(&_system_heap.heap, &st) == 0 ? (int32_t)st.free_bytes : -1;
+}
+
+static int32_t heap_size(void)
+{
+	struct sys_memory_stats st;
+	return sys_heap_runtime_stats_get(&_system_heap.heap, &st) == 0
+		       ? (int32_t)(st.free_bytes + st.allocated_bytes)
+		       : -1;
+}
+
+/* ── the panel ─────────────────────────────────────────────────────────── */
+
+static uint32_t row_sum(const uint8_t *row)
+{
+	uint32_t h = 2166136261u;
+	for (int i = 0; i < DISPLAY_STRIDE; i++) {
+		h = (h ^ row[i]) * 16777619u;
+	}
+	return h;
+}
+
+/* Sends the rows of fb that changed since the last frame. */
+static void push(uint32_t c0)
+{
+	int first = -1, last = -1;
+	for (int y = 0; y < DISPLAY_H; y++) {
+		uint32_t h = row_sum(fb + y * DISPLAY_STRIDE);
+		if (h != sums[y]) {
+			sums[y] = h;
+			first = first < 0 ? y : first;
+			last = y;
+		}
+	}
+	if (first >= 0) {
+		display_rows(fb, first, last);
+	}
+	stat_frame_us = (stat_frame_us * 7 + k_cyc_to_us_floor32(k_cycle_get_32() - c0)) / 8;
+	stat_frames++;
+}
+
+/* ── what the shell asks of the glasses ────────────────────────────────── */
+
+/*
+ * Both lenses show the same: the slave's Status shows the master's numbers,
+ * which come with the master's view over the arms' link (lens.c).
+ */
+static struct lens_numbers master_numbers;
+static struct glyphos_stats shown = {.heap_free = -1, .libc_free = -1, .heap_size = -1};
+static bool have_master_numbers;
+
+static uint32_t clock_base; /* seconds since 1970 at uptime 0; 0 until a host sets it */
+static uint32_t sys_now(void) { return clock_base + (uint32_t)(k_uptime_get() / 1000); }
+static bool from_master(void) { return !board_is_right() && have_master_numbers; }
+static int sys_battery(void)
+{
+	if (from_master()) {
+		return master_numbers.battery == 255 ? -1 : master_numbers.battery;
+	}
+	return board_battery_percent();
+}
+static bool sys_phone(void) { return from_master() ? master_numbers.link != 0 : radio_connected(); }
+static bool sys_right(void) { return board_is_right(); }
+static void sys_stats(struct glyphos_stats *st)
+{
+	st->libc_free = -1;
+	if (from_master()) {
+		const struct lens_numbers *n = &master_numbers;
+		st->uptime_s = n->uptime_s;
+		st->frames = n->frames;
+		st->frame_us = (uint32_t)n->frame_us10 * 10;
+		st->heap_free = (int32_t)n->heap_free_kb * 1024;
+		st->heap_size = (int32_t)n->heap_size_kb * 1024;
+		st->link_messages = n->messages;
+		return;
+	}
+	st->uptime_s = (uint32_t)(k_uptime_get() / 1000);
+	st->frames = stat_frames;
+	st->frame_us = stat_frame_us;
+	st->heap_free = heap_free();
+	st->heap_size = heap_size();
+	st->link_messages = link_messages;
+	shown = *st; /* what Status shows now: what the slave is told to show */
+}
+
+static const struct glyphos_sys sys = {
+	.now = sys_now,
+	.battery = sys_battery,
+	.phone = sys_phone,
+	.is_right = sys_right,
+	.text = &glyphos_font_text,
+	.digits = &glyphos_font_digits,
+	.stats = sys_stats,
+};
+
+/* ── the system's ports: the host, the clock ───────────────────────────── */
+
+/* Glasses -> host: one link v2 message per notification, [0xA8] [message] (link.h). */
+static void to_host(void *user, const uint8_t *msg, size_t len)
+{
+	ARG_UNUSED(user);
+	uint8_t p[64];
+	if (len + 1 > sizeof p) {
+		return;
+	}
+	p[0] = GLYPHOS_LINK_EVENT;
+	memcpy(p + 1, msg, len);
+	radio_link_send(p, (uint16_t)(len + 1));
+}
+
+static void set_time(void *user, uint32_t local_epoch)
+{
+	ARG_UNUSED(user);
+	if (from_master()) {
+		return; /* the left lens tells the master's time, not its own */
+	}
+	clock_base = local_epoch - (uint32_t)(k_uptime_get() / 1000);
+}
+
+static bool port_calibrate(void *user, int step)
+{
+	ARG_UNUSED(user);
+	return board_is_right() ? headcal_record(step) : true; /* the master's IMU decides */
+}
+
+/* Master: tell the slave what is on show, when it changed (lens.c repeats it). */
+static void publish(void)
+{
+	if (!board_is_right()) {
+		return;
+	}
+	struct glyphos_stats n = shown; /* the numbers on show, not newer ones */
+	int pct = board_battery_percent();
+	struct lens_state st;
+	memset(&st, 0, sizeof st); /* padding too: the states are compared whole */
+	st.view = gsys_view(&gs);
+	st.numbers = (struct lens_numbers){.battery = pct < 0 ? 255 : (uint8_t)pct,
+			    .link = radio_connected(),
+			    .heap_free_kb = (uint16_t)(n.heap_free < 0 ? 0 : n.heap_free / 1024),
+			    .heap_size_kb = (uint16_t)(n.heap_size < 0 ? 0 : n.heap_size / 1024),
+			    .frame_us10 = (uint16_t)(n.frame_us / 10),
+			    .messages = (uint16_t)n.link_messages,
+			    .uptime_s = n.uptime_s,
+			    .frames = n.frames,
+			    .clock_min = sys_now() / 60};
+	if (memcmp(&st, &published, sizeof st) != 0) {
+		published = st;
+		lens_publish(&st);
+	}
+}
+
+/* ── inputs ────────────────────────────────────────────────────────────── */
+
+/* Master: a gesture, on either arm's touch bar. */
+static void act(enum gesture g)
+{
+	last_input = k_uptime_get();
+	gsys_gesture(&gs, g, last_input);
+	publish();
+}
+
+static void gesture(enum gesture g)
+{
+	if (g == GESTURE_NONE) {
+		return;
+	}
+	gesture_count++;
+	LOG_INF("%s on the %s arm", gesture_name(g), board_is_right() ? "right" : "left");
+	if (board_is_right()) {
+		act(g);
+	} else {
+		lens_gesture(g); /* the master decides, for both */
+	}
+}
+
+/* Slave: show what the master shows. */
+static void follow(void)
+{
+	k_mutex_lock(&follow_lock, K_FOREVER);
+	struct lens_state st = followed;
+	k_mutex_unlock(&follow_lock);
+	if (!have_master_numbers || st.numbers.clock_min != master_numbers.clock_min) {
+		/* The master's clock, from the start of its minute: both lenses turn the minute together. */
+		clock_base = st.numbers.clock_min * 60 - (uint32_t)(k_uptime_get() / 1000);
+	}
+	master_numbers = st.numbers; /* before the view: a refresh shows them */
+	have_master_numbers = true;
+	st.view.at = lens_master_to_local(st.view.at); /* the master's moment, on our clock */
+	gsys_follow(&gs, &st.view, k_uptime_get());
+}
+
+static void on_follow(const struct lens_state *st)
+{
+	k_mutex_lock(&follow_lock, K_FOREVER);
+	followed = *st;
+	k_mutex_unlock(&follow_lock);
+	uint8_t ev = EV_FOLLOW;
+	k_msgq_put(&events, &ev, K_NO_WAIT);
+}
+
+static atomic_t slave_gestures[4];
+static void on_slave_gesture(enum gesture g)
+{
+	atomic_inc(&slave_gestures[g & 3]);
+	uint8_t ev = EV_SLAVE_GESTURE;
+	k_msgq_put(&events, &ev, K_NO_WAIT);
+}
+
+static void touch_irq(void)
+{
+	uint8_t ev = EV_TOUCH;
+	k_msgq_put(&events, &ev, K_NO_WAIT);
+}
+
+static struct gesture_state bar;
+
+static void handle_touch(void)
+{
+	enum touch_event e = touch_read();
+	if (e != TOUCH_NONE) {
+		touch_events++;
+		gesture(gesture_touch(&bar, e == TOUCH_DOWN, k_uptime_get()));
+	}
+}
+
+static int64_t tilt_at, tilt_since;
+
+static void poll_head(void)
+{
+	if (!board_is_right()) {
+		return; /* the master's IMU decides, for both */
+	}
+	int64_t now = k_uptime_get();
+	if (now - tilt_at < TILT_POLL_MS) {
+		return;
+	}
+	tilt_at = now;
+	int deg;
+	bool up;
+	if (headcal_valid()) {
+		float g[3];
+		if (imu_gravity(g)) {
+			return;
+		}
+		int pct = headcal_progress(g);
+		deg = pct; /* in the diagnostics: % of the way to the calibrated angle */
+		up = head_up ? pct > CAL_DOWN_PCT : pct >= CAL_UP_PCT;
+	} else {
+		if (imu_tilt(&deg)) {
+			return;
+		}
+		up = head_up ? deg > TILT_DOWN : deg >= TILT_UP;
+	}
+	last_tilt = deg;
+	if (up == head_up) {
+		tilt_since = now;
+		return;
+	}
+	if (now - tilt_since < (up ? TILT_UP_MS : TILT_DOWN_MS)) {
+		return;
+	}
+	if (gsys_calibrating(&gs)) {
+		head_up = up; /* the screen stays while calibrating */
+		return;
+	}
+	head_up = up;
+	head_since = now;
+	LOG_INF("head %s (%d%s), system heap %d bytes free", up ? "up" : "down", deg,
+		headcal_valid() ? "% of the calibrated angle" : " degrees", heap_free());
+	k_mutex_lock(&lock, K_FOREVER);
+	gsys_head(&gs, up, now);
+	publish();
+	k_mutex_unlock(&lock);
+}
+
+/* ── the link: one link v2 message from the host (link.c) ──────────────── */
+
+/* ── diagnostics over the link (scripts/glasses.sh), from either arm ───────── */
+
+/* An answer from this arm, whichever it is: [0xA8] [message]. */
+static void reply(const uint8_t *msg, size_t len)
+{
+	uint8_t p[200];
+	if (len + 1 > sizeof p) {
+		return;
+	}
+	p[0] = GLYPHOS_LINK_EVENT;
+	memcpy(p + 1, msg, len);
+	radio_link_send(p, (uint16_t)(len + 1));
+}
+
+static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void put32(uint8_t *p, uint32_t v) { put16(p, v); put16(p + 2, v >> 16); }
+
+/* The DIAG bytes (link_v2.h, 0x90 first), for the link and for SMP (smp_diag.c). */
+size_t server_diag(uint8_t *d, size_t cap)
+{
+	uint16_t id = 0;
+	int derr = display_status(&id);
+	struct glyphos_stats st = shown;
+	sys_stats(&st);
+	int pct = board_battery_percent();
+	if (cap < 32) {
+		return 0;
+	}
+	memset(d, 0, cap);
+	d[0] = L2_DIAG_REPLY;
+	d[1] = board_is_right();
+	d[2] = (uint8_t)(int8_t)derr;
+	put16(d + 3, id);
+	d[5] = (uint8_t)(int8_t)touch_err;
+	d[6] = (uint8_t)(int8_t)imu_err;
+	d[7] = (uint8_t)(int8_t)(last_tilt > 127 ? 127 : last_tilt < -127 ? -127 : last_tilt);
+	d[8] = head_up;
+	struct gsys_view v = gsys_view(&gs);
+	d[9] = v.on;
+	d[10] = v.tab;
+	d[11] = v.page;
+	put32(d + 12, (uint32_t)(k_uptime_get() / 1000));
+	put32(d + 16, stat_frames);
+	put16(d + 20, touch_events);
+	put16(d + 22, gesture_count);
+	put16(d + 24, (uint32_t)(heap_free() < 0 ? 0 : heap_free() / 1024));
+	d[26] = pct < 0 ? 255 : (uint8_t)pct;
+	put16(d + 27, link_messages);
+	/* Since 0.6.4: the tilt in full, and the touch bar's chip ID; then the version. */
+	put16(d + 29, (uint16_t)(int16_t)(last_tilt == 127 ? INT16_MIN : last_tilt));
+	put32(d + 31, touch_chip_id());
+	size_t n = 35;
+	for (const char *ver = GLYPHOS_VERSION; *ver && n < cap; ver++) {
+		d[n++] = (uint8_t)*ver;
+	}
+	return n;
+}
+
+static void send_diag(void)
+{
+	uint8_t d[64];
+	reply(d, server_diag(d, sizeof d));
+}
+
+/* True if `msg` was a diagnostics message (handled here, not by the system). */
+static bool debug_message(const uint8_t *msg, uint32_t len)
+{
+	switch (msg[0]) {
+	case L2_DIAG:
+		send_diag();
+		return true;
+	case L2_WAKE:
+		if (len >= 2) {
+			k_mutex_lock(&lock, K_FOREVER);
+			last_input = k_uptime_get();
+			gsys_head(&gs, msg[1] != 0, last_input);
+			publish();
+			k_mutex_unlock(&lock);
+		}
+		return true;
+	case L2_GESTURE:
+		if (len >= 2 && msg[1] >= GESTURE_TAP && msg[1] <= GESTURE_LONG_PRESS) {
+			k_mutex_lock(&lock, K_FOREVER);
+			gesture((enum gesture)msg[1]);
+			k_mutex_unlock(&lock);
+		}
+		return true;
+	case L2_LOG: {
+		uint32_t from = len >= 5 ? (uint32_t)msg[1] | (uint32_t)msg[2] << 8 | (uint32_t)msg[3] << 16 |
+						   (uint32_t)msg[4] << 24
+					 : 0;
+		uint8_t r[9 + 150] = {L2_LOG_REPLY};
+		uint32_t at, total;
+		size_t n = debug_log_read(from, r + 9, 150, &at, &total);
+		put32(r + 1, at);
+		put32(r + 5, total);
+		reply(r, 9 + n);
+		return true;
+	}
+	case L2_DISPLAY_RETRY:
+		k_mutex_lock(&lock, K_FOREVER);
+		display_init();
+		memset(sums, 0xff, sizeof sums);
+		k_mutex_unlock(&lock);
+		send_diag();
+		return true;
+	case L2_HEADUP: {
+		uint8_t step = len >= 2 ? msg[1] : 3;
+		bool ok = true;
+		if (step <= 1) {
+			ok = board_is_right() && headcal_record(step);
+		} else if (step == 2) {
+			headcal_clear();
+		}
+		int span = headcal_span();
+		uint8_t r[7] = {L2_HEADUP_REPLY, ok, headcal_valid(), (uint8_t)span, (uint8_t)(span >> 8),
+				(uint8_t)last_tilt, (uint8_t)((uint16_t)(int16_t)last_tilt >> 8)};
+		reply(r, sizeof r);
+		return true;
+	}
+	case L2_TOUCH: {
+		struct touch_probe t = {0};
+		bool present = !touch_err && touch_probe(&t) == 0;
+		uint8_t r[17] = {L2_TOUCH_REPLY, present, t.line};
+		memcpy(r + 3, &t.mode, 4);
+		memcpy(r + 7, &t.signal, 4);
+		memcpy(r + 11, &t.firmware, 4);
+		r[15] = (uint8_t)touch_events;
+		r[16] = (uint8_t)(touch_events >> 8);
+		reply(r, sizeof r);
+		return true;
+	}
+	case L2_POWER_OFF:
+		if (len >= 4 && msg[1] == 'O' && msg[2] == 'F' && msg[3] == 'F') {
+			LOG_WRN("power off: ship mode, back when the arm goes in the case");
+			k_msleep(300); /* the write's acknowledgement goes out first */
+			int err = board_ship_mode();
+			k_msleep(500);
+			/* Still here: VBUS is there (charging), or the PMIC said no. */
+			LOG_ERR("ship mode did not happen (%d): take the arm out of the case", err);
+			k_mutex_lock(&lock, K_FOREVER);
+			display_init();
+			memset(sums, 0xff, sizeof sums);
+			k_mutex_unlock(&lock);
+		}
+		return true;
+	default:
+		return false;
+	}
+}
+
+/*
+ * A message from the host arrives on Bluetooth's receive thread, whose stack
+ * is small: it is copied and handed to the server's thread, which has room to
+ * draw (a hello can draw a whole screen). The link says "applied" once it is
+ * queued; a message the system refuses is logged.
+ */
+struct link_item {
+	uint8_t *msg;
+	uint32_t len;
+};
+K_MSGQ_DEFINE(link_q, sizeof(struct link_item), 48, 4);
+
+int glyphos_link_message(const uint8_t *msg, uint32_t len)
+{
+	if (!len) {
+		return -1;
+	}
+	struct link_item it = {.msg = k_malloc(len), .len = len};
+	if (!it.msg) {
+		LOG_ERR("link: no memory for a message of %u bytes", len);
+		return -1;
+	}
+	memcpy(it.msg, msg, len);
+	if (k_msgq_put(&link_q, &it, K_NO_WAIT)) {
+		k_free(it.msg);
+		LOG_ERR("link: too many messages waiting");
+		return -1;
+	}
+	uint8_t ev = EV_HOST;
+	k_msgq_put(&events, &ev, K_NO_WAIT);
+	return 0;
+}
+
+/* On the server's thread: the messages that came in. */
+static void host_messages(void)
+{
+	struct link_item it;
+	while (k_msgq_get(&link_q, &it, K_NO_WAIT) == 0) {
+		if (!debug_message(it.msg, it.len)) {
+			k_mutex_lock(&lock, K_FOREVER);
+			bool ok = gsys_host_message(&gs, it.msg, it.len, k_uptime_get());
+			link_messages++;
+			publish();
+			k_mutex_unlock(&lock);
+			if (!ok) {
+				LOG_WRN("host message %u (%u bytes) refused", it.msg[0], it.len);
+			}
+		}
+		k_free(it.msg);
+	}
+}
+
+void glyphos_link_reply(const uint8_t *reply, uint32_t len)
+{
+	radio_link_send(reply, (uint16_t)len);
+}
+
+/*
+ * A panel that does not answer even after its rails were cycled needs a real
+ * power cut. That can only happen off power, so: when the arm leaves the case
+ * (VBUS goes away) with the panel silent, a cold restart of the whole arm
+ * (3 s of hibernate). Only on that edge, never at start: an arm that woke
+ * from it and still has a silent panel does not loop.
+ */
+static void panel_rescue(void)
+{
+	static int64_t next;
+	static int was_on_power = -1;
+	int64_t now = k_uptime_get();
+	if (now < next) {
+		return;
+	}
+	next = now + 1000;
+	int on_power = board_vbus_present();
+	if (on_power < 0) {
+		return;
+	}
+	bool left_case = was_on_power == 1 && on_power == 0;
+	was_on_power = on_power;
+	if (left_case && !display_answers()) {
+		LOG_WRN("panel silent and the arm left the case: everything off for 3 s, then a cold start");
+		k_msleep(200);
+		int err = board_power_cycle(3000);
+		k_msleep(500);
+		LOG_ERR("cold restart did not happen (%d)", err);
+		k_mutex_lock(&lock, K_FOREVER);
+		display_init();
+		memset(sums, 0xff, sizeof sums);
+		k_mutex_unlock(&lock);
+	}
+}
+
+/* ── the thread ────────────────────────────────────────────────────────── */
+
+static void splash(void)
+{
+	uint16_t id;
+	if (display_status(&id)) {
+		LOG_ERR("no splash: the panel did not come up (%d, ID 0x%04x)", display_status(&id), id);
+		return;
+	}
+	struct gx_ctx *c = k_calloc(1, sizeof *c);
+	glyphos_list_buf = k_malloc(GLYPHOS_LIST_CAP);
+	if (c && glyphos_list_buf) {
+		gx_init(c, DISPLAY_W, DISPLAY_H, NULL, 48 * 1024);
+		c->lens = board_is_right() ? 1 : 0;
+		memset(sums, 0xff, sizeof sums);
+		if (glyphos_splash_present(c) == 0) {
+			int64_t start = k_uptime_get();
+			uint32_t frames = 0;
+			bool moving = true;
+			while (moving && k_uptime_get() - start < SPLASH_MAX_MS) {
+				uint32_t c0 = k_cycle_get_32();
+				moving = gx_frame(c, (double)(k_uptime_get() - start), fb) && !c->refused;
+				push(c0);
+				frames++;
+				k_msleep(GX_FRAME_MS);
+			}
+			LOG_INF("splash: %u frames in %lld ms", frames, k_uptime_get() - start);
+		}
+		gx_reset(c);
+	}
+	k_free(c);
+	k_free(glyphos_list_buf);
+	glyphos_list_buf = NULL;
+	memset(fb, 0, sizeof fb);
+	memset(sums, 0xff, sizeof sums);
+	display_clear();
+}
+
+static void run(void *a, void *b, void *c)
+{
+	splash();
+	/* The IMU and microphone rail: Even's firmware powers it on both arms; the I2C bus with the touch bar needs it. */
+	board_imu_power(true);
+	k_msleep(5);
+	touch_err = touch_init(touch_irq);
+	if (touch_err) {
+		LOG_WRN("no touch bar: %d", touch_err);
+	}
+	imu_err = board_is_right() ? imu_init() : -ENOTSUP;
+	if (board_is_right() && imu_err) {
+		LOG_WRN("no IMU: %d", imu_err);
+	}
+	if (board_is_right()) {
+		headcal_load();
+	}
+	lens_init(on_follow, on_slave_gesture);
+
+	for (;;) {
+		uint8_t ev;
+		panel_rescue();
+		/* Frames on the master's ticks, on both arms: the two lenses change together. */
+		k_timeout_t wait = gsys_animating(&gs)
+					   ? K_MSEC(GX_FRAME_MS - (int)(lens_shared_now() % GX_FRAME_MS))
+					   : K_MSEC(IDLE_POLL_MS);
+		while (k_msgq_get(&events, &ev, wait) == 0) {
+			wait = K_NO_WAIT;
+			k_mutex_lock(&lock, K_FOREVER);
+			if (ev == EV_TOUCH) {
+				if (!touch_err) {
+					handle_touch();
+				}
+			} else if (ev == EV_HOST) {
+				k_mutex_unlock(&lock);
+				host_messages(); /* takes the lock itself */
+				k_mutex_lock(&lock, K_FOREVER);
+			} else if (ev == EV_FOLLOW) {
+				follow();
+			} else if (ev == EV_SLAVE_GESTURE) {
+				for (int g = GESTURE_TAP; g <= GESTURE_LONG_PRESS; g++) {
+					for (atomic_val_t n = atomic_set(&slave_gestures[g], 0); n > 0; n--) {
+						LOG_INF("%s on the left arm", gesture_name((enum gesture)g));
+						act((enum gesture)g);
+					}
+				}
+			}
+			k_mutex_unlock(&lock);
+		}
+		poll_head();
+
+		k_mutex_lock(&lock, K_FOREVER);
+		/* The touch bar's line, looked at directly too: no event is lost if an interrupt is. */
+		if (!touch_err && touch_pending()) {
+			handle_touch();
+		}
+		gesture(gesture_tick(&bar, k_uptime_get()));
+		int64_t now = k_uptime_get();
+		/* A screen a gesture woke goes off by itself; one the head opened stays until it goes down. */
+		if (board_is_right() && gs.v.on && !gsys_calibrating(&gs) &&
+		    now - last_input > (head_up ? HEAD_OPEN_MAX_MS : IDLE_CLOSE_MS) &&
+		    (!head_up || now - head_since > HEAD_OPEN_MAX_MS)) {
+			gsys_head(&gs, false, now);
+			publish();
+		}
+		uint32_t c0 = k_cycle_get_32();
+		bool moving;
+		if (gsys_frame(&gs, now, fb, &moving)) {
+			if (gs.showing && gs.showing->refused) {
+				LOG_ERR("list refused: %s", gs.showing->why ? gs.showing->why : "?");
+			}
+			push(c0);
+		}
+		publish(); /* refreshes and numbers too */
+		k_mutex_unlock(&lock);
+	}
+}
+
+K_THREAD_STACK_DEFINE(stack, 8192);
+static struct k_thread thread;
+
+int server_start(void)
+{
+	struct gsys_port port = {
+		.sys = &sys,
+		.send = board_is_right() ? to_host : NULL, /* the master speaks for the pair */
+		.set_time = set_time,
+		.instance = 0,
+		.right = board_is_right(),
+		.calibrate = port_calibrate,
+	};
+	gsys_init(&gs, &port);
+	k_thread_create(&thread, stack, K_THREAD_STACK_SIZEOF(stack), run, NULL, NULL, NULL, 6, 0, K_NO_WAIT);
+	k_thread_name_set(&thread, "glyphos");
+	return 0;
+}

@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * glyphOS - the system on the glasses: what is on the lens, and why.
+ *
+ * One of these per lens. It owns three display contexts and decides which one
+ * is shown:
+ *   Home      the built-in shell (Dashboard, Status, About)
+ *   an app    a tab whose screens a host (the phone or a computer) draws over
+ *             the link: the app runs there, the glasses only show it
+ *   switcher  the tab carousel, opened with a long press
+ *
+ * Inputs: the head (up: screen on, down: off), touch-bar gestures, messages
+ * from the host (link v2, see link_v2.h), and the time. Output: frames, and
+ * events for the host (tab changed, a gesture in an app, the head).
+ *
+ * Plain C over the core: the firmware and the simulator (tools/glyphsim) run
+ * the same code, so what the simulator shows is what the glasses do.
+ */
+#ifndef GLYPHOS_SYSTEM_H_
+#define GLYPHOS_SYSTEM_H_
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "../core/gx_list.h"
+#include "gesture.h"
+#include "shell.h"
+
+#define GSYS_MAX_APPS 8
+#define GSYS_NAME_MAX 20
+
+/* What the system needs from the program around it. */
+struct gsys_port {
+	const struct glyphos_sys *sys; /* for the shell: clock, battery, fonts... */
+	/* Sends a message to the host (link_v2.h); may be NULL. */
+	void (*send)(void *user, const uint8_t *msg, size_t len);
+	/* The host set the clock: seconds since 1970, local time. May be NULL. */
+	void (*set_time)(void *user, uint32_t local_epoch);
+	void *user;
+	int instance; /* which shell instance (0 on the glasses) */
+	bool right;   /* the right (master) lens */
+	/*
+	 * Head-up calibration, on the master: step 0 records looking ahead, 1
+	 * looking up (and keeps both). Returns false if it could not (no IMU).
+	 * May be NULL.
+	 */
+	bool (*calibrate)(void *user, int step);
+};
+
+/* What one lens shows, so that the other can show the same (the lenses' link). */
+struct gsys_view {
+	uint8_t on;        /* the screen is on */
+	uint8_t tab;       /* 0 Home, 1.. the apps */
+	uint8_t page;      /* Home's page */
+	uint8_t switcher;  /* 1 the carousel is open, 2 the head-up calibration */
+	uint8_t highlight; /* the carousel's item; the calibration's step */
+	uint8_t changes;   /* goes up on every page turn and refresh, so the follower does the same */
+	uint32_t at;       /* when what is on show started (presented, or the screen went off), ms */
+};
+
+struct gsys {
+	struct gsys_port port;
+	struct gx_ctx *home, *app, *menu; /* allocated as needed (gx_alloc) */
+	uint8_t *home_list;                /* the shell's list buffer */
+	struct gx_ctx *showing;
+	int64_t presented_at;
+	int64_t fade_at;   /* the screen came on (fading in) or went off (fading out) */
+	bool closing;      /* fading out: then black */
+	bool animating;
+	int64_t ticked;
+
+	struct gsys_view v;
+	uint8_t prev_highlight;
+	uint8_t apps;                              /* app tabs the host announced */
+	char names[GSYS_MAX_APPS][GSYS_NAME_MAX + 1];
+	bool app_presented;                        /* the host has drawn the current app tab */
+	bool host;                                 /* a host said hello */
+	struct glyphos_dash dash;                  /* the Dashboard's lines, from the host */
+};
+
+void gsys_init(struct gsys *s, const struct gsys_port *port);
+
+/* Inputs. Each may change what is shown. */
+void gsys_head(struct gsys *s, bool up, int64_t now);
+void gsys_gesture(struct gsys *s, enum gesture g, int64_t now);
+/* One link v2 message from the host. Returns false if it was refused. */
+bool gsys_host_message(struct gsys *s, const uint8_t *msg, size_t len, int64_t now);
+
+/* The other lens: what it shows, and showing the same. */
+struct gsys_view gsys_view(const struct gsys *s);
+/*
+ * The follower shows what `v` says, timed as the leader timed it: v->at is
+ * on the follower's own clock (the program converts it), so an animation runs
+ * on both lenses at the same moment.
+ */
+/* The head-up calibration is on show: head movements do not turn the screen off. */
+bool gsys_calibrating(const struct gsys *s);
+void gsys_follow(struct gsys *s, const struct gsys_view *v, int64_t now);
+
+/*
+ * Renders the frame for `now` into `fb` (640 x 200, packed) if something has
+ * to be drawn. Returns true if it drew; *moving says whether another frame is
+ * due GX_FRAME_MS later. Call every frame while moving, otherwise when an input
+ * came in or a second has passed (the clock).
+ */
+bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving);
+bool gsys_animating(const struct gsys *s);
+
+#endif

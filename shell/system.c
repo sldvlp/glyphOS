@@ -1,0 +1,814 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "system.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "../core/gx_build.h"
+#include "buffers.h"
+#include "fonts.h"
+#include "gx_text.h"
+#include "link_v2.h"
+#include "version.h"
+
+#define W 640
+#define H 200
+#define ID_ROOT 10
+#define GLYPH_FIRST 20
+#define GLYPH_COUNT 100
+#define ITEM_STEP 124 /* the carousel's spacing */
+#define MENU_LIST_CAP 4096
+
+/* The carousel and the placeholder are built here: one list at a time, per lens. */
+struct menu_scratch {
+	struct gx_glyphs glyphs;
+	uint8_t list[MENU_LIST_CAP];
+};
+static struct menu_scratch scratch[SHELL_INSTANCES];
+
+static struct gx_ctx *new_ctx(int lens, uint32_t cache)
+{
+	struct gx_ctx *c = gx_alloc(sizeof *c);
+	if (c) {
+		memset(c, 0, sizeof *c);
+		gx_init(c, W, H, NULL, cache);
+		c->lens = lens;
+	}
+	return c;
+}
+
+static void send(struct gsys *s, const uint8_t *m, size_t len)
+{
+	if (s->port.send) {
+		s->port.send(s->port.user, m, len);
+	}
+}
+
+static void send2(struct gsys *s, uint8_t type, uint8_t value)
+{
+	uint8_t m[2] = {type, value};
+	send(s, m, sizeof m);
+}
+
+#define FADE_MS 260 /* the screen coming on and going off */
+
+static void present(struct gsys *s, struct gx_ctx *c, int64_t now)
+{
+	s->showing = c;
+	s->presented_at = now;
+	s->v.at = (uint32_t)now;
+	s->animating = true;
+}
+
+/* A time the leader sent (32 bits of ms) back on our 64-bit clock. */
+static int64_t widen(uint32_t at, int64_t now)
+{
+	return now - (int32_t)((uint32_t)now - at);
+}
+
+static uint8_t items(const struct gsys *s)
+{
+	return (uint8_t)(s->apps + 3); /* Home, the apps, Head-up, Off */
+}
+
+#define SW_MENU 1
+#define SW_CALIBRATE 2
+#define CAL_AHEAD 0
+#define CAL_UP 1
+#define CAL_DONE 2
+#define CAL_FAILED 3
+
+static const char *item_name(const struct gsys *s, int i)
+{
+	if (i == 0) {
+		return "Home";
+	}
+	if (i <= s->apps) {
+		return s->names[i - 1];
+	}
+	return i == s->apps + 1 ? "Head-up" : "Off";
+}
+
+/* ── the shell (Home) ───────────────────────────────────────────────────── */
+
+static void use_shell(struct gsys *s)
+{
+	shell_use(s->port.instance);
+	shell_set_dash(&s->dash);
+	glyphos_list_buf = s->home_list;
+}
+
+static bool open_home(struct gsys *s, int64_t now, int page)
+{
+	if (!s->home) {
+		s->home = new_ctx(s->port.right, 48 * 1024);
+		s->home_list = gx_alloc(GLYPHOS_LIST_CAP);
+		if (!s->home || !s->home_list) {
+			return false;
+		}
+	} else {
+		gx_reset(s->home);
+		gx_init(s->home, W, H, NULL, 48 * 1024);
+		s->home->lens = s->port.right;
+	}
+	shell_use(s->port.instance);
+	shell_init(s->home, s->port.sys);
+	use_shell(s);
+	shell_set_page(page);
+	s->ticked = now;
+	if (shell_enter(0)) {
+		present(s, s->home, now);
+	}
+	return true;
+}
+
+/* Home's memory is the largest: given back while it is not on show (the screen off, an app). */
+static void release_home(struct gsys *s)
+{
+	if (s->home) {
+		gx_reset(s->home);
+		gx_free(s->home);
+		gx_free(s->home_list);
+		s->home = NULL;
+		s->home_list = NULL;
+		glyphos_list_buf = NULL;
+	}
+}
+
+/* ── the carousel and the app placeholder ───────────────────────────────── */
+
+static bool menu_ctx(struct gsys *s)
+{
+	if (!s->menu) {
+		s->menu = new_ctx(s->port.right, 12 * 1024);
+	} else {
+		gx_reset(s->menu);
+		gx_init(s->menu, W, H, NULL, 12 * 1024);
+		s->menu->lens = s->port.right;
+	}
+	return s->menu != NULL;
+}
+
+static bool upload_menu(struct gsys *s, struct gx_dl *d)
+{
+	size_t len = gx_dl_end(d);
+	if (!len || !gx_upload(s->menu, ID_ROOT, d->buf, (uint32_t)len)) {
+		return false;
+	}
+	s->menu->root = ID_ROOT;
+	return true;
+}
+
+/*
+ * A tile of the carousel: a rounded square with the item's icon. Home is four
+ * squares, Off the power sign, an app its initial. `level` is the border's,
+ * the icon is a step brighter; the one in the middle (`on`) has a double border.
+ */
+#define TILE 68
+static void tile(struct gsys *s, struct gx_dl *d, int i, int cx, int y, const struct gx_move *m, uint8_t level, bool on)
+{
+	struct menu_scratch *ms = &scratch[s->port.instance];
+	int x = cx - TILE / 2, icx = cx, icy = y + TILE / 2;
+	uint8_t icon = on ? 15 : (uint8_t)(level + 1);
+	struct gx_rr frame = {.fill = 0, .border = (int8_t)level, .radius = 18, .outside = -1};
+	gx_dl_round_rect(d, gx_mx(m, x), gx_my(m, y), TILE, TILE, &frame, NULL);
+	if (on) {
+		struct gx_rr inner = {.fill = 1, .border = (int8_t)level, .radius = 17, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, x + 1), gx_my(m, y + 1), TILE - 2, TILE - 2, &inner, NULL);
+	}
+	if (i == 0) { /* Home: four squares */
+		struct gx_rr sq = {.fill = icon, .border = -1, .radius = 3, .outside = -1};
+		for (int k = 0; k < 4; k++) {
+			gx_dl_round_rect(d, gx_mx(m, icx - 14 + (k % 2) * 17), gx_my(m, icy - 14 + (k / 2) * 17), 11, 11,
+					 &sq, NULL);
+		}
+	} else if (i == s->apps + 1) { /* Head-up: a line, and an arrow rising from it */
+		gx_dl_fill(d, gx_mx(m, icx - 16), gx_my(m, icy + 12), gx_px(32), gx_px(2), icon);
+		gx_dl_fill(d, gx_mx(m, icx - 1), gx_my(m, icy - 14), gx_px(2), gx_px(22), icon);
+		for (int k = 0; k < 7; k++) {
+			gx_dl_fill(d, gx_mx(m, icx - 1 - k), gx_my(m, icy - 14 + k), gx_px(2), gx_px(2), icon);
+			gx_dl_fill(d, gx_mx(m, icx - 1 + k), gx_my(m, icy - 14 + k), gx_px(2), gx_px(2), icon);
+		}
+	} else if (i > s->apps) { /* Off: a ring open at the top, and a stroke down into it */
+		struct gx_rr ring = {.fill = 0, .border = (int8_t)icon, .radius = 13, .outside = -1};
+		struct gx_coord rx = gx_mx(m, icx - 13), ry = gx_my(m, icy - 11);
+		struct gx_opts left = gx_clip(gx_px(0), gx_px(0), gx_mx(m, icx - 5), gx_px(H));
+		struct gx_opts right = {true, gx_mx(m, icx + 5), gx_px(0), gx_px(W), gx_px(H), 0, -1};
+		struct gx_opts below = {true, gx_px(0), gx_my(m, icy - 2), gx_px(W), gx_px(H), 0, -1};
+		gx_dl_round_rect(d, rx, ry, 26, 26, &ring, &left);
+		gx_dl_round_rect(d, rx, ry, 26, 26, &ring, &right);
+		gx_dl_round_rect(d, rx, ry, 26, 26, &ring, &below);
+		gx_dl_fill(d, gx_mx(m, icx - 1), gx_my(m, icy - 16), gx_px(2), gx_px(14), icon);
+	} else { /* an app: its initial */
+		/* Two letters, so that Mac and Music are told apart. */
+		const char *nm = item_name(s, i);
+		char c[3] = {nm[0], nm[0] ? nm[1] : 0, 0};
+		if (c[0] >= 'a' && c[0] <= 'z') {
+			c[0] = (char)(c[0] - 32);
+		}
+		if (c[1] >= 'A' && c[1] <= 'Z') {
+			c[1] = (char)(c[1] + 32);
+		}
+		const struct gx_font *f = s->port.sys->text;
+		gx_dl_text(d, &ms->glyphs, f, c, icx - gx_text_width(f, c) / 2, icy - 14, m, icon, NULL);
+	}
+}
+
+/* The top bar of the system's own screens: a dot and a name, something on the right. */
+static void bar(struct gsys *s, struct gx_dl *d, const char *name, const char *right)
+{
+	struct menu_scratch *ms = &scratch[s->port.instance];
+	const struct gx_font *sm = &glyphos_font_small;
+	struct gx_move still = gx_still();
+	struct gx_rr dot = {.fill = 15, .border = -1, .radius = 2, .outside = -1};
+	gx_dl_round_rect(d, gx_px(40), gx_px(20), 5, 5, &dot, NULL);
+	gx_dl_text(d, &ms->glyphs, sm, name, 54, 16, &still, 8, NULL);
+	if (right) {
+		gx_dl_text(d, &ms->glyphs, sm, right, W - 40 - gx_text_width(sm, right), 16, &still, 6, NULL);
+	}
+}
+
+/*
+ * The carousel: Home, the apps, Off, as tiles on a line. The one in the middle
+ * is bright and named; tap and double tap slide the line, a long press opens.
+ * Opening it, the tiles rise in one after the other.
+ */
+static void draw_menu(struct gsys *s, int64_t now, bool opening)
+{
+	if (!menu_ctx(s)) {
+		return;
+	}
+	struct menu_scratch *m = &scratch[s->port.instance];
+	const struct gx_font *f = s->port.sys->text, *sm = &glyphos_font_small;
+	gx_glyphs_init(&m->glyphs, s->menu, GLYPH_FIRST, GLYPH_COUNT);
+	struct gx_dl d;
+	gx_dl_begin(&d, m->list, MENU_LIST_CAP);
+	gx_dl_clear(&d, 0, NULL);
+
+	int n = items(s), hl = s->v.highlight, prev = opening ? hl : s->prev_highlight;
+	char count[12];
+	snprintf(count, sizeof count, "%d / %d", hl + 1, n);
+	bar(s, &d, "APPS", count);
+
+	const int y = 50;
+	struct gx_timing slide = gx_progress(320, 0);
+	for (int i = 0; i < n; i++) {
+		int dist = i - hl;
+		if (dist < -3 || dist > 3) {
+			continue;
+		}
+		int adist = dist < 0 ? -dist : dist;
+		struct gx_move mv = opening
+			? gx_slide(gx_progress(380, (uint32_t)adist * 60), GX_EASE_OUT_CUBIC, 0, 22, 0, 0)
+			: gx_slide(slide, GX_EASE_OUT_CUBIC, (hl - prev) * ITEM_STEP, 0, 0, 0);
+		uint8_t level = adist == 0 ? 15 : adist == 1 ? 5 : 2;
+		int cx = W / 2 + dist * ITEM_STEP;
+		tile(s, &d, i, cx, y, &mv, level, adist == 0);
+		if (i == s->v.tab) { /* the tab on show: a dot over its tile */
+			struct gx_rr on = {.fill = adist == 0 ? 15 : 6, .border = -1, .radius = 2, .outside = -1};
+			gx_dl_round_rect(&d, gx_mx(&mv, cx - 2), gx_my(&mv, y - 11), 4, 4, &on, NULL);
+		}
+	}
+	/* The name of the one in the middle, rising into place. */
+	const char *name = item_name(s, hl);
+	struct gx_move rise = gx_slide(gx_progress(300, opening ? 160 : 80), GX_EASE_OUT_CUBIC, 0, 10, 0, 0);
+	gx_dl_text(&d, &m->glyphs, f, name, W / 2 - gx_text_width(f, name) / 2, y + TILE + 10, &rise, 15, NULL);
+
+	/* How to drive it: the gestures bright, what they do dim. */
+	static const char *const hint[6] = {"TAP", "NEXT", "DOUBLE", "BACK", "HOLD", "OPEN"};
+	int total = 0;
+	for (int k = 0; k < 6; k++) {
+		total += gx_text_width(sm, hint[k]) + (k % 2 ? 34 : 8);
+	}
+	int x = W / 2 - (total - 34) / 2;
+	struct gx_move still = gx_still();
+	for (int k = 0; k < 6; k++) {
+		x += gx_dl_text(&d, &m->glyphs, sm, hint[k], x, 176, &still, k % 2 ? 3 : 6, NULL) + (k % 2 ? 34 : 8);
+	}
+	if (upload_menu(s, &d)) {
+		present(s, s->menu, now);
+	}
+}
+
+/* An app tab before its host has drawn anything. */
+static void draw_placeholder(struct gsys *s, int64_t now)
+{
+	if (!menu_ctx(s)) {
+		return;
+	}
+	struct menu_scratch *m = &scratch[s->port.instance];
+	const struct gx_font *f = s->port.sys->text, *sm = &glyphos_font_small;
+	gx_glyphs_init(&m->glyphs, s->menu, GLYPH_FIRST, GLYPH_COUNT);
+	struct gx_dl d;
+	gx_dl_begin(&d, m->list, MENU_LIST_CAP);
+	gx_dl_clear(&d, 0, NULL);
+	const char *name = item_name(s, s->v.tab);
+	bar(s, &d, "APP", NULL);
+	struct gx_move rise = gx_slide(gx_progress(420, 0), GX_EASE_OUT_CUBIC, 0, 14, 0, 0);
+	tile(s, &d, s->v.tab, W / 2, 44, &rise, 15, true);
+	gx_dl_text(&d, &m->glyphs, f, name, W / 2 - gx_text_width(f, name) / 2, 122, &rise, 15, NULL);
+	const char *line = s->host ? "OPENING" : "NO PHONE OR COMPUTER CONNECTED";
+	gx_dl_text(&d, &m->glyphs, sm, line, W / 2 - gx_text_width(sm, line) / 2, 160, &rise, 6, NULL);
+	if (s->host) {
+		/* Something is happening: a dot breathing after the word. */
+		gx_dl_round_rect(&d, gx_px(W / 2 + gx_text_width(sm, line) / 2 + 8), gx_px(166), 4, 4,
+				 &(struct gx_rr){.fill = 12, .border = -1, .radius = 2, .outside = -1},
+				 &(struct gx_opts){true, gx_px(0), gx_px(0), gx_px(W),
+						   gx_pingpong(900, 30000, GX_EASE_IN_OUT_QUAD, 0, H), 0, -1});
+	}
+	if (upload_menu(s, &d)) {
+		present(s, s->menu, now);
+	}
+}
+
+/*
+ * The head-up calibration: two steps, the same on both lenses (the step is
+ * the view's highlight). Tap records, double tap cancels.
+ */
+static void show_tab(struct gsys *s, int64_t now);
+
+static void draw_calibrate(struct gsys *s, int64_t now)
+{
+	if (!menu_ctx(s)) {
+		return;
+	}
+	struct menu_scratch *m = &scratch[s->port.instance];
+	const struct gx_font *f = s->port.sys->text, *sm = &glyphos_font_small;
+	gx_glyphs_init(&m->glyphs, s->menu, GLYPH_FIRST, GLYPH_COUNT);
+	struct gx_dl d;
+	gx_dl_begin(&d, m->list, MENU_LIST_CAP);
+	gx_dl_clear(&d, 0, NULL);
+	int step = s->v.highlight;
+	static const char *const counter[4] = {"1 / 2", "2 / 2", "", ""};
+	bar(s, &d, "HEAD-UP", counter[step & 3]);
+	static const char *const line1[4] = {"Look straight ahead", "Now look up", "Saved", "No motion sensor"};
+	static const char *const line2[4] = {"as you do when walking", "where the dashboard should open",
+					     "the dashboard opens from this angle", "nothing was changed"};
+	struct gx_move rise = gx_slide(gx_progress(360, 0), GX_EASE_OUT_CUBIC, 0, 14, 0, 0);
+	const char *a = line1[step & 3], *b = line2[step & 3];
+	gx_dl_text(&d, &m->glyphs, f, a, W / 2 - gx_text_width(f, a) / 2, 70, &rise, 15, NULL);
+	gx_dl_text(&d, &m->glyphs, sm, b, W / 2 - gx_text_width(sm, b) / 2, 110, &rise, 6, NULL);
+	if (step <= CAL_UP) {
+		static const char *const hint[4] = {"TAP", "OK", "DOUBLE", "CANCEL"};
+		int total = 0;
+		for (int k = 0; k < 4; k++) {
+			total += gx_text_width(sm, hint[k]) + (k % 2 ? 34 : 8);
+		}
+		int x = W / 2 - (total - 34) / 2;
+		struct gx_move still = gx_still();
+		for (int k = 0; k < 4; k++) {
+			x += gx_dl_text(&d, &m->glyphs, sm, hint[k], x, 176, &still, k % 2 ? 3 : 6, NULL) +
+			     (k % 2 ? 34 : 8);
+		}
+	}
+	if (upload_menu(s, &d)) {
+		present(s, s->menu, now);
+	}
+}
+
+bool gsys_calibrating(const struct gsys *s)
+{
+	return s->v.on && s->v.switcher == SW_CALIBRATE;
+}
+
+static void calibrate_gesture(struct gsys *s, enum gesture g, int64_t now)
+{
+	int step = s->v.highlight;
+	if (step >= CAL_DONE || g == GESTURE_DOUBLE_TAP || g == GESTURE_LONG_PRESS) {
+		s->v.switcher = 0;
+		s->v.changes++;
+		show_tab(s, now);
+		return;
+	}
+	if (g != GESTURE_TAP) {
+		return;
+	}
+	bool ok = s->port.calibrate && s->port.calibrate(s->port.user, step);
+	s->v.highlight = !ok ? CAL_FAILED : step == CAL_AHEAD ? CAL_UP : CAL_DONE;
+	s->v.changes++;
+	draw_calibrate(s, now);
+}
+
+/* ── showing a tab ──────────────────────────────────────────────────────── */
+
+static void show_tab(struct gsys *s, int64_t now)
+{
+	if (s->v.tab != 0) {
+		release_home(s);
+	}
+	if (s->v.tab == 0) {
+		open_home(s, now, s->v.page);
+	} else if (s->app && s->app_presented) {
+		present(s, s->app, now);
+	} else {
+		draw_placeholder(s, now);
+	}
+}
+
+static void select_tab(struct gsys *s, uint8_t tab, int64_t now)
+{
+	if (tab > s->apps) {
+		tab = 0;
+	}
+	bool changed = tab != s->v.tab;
+	s->v.tab = tab;
+	if (changed && tab != 0) {
+		/* A new app: whatever the last one left on the glasses goes. */
+		if (!s->app) {
+			s->app = new_ctx(s->port.right, 64 * 1024);
+		} else {
+			gx_reset(s->app);
+			gx_init(s->app, W, H, NULL, 64 * 1024);
+			s->app->lens = s->port.right;
+		}
+		s->app_presented = false;
+	}
+	if (changed && s->port.right) {
+		send2(s, L2_TAB, tab);
+	}
+	show_tab(s, now);
+}
+
+static void screen_on(struct gsys *s, int64_t now)
+{
+	if (s->v.on) {
+		return;
+	}
+	s->v.on = 1;
+	s->v.switcher = 0;
+	s->closing = false;
+	show_tab(s, now);
+	s->fade_at = s->presented_at;
+}
+
+/* The screen fades out over what it showed, then goes black (gsys_frame). */
+static void screen_off(struct gsys *s, int64_t now)
+{
+	s->v.on = 0;
+	s->v.switcher = 0;
+	s->v.at = (uint32_t)now;
+	s->fade_at = now;
+	s->closing = s->showing != NULL;
+	if (!s->closing) {
+		release_home(s);
+	}
+	s->animating = true;
+}
+
+static void closed(struct gsys *s)
+{
+	s->closing = false;
+	s->showing = NULL;
+	release_home(s);
+}
+
+/* ── inputs ─────────────────────────────────────────────────────────────── */
+
+void gsys_init(struct gsys *s, const struct gsys_port *port)
+{
+	memset(s, 0, sizeof *s);
+	s->port = *port;
+}
+
+void gsys_head(struct gsys *s, bool up, int64_t now)
+{
+	if (gsys_calibrating(s)) {
+		return; /* the head moves on purpose: the screen stays */
+	}
+	if (s->port.right) {
+		send2(s, L2_HEAD, up);
+	}
+	if (up) {
+		screen_on(s, now);
+	} else {
+		screen_off(s, now);
+	}
+}
+
+void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
+{
+	if (g == GESTURE_NONE) {
+		return;
+	}
+	if (!s->v.on) {
+		screen_on(s, now); /* any gesture wakes the screen */
+		return;
+	}
+	if (s->v.switcher == SW_CALIBRATE) {
+		calibrate_gesture(s, g, now);
+		return;
+	}
+	if (s->v.switcher) {
+		uint8_t n = items(s);
+		s->prev_highlight = s->v.highlight;
+		if (g == GESTURE_TAP) {
+			s->v.highlight = (uint8_t)((s->v.highlight + 1) % n);
+		} else if (g == GESTURE_DOUBLE_TAP) {
+			s->v.highlight = (uint8_t)((s->v.highlight + n - 1) % n);
+		} else {
+			s->v.switcher = 0;
+			if (s->v.highlight == n - 1) {
+				screen_off(s, now);
+			} else if (s->v.highlight == n - 2) {
+				s->v.switcher = SW_CALIBRATE;
+				s->v.highlight = CAL_AHEAD;
+				s->v.changes++;
+				draw_calibrate(s, now);
+			} else {
+				select_tab(s, s->v.highlight, now);
+			}
+			return;
+		}
+		draw_menu(s, now, false);
+		return;
+	}
+	if (g == GESTURE_LONG_PRESS) {
+		s->v.switcher = 1;
+		s->v.highlight = s->prev_highlight = s->v.tab;
+		draw_menu(s, now, true);
+		return;
+	}
+	if (s->v.tab == 0) {
+		int dir = g == GESTURE_TAP ? 1 : -1;
+		use_shell(s);
+		if (s->showing == s->home &&
+		    shell_turn((shell_page() + dir + SHELL_PAGES) % SHELL_PAGES, dir)) {
+			present(s, s->home, now);
+		}
+		s->v.page = (uint8_t)shell_page();
+		s->v.changes++;
+	} else if (s->port.right) {
+		send2(s, L2_INPUT, (uint8_t)g);
+	}
+}
+
+bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now)
+{
+	if (!len) {
+		return false;
+	}
+	switch (m[0]) {
+	case L2_HELLO: {
+		s->host = true;
+		uint8_t r[64] = {L2_HELLO_GLASSES, LINK_V2_VERSION, s->port.right, W & 255, W >> 8, H & 255, H >> 8};
+		size_t n = 7;
+		const char *ver = GLYPHOS_VERSION;
+		while (*ver && n < sizeof r) {
+			r[n++] = (uint8_t)*ver++;
+		}
+		if (s->port.right) {
+			send(s, r, n);
+			send2(s, L2_TAB, s->v.tab);
+		}
+		if (s->v.on && s->v.tab && !s->app_presented && !s->v.switcher) {
+			draw_placeholder(s, now);
+		}
+		return true;
+	}
+	case L2_TABS: {
+		size_t at = 2;
+		uint8_t count = len > 1 ? m[1] : 0;
+		s->apps = 0;
+		for (uint8_t i = 0; i < count && s->apps < GSYS_MAX_APPS && at < len; i++) {
+			uint8_t n = m[at++];
+			if (at + n > len) {
+				break;
+			}
+			size_t k = n > GSYS_NAME_MAX ? GSYS_NAME_MAX : n;
+			memcpy(s->names[s->apps], m + at, k);
+			s->names[s->apps][k] = 0;
+			s->apps++;
+			at += n;
+		}
+		if (s->v.tab > s->apps) {
+			select_tab(s, 0, now);
+		} else if (s->v.on && s->v.switcher) {
+			s->prev_highlight = s->v.highlight;
+			draw_menu(s, now, false);
+		}
+		return true;
+	}
+	case L2_TIME:
+		if (len >= 5 && s->port.set_time) {
+			s->port.set_time(s->port.user, (uint32_t)m[1] | (uint32_t)m[2] << 8 | (uint32_t)m[3] << 16 |
+								(uint32_t)m[4] << 24);
+		}
+		return true;
+	case L2_DASH: {
+		/* [section] [total] [count] { [len] [text] } */
+		if (len < 4 || m[1] >= DASH_SECTIONS) {
+			return false;
+		}
+		uint8_t sec = m[1];
+		s->dash.total[sec] = m[2];
+		s->dash.count[sec] = 0;
+		size_t at = 4;
+		for (uint8_t i = 0; i < m[3] && s->dash.count[sec] < DASH_LINES && at < len; i++) {
+			uint8_t n = m[at++];
+			if (at + n > len) {
+				break;
+			}
+			size_t k = n > DASH_TEXT ? DASH_TEXT : n;
+			char *line = s->dash.line[sec][s->dash.count[sec]++];
+			for (size_t j = 0; j < k; j++) {
+				uint8_t c = m[at + j];
+				line[j] = (char)(c >= 32 && c < 127 ? c : '?');
+			}
+			line[k] = 0;
+			at += n;
+		}
+		/* On show: the new lines at once (both lenses get the message). */
+		if (s->v.on && s->v.tab == 0 && s->showing == s->home && s->home && !s->animating) {
+			use_shell(s);
+			if (shell_redraw()) {
+				present(s, s->home, now);
+			}
+		}
+		return true;
+	}
+	case L2_SELECT:
+		if (len >= 2) {
+			select_tab(s, m[1], now);
+		}
+		return true;
+	default:
+		break;
+	}
+	/* The draw protocol, for the app tab. */
+	if (!s->app) {
+		return false;
+	}
+	bool ok = gx_apply(s->app, m, len);
+	if (ok && (m[0] & 127) == 28) {
+		s->app_presented = true;
+		if (s->v.on && s->v.tab != 0 && !s->v.switcher) {
+			uint32_t leader = s->v.at;
+			present(s, s->app, now);
+			if (!s->port.right) {
+				/* Both lenses get the app's frames; the leader may have shown this one already. */
+				int64_t at = widen(leader, now);
+				if (at <= now && now - at < 400) {
+					s->presented_at = at;
+				}
+				s->v.at = leader;
+			}
+		}
+	}
+	return ok;
+}
+
+struct gsys_view gsys_view(const struct gsys *s)
+{
+	return s->v;
+}
+
+static void follow(struct gsys *s, const struct gsys_view *v, int64_t now)
+{
+	if (!v->on) {
+		if (s->v.on) {
+			screen_off(s, now);
+		}
+		s->v = *v;
+		return;
+	}
+	bool was_on = s->v.on;
+	if (v->switcher == SW_CALIBRATE) {
+		bool fresh = s->v.switcher != SW_CALIBRATE || s->v.highlight != v->highlight || !was_on;
+		s->v = *v;
+		if (fresh) {
+			draw_calibrate(s, now);
+		}
+		return;
+	}
+	if (v->switcher) {
+		bool opening = s->v.switcher != SW_MENU;
+		s->prev_highlight = opening ? v->highlight : s->v.highlight;
+		s->v = *v;
+		draw_menu(s, now, opening);
+		return;
+	}
+	if (!was_on || s->v.switcher || v->tab != s->v.tab) {
+		if (s->v.switcher == SW_CALIBRATE && v->tab == s->v.tab && was_on) {
+			s->v = *v;
+			show_tab(s, now);
+			return;
+		}
+		uint8_t tab = v->tab;
+		s->v = *v;
+		s->v.tab = 0xff; /* forces the tab to be shown afresh */
+		select_tab(s, tab, now);
+		return;
+	}
+	if (v->tab == 0 && s->home) {
+		use_shell(s);
+		if (v->page != s->v.page) {
+			int dir = (v->page - s->v.page + SHELL_PAGES) % SHELL_PAGES == 1 ? 1 : -1;
+			if (shell_turn(v->page, dir)) {
+				present(s, s->home, now);
+			}
+		} else if (v->changes != s->v.changes && s->showing == s->home && shell_redraw()) {
+			present(s, s->home, now); /* the right lens refreshed its page: so do we */
+		}
+	}
+	s->v = *v;
+}
+
+void gsys_follow(struct gsys *s, const struct gsys_view *v, int64_t now)
+{
+	uint32_t before = s->v.at;
+	bool was_on = s->v.on;
+	follow(s, v, now);
+	s->v.at = v->at;
+	if (v->at == before) {
+		return;
+	}
+	/* The leader's moment, not ours: the same frame on both lenses. */
+	int64_t at = widen(v->at, now);
+	if (at > now) {
+		at = now;
+	}
+	if (s->v.on && s->showing) {
+		s->presented_at = at;
+	}
+	if (s->v.on != was_on) {
+		s->fade_at = at;
+	}
+}
+
+/* ── frames ─────────────────────────────────────────────────────────────── */
+
+/* Every pixel's level times `level` (0..1), the picture moved down by `dy` rows. */
+static void fade(uint8_t *fb, float level, int dy)
+{
+	int l = (int)(level * 16 + 0.5f);
+	uint8_t lut[256];
+	for (int b = 0; b < 256; b++) {
+		int hi = ((b >> 4) * l + 8) >> 4, lo = ((b & 15) * l + 8) >> 4;
+		lut[b] = (uint8_t)(hi << 4 | lo);
+	}
+	const int stride = W / 2;
+	if (dy > 0) {
+		memmove(fb + dy * stride, fb, (size_t)(H - dy) * stride);
+		memset(fb, 0, (size_t)dy * stride);
+	}
+	for (int i = 0; i < stride * H; i++) {
+		fb[i] = lut[fb[i]];
+	}
+}
+
+bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
+{
+	*moving = false;
+	/* The right lens refreshes Home (the time, the numbers, the ticker); the left one follows it. */
+	if (s->port.right && s->showing == s->home && s->home && !s->animating) {
+		use_shell(s);
+	}
+	if (s->port.right && s->showing == s->home && s->home && !s->animating && !s->closing &&
+	    (now - s->ticked >= 1000 || shell_wants_tick())) {
+		s->ticked = now;
+		use_shell(s);
+		if (shell_tick()) {
+			present(s, s->home, now);
+			s->v.changes++;
+		}
+	}
+	if (!s->animating) {
+		return false;
+	}
+	if (!s->showing) {
+		memset(fb, 0, (size_t)W / 2 * H);
+		s->animating = false;
+		return true;
+	}
+	if (s->showing == s->home) {
+		use_shell(s);
+	}
+	bool m = gx_frame(s->showing, (double)(now - s->presented_at), fb);
+	if (s->showing->refused) {
+		m = false;
+	}
+	/* Coming on: brightening and rising into place; going off: dimming and sinking. */
+	int64_t t = now - s->fade_at;
+	if (s->closing || (s->v.on && t >= 0 && t < FADE_MS)) {
+		float k = t < 0 ? 0 : t >= FADE_MS ? 1 : (float)t / FADE_MS;
+		float e = 1 - (1 - k) * (1 - k) * (1 - k); /* ease out */
+		float level = s->closing ? 1 - e : e;
+		fade(fb, level, s->closing ? (int)(e * 10) : (int)((1 - e) * 10));
+		if (s->closing && t >= FADE_MS) {
+			closed(s);
+			memset(fb, 0, (size_t)W / 2 * H);
+			s->animating = false;
+			*moving = false;
+			return true;
+		}
+		m = true;
+	}
+	s->animating = m;
+	*moving = m;
+	return true;
+}
+
+bool gsys_animating(const struct gsys *s)
+{
+	return s->animating;
+}

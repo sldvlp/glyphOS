@@ -1,0 +1,192 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "lens.h"
+
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/byteorder.h>
+
+#include "board.h"
+#include "netlink.h"
+
+LOG_MODULE_REGISTER(lens, LOG_LEVEL_INF);
+
+/*
+ * The packet, 32 bytes. Byte 0 must not be 0x10 or 0x11 (the link's idle
+ * packets), and the network core drops a packet whose byte 0x11 repeats the
+ * last one's: that byte is a counter.
+ *
+ *   [0] 'g'  [1] version  [2] kind
+ *   kind STATE (master -> slave): [3] on  [4] tab  [5] page  [6] [7] unused
+ *     [8] changes so far  [9] battery  [10] link  [11..12] free heap KB
+ *     [13..14] heap KB  [15..16] frame time, 10 us  [18..21] uptime s
+ *     [22..23] link messages  [24..27] frames  [28..31] clock, minutes
+ *     [32..35] when what is on show started, master ms  [36..39] the master's ms as sent (little-endian)
+ *   kind TAPS  (slave -> master): [3] taps [4] double taps [5] long presses, so far
+ */
+#define MAGIC 0x67
+#define VERSION 5 /* 1: 0.3 (shell only), 2: 0.4-0.5 (the view), 3: the numbers, 4: the clock, 5: the timing */
+#define KIND_STATE 1
+#define KIND_TAPS 2
+#define PKT_LEN 40
+#define PKT_SEQ 0x11
+#define REPEAT_MS 250
+
+static struct lens_state now;
+static uint8_t counts[3]; /* slave: taps, double taps, long presses so far */
+static K_MUTEX_DEFINE(lock);
+static void (*follow_cb)(const struct lens_state *s);
+static void (*gestured_cb)(enum gesture g);
+static uint8_t seq;
+
+static void send(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(repeat, send);
+
+static void send(struct k_work *w)
+{
+	uint8_t p[PKT_LEN] = {MAGIC, VERSION};
+	k_mutex_lock(&lock, K_FOREVER);
+	if (board_is_right()) {
+		p[2] = KIND_STATE;
+		const struct gsys_view *v = &now.view;
+		const struct lens_numbers *n = &now.numbers;
+		uint8_t b[6] = {v->on, v->tab, v->page, v->switcher, v->highlight, v->changes};
+		memcpy(p + 3, b, sizeof b);
+		p[9] = n->battery;
+		p[10] = n->link;
+		sys_put_le16(n->heap_free_kb, p + 11);
+		sys_put_le16(n->heap_size_kb, p + 13);
+		sys_put_le16(n->frame_us10, p + 15);
+		sys_put_le32(n->uptime_s, p + 18);
+		sys_put_le16(n->messages, p + 22);
+		sys_put_le32(n->frames, p + 24);
+		sys_put_le32(n->clock_min, p + 28);
+		sys_put_le32(v->at, p + 32);
+	} else {
+		p[2] = KIND_TAPS;
+		memcpy(p + 3, counts, sizeof counts);
+	}
+	k_mutex_unlock(&lock);
+	seq = seq == 0xff ? 1 : seq + 1;
+	p[PKT_SEQ] = seq;
+	sys_put_le32((uint32_t)k_uptime_get(), p + 36); /* last: as near the radio as can be */
+	netlink_esb_send(p, sizeof p);
+	k_work_reschedule(&repeat, K_MSEC(REPEAT_MS));
+}
+
+/*
+ * The master's clock on the slave: master ms minus slave ms. Each packet
+ * gives it plus the time the packet took, never less: the largest of the
+ * last seconds' samples is the closest. Two windows, so that it follows the
+ * crystals' drift.
+ */
+static int32_t offset_best[2] = {INT32_MIN, INT32_MIN};
+static int64_t window_at;
+
+static void clock_sample(uint32_t master_ms)
+{
+	int64_t now = k_uptime_get();
+	int32_t sample = (int32_t)(master_ms - (uint32_t)now);
+	if (now - window_at > 4000) {
+		window_at = now;
+		offset_best[1] = offset_best[0];
+		offset_best[0] = INT32_MIN;
+	}
+	if (sample > offset_best[0]) {
+		offset_best[0] = sample;
+	}
+}
+
+static int32_t offset(void)
+{
+	return offset_best[0] > offset_best[1] ? offset_best[0] : offset_best[1];
+}
+
+bool lens_synced(void)
+{
+	return offset_best[0] != INT32_MIN || offset_best[1] != INT32_MIN;
+}
+
+uint32_t lens_master_to_local(uint32_t master_ms)
+{
+	return master_ms - (uint32_t)offset();
+}
+
+int64_t lens_shared_now(void)
+{
+	int64_t now = k_uptime_get();
+	return board_is_right() || !lens_synced() ? now : now + offset();
+}
+
+static void received(const uint8_t *p, size_t len)
+{
+	if (len < PKT_LEN || p[0] != MAGIC || p[1] != VERSION) {
+		return;
+	}
+	if (p[2] == KIND_STATE && follow_cb) {
+		static struct lens_state last;
+		static bool have;
+		clock_sample(sys_get_le32(p + 36));
+		struct lens_state s;
+		memset(&s, 0, sizeof s);
+		s.view = (struct gsys_view){.on = p[3], .tab = p[4], .page = p[5],
+					    .switcher = p[6], .highlight = p[7], .changes = p[8],
+					    .at = sys_get_le32(p + 32)};
+		s.numbers = (struct lens_numbers){.battery = p[9], .link = p[10],
+						  .heap_free_kb = sys_get_le16(p + 11),
+						  .heap_size_kb = sys_get_le16(p + 13),
+						  .frame_us10 = sys_get_le16(p + 15),
+						  .messages = sys_get_le16(p + 22),
+						  .uptime_s = sys_get_le32(p + 18),
+						  .frames = sys_get_le32(p + 24),
+						  .clock_min = sys_get_le32(p + 28)};
+		if (!have || memcmp(&s, &last, sizeof s) != 0) {
+			have = true;
+			last = s;
+			follow_cb(&s);
+		}
+	} else if (p[2] == KIND_TAPS && gestured_cb) {
+		static const enum gesture kinds[3] = {GESTURE_TAP, GESTURE_DOUBLE_TAP, GESTURE_LONG_PRESS};
+		static uint8_t seen[3];
+		static bool have;
+		for (int k = 0; k < 3 && have; k++) {
+			for (uint8_t n = (uint8_t)(p[3 + k] - seen[k]); n; n--) {
+				gestured_cb(kinds[k]);
+			}
+		}
+		have = true;
+		memcpy(seen, p + 3, sizeof seen);
+	}
+}
+
+void lens_init(void (*follow)(const struct lens_state *s), void (*gestured)(enum gesture g))
+{
+	follow_cb = follow;
+	gestured_cb = gestured;
+	netlink_on_esb(received);
+	k_work_reschedule(&repeat, K_MSEC(REPEAT_MS));
+}
+
+void lens_publish(const struct lens_state *s)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	/* A new view goes at once; new numbers alone with the next repeat (every 250 ms). */
+	bool moved = memcmp(&now.view, &s->view, sizeof now.view) != 0 ||
+		     now.numbers.clock_min != s->numbers.clock_min; /* a new minute: on both at once */
+	now = *s;
+	k_mutex_unlock(&lock);
+	if (moved) {
+		k_work_reschedule(&repeat, K_NO_WAIT);
+	}
+}
+
+void lens_gesture(enum gesture g)
+{
+	if (g < GESTURE_TAP || g > GESTURE_LONG_PRESS) {
+		return;
+	}
+	k_mutex_lock(&lock, K_FOREVER);
+	counts[g - GESTURE_TAP]++;
+	k_mutex_unlock(&lock);
+	k_work_reschedule(&repeat, K_NO_WAIT);
+}

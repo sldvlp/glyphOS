@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * Renders a GlyphOS scene on the computer, frame by frame, exactly as the
- * glasses will: one raw 8-bit frame per 11 ms tick, for tools/film.py.
+ * glasses will: one raw 8-bit frame per 17 ms tick, for tools/film.py.
  *
  *   ./preview splash 3000 out.raw
  */

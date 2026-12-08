@@ -4,15 +4,15 @@ CORE = core/gx_expr.c core/gx_list.c core/gx_build.c
 
 all: tools/preview tests/check_golden tests/test_link
 
-tools/preview: tools/preview.c shell/splash.c shell/buffers.c $(CORE)
+tools/preview: tools/preview.c shell/splash.c shell/buffers.c shell/gx_text.c shell/fonts_inter.c $(CORE)
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 
 tests/check_golden: tests/check_golden.c $(CORE)
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 
 # The link (Bluetooth writes -> messages -> frames), on the computer.
-tests/test_link: tests/test_link.c port/g1/link.c $(CORE)
-	$(CC) $(CFLAGS) -DGX_MAX_RESOURCES=80 -o $@ $^ -lm
+tests/test_link: tests/test_link.c firmware/src/link.c $(CORE)
+	$(CC) $(CFLAGS) -DGX_MAX_RESOURCES=256 -o $@ $^ -lm
 
 test-link: tests/test_link
 	./tests/test_link
@@ -25,17 +25,23 @@ test: tests/check_golden
 splash: tools/preview
 	./tools/preview splash 3200 /tmp/splash.raw && python3 tools/film.py /tmp/splash.raw docs/splash.gif --sheet docs/splash-frames.png
 
-# The shell, scripted (look up, tap, tap...), with the G1's own fonts from the firmware tree.
-# The firmware tree, for the G1's own fonts (glyphOS lives in it as glyphos/).
-FW ?= ..
-tools/shell_preview: tools/shell_preview.c shell/shell.c shell/gx_text.c shell/buffers.c port/g1/fonts_g1.c tools/host_fonts.c $(CORE) /tmp/glyphos_gui_fonts.c
-	$(CC) $(CFLAGS) -DGX_MAX_RESOURCES=80 -o $@ $^ -lm
+# The shell, scripted (look up, tap, tap...), with glyphOS's fonts.
+tools/shell_preview: tools/shell_preview.c shell/shell.c shell/gx_text.c shell/buffers.c shell/fonts_inter.c shell/gesture.c $(CORE)
+	$(CC) $(CFLAGS) -DGX_MAX_RESOURCES=256 -o $@ $^ -lm
 
-/tmp/glyphos_gui_fonts.c: $(FW)/src/fonts/gui_fonts.c
-	{ echo '#include <stdint.h>'; echo 'struct font_glyph_idx { uint16_t code; uint8_t width; uint8_t pad; };'; \
-	  grep -v '#include "../gui/gui.h"' $<; } > $@
+# glyphsim: both lenses in real time, in a browser (http://127.0.0.1:8341).
+SIM_SRC = tools/glyphsim.c shell/system.c shell/shell.c shell/splash.c shell/gx_text.c shell/buffers.c shell/fonts_inter.c shell/gesture.c $(CORE)
+tools/glyphsim: $(SIM_SRC) shell/*.h core/*.h
+	$(CC) $(CFLAGS) -DGX_MAX_RESOURCES=256 -DSHELL_INSTANCES=2 -DGX_CUSTOM_ALLOC -o $@ $(SIM_SRC) -lm
+
+sim: tools/glyphsim
+	./tools/glyphsim
+
+# glyphOS's fonts, from Inter.
+fonts:
+	python3 tools/mkfont.py shell/fonts_inter.c runtime/fonts/inter.json
 
 shell: tools/shell_preview
 	./tools/shell_preview /tmp/shell.raw && python3 tools/film.py /tmp/shell.raw docs/shell.gif --every 2
 
-.PHONY: all test test-link splash shell
+.PHONY: all test test-link splash shell fonts sim

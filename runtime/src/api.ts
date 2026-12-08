@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * The glyphOS app API: what an app is, and what it can do.
+ *
+ * An app is a folder under apps/ with an `app.ts` whose default export is an
+ * `App`. On the glasses it is one item of the carousel (a long press opens
+ * it). It runs here, on the computer (later on the phone too); the glasses
+ * only show what it draws and send back the taps made while it is on show.
+ *
+ *   import type { App } from "../../runtime/src/api.ts";
+ *   export default {
+ *     name: "Hello",
+ *     start(ui) { ui.show(ui.screen().header("Hello").text("Hi", 320, 80, { center: true })); },
+ *     input(gesture, ui) { ... },
+ *   } satisfies App;
+ */
+import type { CfwSession, DisplayList, Expr } from "@gabrielevierti/glyph/cfw";
+
+/** What the wearer does while the app is on show. A long press is the system's: it opens the carousel. */
+export type Gesture = "tap" | "double";
+export type Curve = "linear" | "smoothstep" | "inQuad" | "outQuad" | "inOutQuad" | "inCubic" | "outCubic" | "inOutCubic";
+export type Coord = number | Expr;
+export type Font = "text" | "small" | "digits" | "clock";
+
+export interface TextOptions {
+  /**
+   * "text": 26 px rows, all of ASCII. "small": 16 px, for labels in capitals.
+   * "digits": 39 px, digits : - . % and space. "clock": 76 px, digits and :.
+   * Text goes to the glasses a character at a time, each kept there, so new
+   * text (a timer every second, a new slide) costs a few bytes, not an image.
+   */
+  font?: Font;
+  /** 0 to 15. Default 15. */
+  level?: number;
+  /** Centre the text on x instead of starting it there. */
+  center?: boolean;
+  /** Align its right edge on x. */
+  right?: boolean;
+  /** Only this window of it shows (it can move: give Exprs). */
+  clip?: { x: Coord; y: Coord; width: Coord; height: Coord };
+  /** Stays put while the first screen rises in. */
+  fixed?: boolean;
+}
+
+/** A screen being built: Glyph CFW's list, with text and motion made short. */
+export interface Screen {
+  /**
+   * The list itself, for everything Glyph CFW can draw (copies, nested lists,
+   * images...). What is drawn on it directly does not rise in with the rest.
+   */
+  readonly list: DisplayList;
+  text(text: string, x: Coord, y: Coord, options?: TextOptions): Screen;
+  box(x: Coord, y: Coord, width: number, height: number,
+      style?: { fill?: number; border?: number; radius?: number; clip?: TextOptions["clip"] }): Screen;
+  line(x0: Coord, y0: Coord, x1: Coord, y1: Coord, level?: number): Screen;
+  /**
+   * The top bar every glyphOS screen has: a bright dot and `title` (in small
+   * capitals) on the left, `right` on the right (default: the time).
+   * The content goes from y = 44 to 180.
+   */
+  header(title: string, right?: string): Screen;
+  /** A row of hints at the bottom, as the glasses draw theirs: [gesture, what it does] pairs. */
+  hints(...pairs: [string, string][]): Screen;
+}
+
+export interface UI {
+  readonly width: 640;
+  readonly height: 200;
+  /** A new, empty screen. The first one of the app rises into place. */
+  screen(): Screen;
+  /** Show it: the glasses play its motion from now on, by themselves. */
+  show(screen: Screen): void;
+  /** A number that moves: from `from` to `to` over `ms`, after `delay`, on the glasses' own clock. */
+  move(from: number, to: number, ms: number, options?: { delay?: number; curve?: Curve }): Expr;
+  /** The width text will take. */
+  measure(text: string, font?: Font): number;
+  /** `text` broken into lines at most `width` px wide (words kept whole when they fit). */
+  wrap(text: string, width: number, font?: Font): string[];
+  /** Calls `fn` every `ms` while this app is on show (stopped when it is left). */
+  every(ms: number, fn: () => void): void;
+  /** A notification: on the Dashboard, under this app's name. Works when the app is not on show too. */
+  notify(text: string): void;
+  /** Glyph CFW's session, for anything beyond the above. */
+  readonly session: CfwSession;
+}
+
+export interface App {
+  /** The app's name, a few letters: the carousel and its top bar show it. */
+  name: string;
+  /** The app came on show: draw it. */
+  start(ui: UI): void | Promise<void>;
+  /** A tap or a double tap while it is on show. */
+  input?(gesture: Gesture, ui: UI): void | Promise<void>;
+  /** It went away. Timers from `every` stop by themselves. */
+  stop?(): void;
+}

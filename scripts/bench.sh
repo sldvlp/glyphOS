@@ -7,7 +7,7 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-$HERE/work}
-FW=${1:-$WORK/Even-G1-Firmware/dfu_application_1.6.6.zip}
+FW=${1:-$(ls -t "$HERE"/out/glyphos-*_dfu_application.zip 2>/dev/null | head -1)}
 FW=$(cd "$(dirname "$FW")" && pwd)/$(basename "$FW")
 RENODE=${RENODE:-/Applications/Renode.app/Contents/MacOS/renode}
 OUT=$WORK/bench.txt

@@ -2,7 +2,10 @@
 /*
  * GlyphOS - the shell: the screens you see when you look up.
  *
- * Pages in a row (Clock, Status, Motion, System, About); a tap slides to the next.
+ * Three pages: Dashboard (the time, the next event, notifications, a ticker
+ * of stocks and news), Status (the glasses in numbers) and About. A tap slides
+ * to the next page, a double tap back. The apps are elsewhere (shell/system.c:
+ * a long press opens them).
  * Every screen is one display list: the shell builds it when something
  * changes, the display server plays it, frame by frame, until it stops moving.
  */
@@ -22,6 +25,7 @@ struct glyphos_stats {
 	int32_t heap_free;      /* the system heap glyphOS borrows from, bytes; -1 unknown */
 	int32_t libc_free;      /* the firmware's own (newlib) heap, bytes; -1 unknown */
 	uint32_t link_messages; /* draw-protocol messages from the phone */
+	int32_t heap_size;      /* the system heap's size, bytes; -1 unknown */
 };
 
 /* What the shell needs from the glasses. */
@@ -37,12 +41,48 @@ struct glyphos_sys {
 
 enum shell_event { SHELL_TAP = 1, SHELL_DOUBLE_TAP = 2 };
 
+/* Shells in one program: 1 on the glasses; the simulator runs both lenses in one process. */
+#ifndef SHELL_INSTANCES
+#define SHELL_INSTANCES 1
+#endif
+/* Which shell the calls below act on (each with its own context and list buffer). */
+void shell_use(int instance);
+
 void shell_init(struct gx_ctx *c, const struct glyphos_sys *sys);
 /* Each returns true if it presented a new list: the display server restarts its clock. */
-bool shell_enter(void);
-bool shell_input(enum shell_event e);
-bool shell_tick(void);
+#define SHELL_PAGES 3 /* Dashboard, Status, About */
+
+/*
+ * What the Dashboard shows besides the time: lines the host sends (link v2's
+ * DASH), per section. A line is fields split by '|': calendar "10:30|Standup",
+ * notification "WhatsApp|Giada: arrivo", stock "AAPL|231.40|+1.2%",
+ * news "ANSA|A headline". Printable ASCII (the host transliterates).
+ */
+enum { DASH_CALENDAR, DASH_NOTIFICATIONS, DASH_STOCKS, DASH_NEWS, DASH_SECTIONS };
+#define DASH_LINES 4
+#define DASH_TEXT 96
+struct glyphos_dash {
+	uint8_t count[DASH_SECTIONS];  /* lines held */
+	uint8_t total[DASH_SECTIONS];  /* how many there are (e.g. unread notifications) */
+	char line[DASH_SECTIONS][DASH_LINES][DASH_TEXT + 1];
+};
+/* The Dashboard's data, for the current instance (kept by the caller). NULL: none yet. */
+void shell_set_dash(const struct glyphos_dash *dash);
+/* dir 0: rising (looking up); 1 / -1: sliding in from the right / left. */
+bool shell_enter(int dir);
+/* To page `to`, sliding (dir 1: the new page comes from the right). */
+bool shell_turn(int to, int dir);
+bool shell_tick(void); /* call every few seconds: Status's numbers, the time */
+bool shell_wants_tick(void); /* true: call shell_tick() now, not in a second (Status's dials, once it has arrived) */
 bool shell_redraw(void); /* the current page, still */
+/* The page on show (0 = Status). shell_set_page() before shell_enter() chooses it. */
+int shell_page(void);
+void shell_set_page(int page);
+bool shell_goto(int page);
+/* App tabs after the pages: the page indicator counts them. */
+void shell_set_apps(int apps);
+/* The page indicator, for the system's other screens: `count` segments, the bright one from `from` to `to`. */
+void shell_indicator(struct gx_dl *d, int count, int from, int to, struct gx_timing t);
 /* Bytes the last list took, and the most it may take. */
 uint32_t shell_list_bytes(void);
 uint32_t shell_list_capacity(void);

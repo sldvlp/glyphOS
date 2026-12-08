@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/** The UI an app gets (api.ts): text from glyphOS's own fonts, motion as Glyph CFW expressions. */
+import { readFileSync } from "node:fs";
+import { CfwSession, DisplayList, E } from "@gabrielevierti/glyph/cfw";
+import type { Coord, Curve, Font, Screen, TextOptions, UI } from "./api.ts";
+
+interface FontData { height: number; spacing: number; glyphs: Record<string, [number, string]> }
+const fontFile = new URL("../fonts/inter.json", import.meta.url);
+const fonts: Record<string, FontData> = JSON.parse(readFileSync(fontFile, "utf8")).fonts;
+const glyphCache = new Map<string, { width: number; levels: Uint8Array }>();
+
+function glyph(font: string, code: number): { width: number; levels: Uint8Array } | null {
+  const key = font + ":" + code;
+  let g = glyphCache.get(key);
+  if (!g) {
+    const entry = fonts[font]?.glyphs[String(code)];
+    if (!entry) return null;
+    g = { width: entry[0], levels: Uint8Array.from(Buffer.from(entry[1], "base64")) };
+    glyphCache.set(key, g);
+  }
+  return g;
+}
+
+export function measure(text: string, font: Font = "text"): number {
+  const f = fonts[font];
+  text = ascii(text);
+  let w = 0;
+  for (const ch of text) {
+    const g = glyph(font, ch.codePointAt(0)!) ?? glyph(font, 32);
+    w += (g?.width ?? 0) + f.spacing;
+  }
+  return Math.max(0, w - f.spacing);
+}
+
+/** Text as one image (levels 0-15, one per pixel). */
+function render(text: string, font: Font): { levels: Uint8Array; width: number; height: number } {
+  const f = fonts[font];
+  const width = Math.max(1, measure(text, font)), height = f.height;
+  const levels = new Uint8Array(width * height);
+  let x = 0;
+  for (const ch of text) {
+    const g = glyph(font, ch.codePointAt(0)!) ?? glyph(font, 32);
+    if (!g) continue;
+    for (let y = 0; y < height; y++) {
+      for (let i = 0; i < g.width; i++) {
+        const v = g.levels[y * g.width + i];
+        if (v && x + i < width) levels[y * width + x + i] = v;
+      }
+    }
+    x += g.width + f.spacing;
+  }
+  return { levels, width, height };
+}
+
+const curves = new Set(["smoothstep", "inQuad", "outQuad", "inOutQuad", "inCubic", "outCubic", "inOutCubic"]);
+
+/** Plain ASCII, as the glasses' fonts have it: accents dropped, quotes and dashes made simple. */
+export function ascii(text: string): string {
+  return text
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/[‘’´]/g, "'").replace(/[“”«»]/g, '"')
+    .replace(/[–—]/g, "-").replace(/…/g, "...").replace(/ /g, " ")
+    .replace(/[^\x20-\x7e]/g, "");
+}
+
+export function wrap(text: string, width: number, font: Font = "text"): string[] {
+  const lines: string[] = [];
+  for (const para of ascii(text).split(/\n/)) {
+    let line = "";
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (measure(next, font) <= width) { line = next; continue; }
+      if (line) lines.push(line);
+      line = word;
+      while (measure(line, font) > width && line.length > 1) { // a word wider than the line
+        let cut = line.length - 1;
+        while (cut > 1 && measure(line.slice(0, cut), font) > width) cut--;
+        lines.push(line.slice(0, cut));
+        line = line.slice(cut);
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+const RISE_MS = 420;
+const add = (a: Coord, b: Coord): Coord =>
+  typeof a === "number" && typeof b === "number" ? a + b : typeof a === "number" ? (b as any).add(a) : (a as any).add(b);
+
+export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInterval>>,
+                       notify: (text: string) => void): UI {
+  // Images the screen on show uses; the rest are evicted, so the glasses' cache never fills.
+  let shown = new Set<string>();
+  let first = true;
+  const used = new WeakMap<Screen, Set<string>>();
+  const ui: UI = {
+    width: 640,
+    height: 200,
+    session,
+    screen(): Screen {
+      // The glasses' canvas is 640 x 200 with no screen buffer: a list starts from black.
+      const list = new DisplayList().clear(0);
+      const keys = new Set<string>();
+      // The app's first screen rises into place, as the glasses' own pages do when you look up.
+      const rise = first ? E.progress(RISE_MS, 0).curve("outCubic" as any).lerp(20, 0).toInt() : null;
+      first = false;
+      const Y = (y: Coord): Coord => (rise ? add(y, rise) : y);
+      const clipOf = (c?: TextOptions["clip"]) => (c ? { ...c, y: Y(c.y) } : undefined);
+      const image = (key: string, r: { levels: Uint8Array; width: number; height: number }) => {
+        keys.add(key);
+        return session.image(key, r.levels, r.width, r.height);
+      };
+      const scr: Screen = {
+        list,
+        text(raw: string, x: Coord, y: Coord, o: TextOptions = {}) {
+          const font = o.font ?? "text";
+          const text = ascii(raw);
+          const w = measure(text, font);
+          const shift = o.center ? -Math.round(w / 2) : o.right ? -w : 0;
+          const at = { y: o.fixed ? y : Y(y), clip: o.clip ? (o.fixed ? o.clip : clipOf(o.clip)) : undefined };
+          const style = { brightness: o.level ?? 15, transparent: true };
+          const opts = at.clip ? { clip: at.clip as any } : {};
+          // A character at a time: each one goes to the glasses once and is drawn again and again,
+          // so new text costs a few bytes of list, not a new image (a timer, a new slide).
+          let dx = shift;
+          for (const ch of text) {
+            if (ch !== " ") list.image(image(`char:${font}:${ch}`, render(ch, font)), add(x, dx), at.y, style, opts);
+            dx += measure(ch, font) + fonts[font].spacing;
+          }
+          return scr;
+        },
+        box(x: Coord, y: Coord, width: number, height: number, style = {}) {
+          list.roundRect(x, Y(y), width, height, { fill: style.fill ?? 15, border: style.border, radius: style.radius ?? 0 },
+            style.clip ? { clip: clipOf(style.clip) as any } : {});
+          return scr;
+        },
+        line(x0: Coord, y0: Coord, x1: Coord, y1: Coord, level = 15) {
+          list.line(x0, Y(y0), x1, Y(y1), level);
+          return scr;
+        },
+        header(title: string, right?: string) {
+          // As the glasses' own screens draw it (shell/shell.c): 40 px margins, text at y = 16; it stays put.
+          list.roundRect(40, 20, 5, 5, { fill: 15, radius: 2 });
+          scr.text(title.toUpperCase(), 54, 16, { font: "small", level: 8, fixed: true });
+          const now = new Date();
+          const r = right ?? `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+          scr.text(r.toUpperCase(), 600, 16, { font: "small", level: 6, fixed: true, right: true });
+          return scr;
+        },
+        hints(...pairs: [string, string][]) {
+          // "TAP  NEXT      DOUBLE  BACK": the gesture brighter than what it does.
+          const parts = pairs.flatMap(([g, what]) => [[g.toUpperCase(), 6, 8], [what.toUpperCase(), 3, 30]] as const);
+          const total = parts.reduce((w, [t, , gap]) => w + measure(t, "small") + gap, 0) - 30;
+          let x = 320 - Math.round(total / 2);
+          for (const [t, level, gap] of parts) {
+            scr.text(t, x, 176, { font: "small", level, fixed: true });
+            x += measure(t, "small") + gap;
+          }
+          return scr;
+        },
+      };
+      used.set(scr, keys);
+      return scr;
+    },
+    show(screen: Screen) {
+      session.present(screen.list);
+      const now = used.get(screen) ?? new Set<string>();
+      for (const key of shown) if (!now.has(key)) session.evict(key);
+      shown = now;
+    },
+    move(from: number, to: number, ms: number, o: { delay?: number; curve?: Curve } = {}) {
+      let p = E.progress(ms, o.delay ?? 0);
+      if (o.curve && o.curve !== "linear" && curves.has(o.curve)) p = p.curve(o.curve as any);
+      return p.lerp(from, to).toInt();
+    },
+    measure,
+    wrap,
+    every(ms: number, fn: () => void) {
+      timers.add(setInterval(() => {
+        try { fn(); } catch (e) { console.error(e); }
+      }, ms));
+    },
+    notify,
+  };
+  return ui;
+}

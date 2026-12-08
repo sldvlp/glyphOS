@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>glyphOS simulator</title>
+<style>
+  :root {
+    --bg: #0b0e12; --panel: #12161c; --panel-2: #171c24; --line: #262d38;
+    --text: #d7dde5; --muted: #7d8794; --green: #3cff6e; --green-dim: #2ea04333;
+    --amber: #e3b341; --red: #f85149; --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 16px;
+           padding: 14px 28px; background: #0b0e12e6; backdrop-filter: blur(10px);
+           border-bottom: 1px solid var(--line); }
+  .brand { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
+  .brand > span { color: var(--muted); font-weight: 450; margin-left: 6px; }
+  .chips { display: flex; gap: 8px; margin-left: auto; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 999px;
+          background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.wait { background: var(--amber); animation: pulse 1.2s ease-in-out infinite; }
+  .dot.off { background: var(--red); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  main { max-width: 1480px; margin: 0 auto; padding: 22px 28px 60px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+       font-weight: 650; margin: 0 0 12px; display: flex; align-items: baseline; gap: 10px; }
+  h2 em { font-style: normal; text-transform: none; letter-spacing: 0; font-weight: 450; }
+  .lenses { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 900px) { .lenses { grid-template-columns: 1fr; } }
+  .lens { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .lens .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .lens .name { font-weight: 600; }
+  .lens .role { color: var(--muted); font-size: 12.5px; }
+  .glass { position: relative; border-radius: 10px; overflow: hidden; background: #000;
+           box-shadow: inset 0 0 0 1px #1d232c, 0 8px 30px #0006; }
+  canvas { display: block; width: 100%; aspect-ratio: 640 / 200; image-rendering: pixelated; }
+  .lens .bar { display: flex; gap: 8px; margin-top: 12px; }
+  button { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line);
+           border-radius: 9px; padding: 8px 14px; cursor: pointer; user-select: none;
+           transition: background .12s, border-color .12s, transform .06s; }
+  button:hover { border-color: #3a4352; }
+  button:active, button.on { background: var(--green-dim); border-color: var(--green); }
+  button:active { transform: translateY(1px); }
+  button.touch { flex: 1; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 18px 0 0;
+              padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+  .controls .keys { color: var(--muted); font-size: 13px; display: flex; gap: 14px; flex-wrap: wrap; }
+  kbd { font: 12px ui-monospace, Menlo, monospace; background: var(--panel-2); border: 1px solid var(--line);
+        border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--text); }
+  .controls label { margin-left: auto; color: var(--muted); display: flex; gap: 7px; align-items: center; cursor: pointer; }
+  section.emu { margin-top: 34px; }
+  .emubox { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .waiting { padding: 22px; }
+  .waiting p { margin: 0 0 12px; }
+  pre { margin: 0; max-height: 320px; overflow: auto; background: #07090c; border: 1px solid var(--line);
+        border-radius: 8px; padding: 12px; color: #9aa4b2; font: 12px/1.5 ui-monospace, Menlo, monospace;
+        white-space: pre-wrap; }
+  .guide { color: #7d8794; }
+  .guide b { color: #3cff6e; font-weight: 600; }
+  iframe { display: none; width: 100%; height: 2300px; border: 0; background: #0d1117; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">glyphOS <span>simulator · v<span id="ver"></span></span></div>
+  <div class="chips">
+    <span class="chip"><span class="dot ok"></span>real time</span>
+    <span class="chip" id="emuchip"><span class="dot" id="emudot"></span><span id="emustate">emulator</span></span>
+  </div>
+</header>
+
+<main>
+  <h2>Real time <em>the screens' own code, up to 60 frames a second</em></h2>
+  <div class="lenses">
+    <div class="lens">
+      <div class="top"><span class="name">Left lens</span><span class="role">slave</span></div>
+      <div class="glass"><canvas id="c1" width="640" height="200"></canvas></div>
+      <div class="bar"><button class="touch" data-l="1">touch bar</button></div>
+    </div>
+    <div class="lens">
+      <div class="top"><span class="name">Right lens</span><span class="role">master · IMU</span></div>
+      <div class="glass"><canvas id="c0" width="640" height="200"></canvas></div>
+      <div class="bar"><button id="head">head up</button><button class="touch" data-l="0">touch bar</button></div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="keys">
+      <span><kbd>U</kbd> head up / down</span>
+      <span><kbd>L</kbd> left touch bar</span>
+      <span><kbd>Space</kbd> right touch bar</span>
+      <span>click = tap · twice = double tap · hold = long press</span>
+    </div>
+    <div class="keys guide">
+      <span>Home: <b>tap</b> / <b>double</b> Dashboard · Status · About</span>
+      <span><b>hold</b> the apps</span>
+      <span>there: <b>tap</b> next · <b>double</b> back · <b>hold</b> open</span>
+    </div>
+    <label id="bothopt" hidden><input type="checkbox" id="both" checked> also drive the emulator</label>
+  </div>
+
+  <section class="emu" id="emu" hidden>
+    <h2>Emulator <em>the real firmware on emulated chips · Renode</em></h2>
+    <div class="emubox">
+      <div class="waiting" id="waiting">
+        <p id="waitmsg">Starting the emulator… the first start compiles its hardware models and takes about a minute.</p>
+        <pre id="log">(no output yet)</pre>
+      </div>
+      <iframe id="frame" title="emulator"></iframe>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const ctx = [$("c0"), $("c1")].map(c => c.getContext("2d"));
+const img = ctx.map(c => c.createImageData(640, 200));
+const pal = [];
+for (let i = 0; i < 16; i++) pal.push([60 * i / 15 | 0, 255 * i / 15 | 0, 110 * i / 15 | 0]);
+
+let emuPort = 0, emuUp = false;
+function send(q) {
+  const emu = emuUp && $("both").checked ? "&emu=1" : "";
+  fetch("/in?" + q + emu);
+}
+
+let up = false;
+$("head").onclick = () => {
+  up = !up;
+  $("head").textContent = up ? "head down" : "head up";
+  $("head").classList.toggle("on", up);
+  send("head=" + (up ? 1 : 0));
+};
+for (const b of document.querySelectorAll(".touch")) {
+  const l = b.dataset.l;
+  b.onpointerdown = e => { b.setPointerCapture(e.pointerId); b.classList.add("on"); send("touch=1&l=" + l); };
+  b.onpointerup = () => { b.classList.remove("on"); send("touch=0&l=" + l); };
+}
+const keyLens = { " ": 0, l: 1 }, held = {};
+onkeydown = e => {
+  const k = e.key.toLowerCase();
+  if (e.repeat || e.target.tagName === "INPUT") return;
+  if (k === "u") $("head").onclick();
+  else if (k in keyLens) {
+    e.preventDefault(); held[k] = true;
+    document.querySelector(`.touch[data-l="${keyLens[k]}"]`).classList.add("on");
+    send("touch=1&l=" + keyLens[k]);
+  }
+};
+onkeyup = e => {
+  const k = e.key.toLowerCase();
+  if (!held[k]) return;
+  held[k] = false;
+  document.querySelector(`.touch[data-l="${keyLens[k]}"]`).classList.remove("on");
+  send("touch=0&l=" + keyLens[k]);
+};
+
+async function frames() {
+  try {
+    const b = new Uint8Array(await (await fetch("/f")).arrayBuffer());
+    for (let l = 0; l < 2; l++) {
+      const d = img[l].data, o = l * 64000;
+      for (let i = 0; i < 64000; i++) {
+        const v = b[o + i], q = i * 8;
+        let p = pal[v >> 4];
+        d[q] = p[0]; d[q + 1] = p[1]; d[q + 2] = p[2]; d[q + 3] = 255;
+        p = pal[v & 15];
+        d[q + 4] = p[0]; d[q + 5] = p[1]; d[q + 6] = p[2]; d[q + 7] = 255;
+      }
+      ctx[l].putImageData(img[l], 0, 0);
+    }
+  } catch (e) { await new Promise(r => setTimeout(r, 500)); }
+  requestAnimationFrame(frames);
+}
+frames();
+
+function emuState(state, text) {
+  $("emudot").className = "dot " + state;
+  $("emustate").textContent = text;
+}
+async function watchEmulator() {
+  const info = await (await fetch("/emu")).json();
+  $("ver").textContent = info.version;
+  emuPort = info.port;
+  if (!emuPort) { $("emuchip").hidden = true; return; }
+  $("emu").hidden = false;
+  emuState("wait", "emulator starting");
+  for (;;) {
+    const s = await (await fetch("/emu/status")).json();
+    if (s.log) { const pre = $("log"); const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+                 pre.textContent = s.log; if (atEnd) pre.scrollTop = pre.scrollHeight; }
+    if (s.up && !emuUp) {
+      emuUp = true;
+      $("bothopt").hidden = false;
+      $("frame").src = `http://127.0.0.1:${emuPort}/`;
+      $("frame").style.display = "block";
+      $("waiting").style.display = "none";
+      emuState("ok", "emulator running");
+    } else if (!s.up && emuUp) {
+      emuUp = false;
+      $("frame").style.display = "none";
+      $("waiting").style.display = "";
+      $("waitmsg").textContent = "The emulator stopped. Its output:";
+      emuState("off", "emulator stopped");
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+watchEmulator();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+description: Awinic AW93203 capacitive touch controller (the G1's touch bar)
+compatible: "awinic,aw93203"
+include: i2c-device.yaml
+properties:
+  irq-gpios:
+    type: phandle-array
+    required: true
+  power-gpios:
+    type: phandle-array

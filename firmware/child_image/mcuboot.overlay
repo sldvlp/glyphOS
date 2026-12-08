@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* MCUboot is built only so that the partition layout and the signing agree: the glasses keep theirs. */
+/ {
+	chosen {
+		nordic,pm-ext-flash = &extflash;
+	};
+	aliases {
+		/delete-property/ spi-flash0;
+	};
+};
+&qspi {
+	/delete-node/ mx25r6435f@0;
+	extflash: mx25u256@0 {
+		compatible = "nordic,qspi-nor";
+		reg = <0>;
+		writeoc = "pp4io";
+		readoc = "read4io";
+		sck-frequency = <32000000>;
+		jedec-id = [c2 25 39];
+		size = <268435456>;
+		has-dpd;
+		t-enter-dpd = <10000>;
+		t-exit-dpd = <35000>;
+	};
+};

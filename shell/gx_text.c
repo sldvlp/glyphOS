@@ -24,7 +24,7 @@ void gx_glyphs_init(struct gx_glyphs *g, struct gx_ctx *c, uint16_t first, uint1
 	memset(g, 0, sizeof *g);
 	g->ctx = c;
 	g->first = first;
-	g->count = count > 64 ? 64 : count;
+	g->count = count > 128 ? 128 : count;
 }
 
 void gx_glyphs_reset(struct gx_glyphs *g)

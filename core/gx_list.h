@@ -28,7 +28,7 @@
 #define GX_MAX_RESOURCE_BYTES 65536
 #define GX_MAX_CALLS 4096
 #define GX_MAX_DEPTH 8
-#define GX_FRAME_MS 11
+#define GX_FRAME_MS 17 /* 60 frames a second at most: more would not show on the lens */
 #define GX_MAX_WIDTH 640
 
 enum gx_draw {

@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "radio.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/uuid.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include "board.h"
+#include "link.h"
+
+LOG_MODULE_REGISTER(radio, LOG_LEVEL_INF);
+
+/*
+ * The glyphOS link rides the Nordic UART Service, as the G1 app's protocol did:
+ * any NUS client finds it (nRF Toolbox, the emulator's virtual phone, the
+ * phone app to come), and glyphOS's packets start with 0xA7, so anything else
+ * written to it (an Even app's heartbeat) is ignored.
+ *   service 6e400001-b5a3-f393-e0a9-e50e24dcca9e
+ *   RX      ...0002  host -> glasses (write, write without response)
+ *   TX      ...0003  glasses -> host (notify)
+ */
+#define LINK_UUID(n) BT_UUID_128_ENCODE(0x6e400000 | (n), 0xb5a3, 0xf393, 0xe0a9, 0xe50e24dcca9e)
+static struct bt_uuid_128 link_service = BT_UUID_INIT_128(LINK_UUID(0x0001));
+static struct bt_uuid_128 link_rx = BT_UUID_INIT_128(LINK_UUID(0x0002)); /* host -> glasses */
+static struct bt_uuid_128 link_tx = BT_UUID_INIT_128(LINK_UUID(0x0003)); /* glasses -> host */
+
+static atomic_t connections;
+static bool tx_subscribed;
+
+static ssize_t on_rx(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf, uint16_t len,
+		     uint16_t offset, uint8_t flags)
+{
+	glyphos_ble_rx(buf, len);
+	return len;
+}
+
+static void on_tx_ccc(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	tx_subscribed = value == BT_GATT_CCC_NOTIFY;
+}
+
+BT_GATT_SERVICE_DEFINE(link_svc,
+	BT_GATT_PRIMARY_SERVICE(&link_service),
+	BT_GATT_CHARACTERISTIC(&link_rx.uuid, BT_GATT_CHRC_WRITE | BT_GATT_CHRC_WRITE_WITHOUT_RESP,
+			       BT_GATT_PERM_WRITE, NULL, on_rx, NULL),
+	BT_GATT_CHARACTERISTIC(&link_tx.uuid, BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL, NULL),
+	BT_GATT_CCC(on_tx_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+);
+
+void radio_link_send(const uint8_t *data, uint16_t len)
+{
+	if (tx_subscribed) {
+		bt_gatt_notify(NULL, &link_svc.attrs[4], data, len);
+	}
+}
+
+bool radio_connected(void)
+{
+	return atomic_get(&connections) > 0;
+}
+
+static char name[24];
+static const struct bt_data ad[] = {
+	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
+	BT_DATA_BYTES(BT_DATA_UUID128_ALL, LINK_UUID(0x0001)),
+};
+static struct bt_data sd[1];
+
+static void advertise(struct k_work *w)
+{
+	int err = bt_le_adv_start(BT_LE_ADV_CONN, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+	if (err && err != -EALREADY) {
+		LOG_ERR("advertising: %d", err);
+	}
+}
+static K_WORK_DELAYABLE_DEFINE(advertise_work, advertise);
+
+static void connected(struct bt_conn *conn, uint8_t err)
+{
+	if (!err) {
+		atomic_inc(&connections);
+		LOG_INF("connected");
+	}
+	/* Room for one more (a second phone, or a computer doing an update). */
+	k_work_reschedule(&advertise_work, K_MSEC(100));
+}
+
+static void disconnected(struct bt_conn *conn, uint8_t reason)
+{
+	atomic_dec(&connections);
+	LOG_INF("disconnected (0x%02x)", reason);
+	/* Once the connection object is free again. */
+	k_work_reschedule(&advertise_work, K_MSEC(100));
+}
+
+BT_CONN_CB_DEFINE(conn_cb) = {
+	.connected = connected,
+	.disconnected = disconnected,
+};
+
+int radio_init(void)
+{
+	int err = bt_enable(NULL);
+	if (err) {
+		LOG_ERR("Bluetooth: %d", err);
+		return err;
+	}
+	bt_addr_le_t addr;
+	size_t count = 1;
+	bt_id_get(&addr, &count);
+	snprintf(name, sizeof name, "glyphOS %c %02X%02X%02X", board_is_right() ? 'R' : 'L', addr.a.val[2],
+		 addr.a.val[1], addr.a.val[0]);
+	bt_set_name(name);
+	sd[0] = (struct bt_data)BT_DATA(BT_DATA_NAME_COMPLETE, name, (uint8_t)strlen(name));
+	k_work_reschedule(&advertise_work, K_NO_WAIT);
+	LOG_INF("advertising as \"%s\"", name);
+	return 0;
+}

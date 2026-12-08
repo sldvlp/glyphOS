@@ -11,7 +11,7 @@
 
 #include "../core/gx_build.h"
 #include "../core/gx_list.h"
-#include "../port/g1/link.h"
+#include "../firmware/src/link.h"
 
 
 static struct gx_ctx ctx;

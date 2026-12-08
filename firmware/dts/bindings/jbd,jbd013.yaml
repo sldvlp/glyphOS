@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+description: JBD JBD013VGA micro-LED display (640x480, 4 bits a pixel), SPI mode 3
+compatible: "jbd,jbd013"
+include: spi-device.yaml

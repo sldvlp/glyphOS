@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * glyphOS on the G1: the two arms as one pair of glasses.
+ *
+ * The master (right arm) has the IMU that sees the head move and the touch bar
+ * the shell listens to; it tells the slave what the shell shows (screen on or
+ * off, which tab, which page, the carousel) over the ESB link, again and again, and the slave
+ * follows. The slave's own touch bar counts its gestures and sends the counts
+ * back the same way. A lost packet costs nothing: the next one says the same.
+ */
+#ifndef GLYPHOS_LENS_H_
+#define GLYPHOS_LENS_H_
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "gesture.h"
+#include "system.h"
+
+/* The numbers Status shows: the master's, so that both lenses show the same. */
+struct lens_numbers {
+	uint8_t battery;       /* %, 255 unknown */
+	uint8_t link;          /* a phone or computer is connected */
+	uint16_t heap_free_kb, heap_size_kb;
+	uint16_t frame_us10;   /* the time a frame takes, in 10 us */
+	uint16_t messages;     /* link messages so far */
+	uint32_t uptime_s;
+	uint32_t frames;
+	uint32_t clock_min;     /* the master's clock, minutes since 1970: both lenses tell the same time */
+};
+
+/* What the master shows: the system's view (system.h), and its numbers. */
+struct lens_state {
+	struct gsys_view view;
+	struct lens_numbers numbers;
+};
+
+/*
+ * On the slave, `follow` is called when the master's state changes; on the
+ * master, `gestured` for each gesture on the slave's touch bar. Both on the IPC thread.
+ */
+void lens_init(void (*follow)(const struct lens_state *s), void (*gestured)(enum gesture g));
+
+/* On the master: what the shell shows now. */
+void lens_publish(const struct lens_state *s);
+
+/* On the slave: a gesture on its touch bar, for the master. */
+void lens_gesture(enum gesture g);
+
+/* On the slave: a time on the master's clock (ms, 32 bits) on its own. */
+uint32_t lens_master_to_local(uint32_t master_ms);
+bool lens_synced(void);
+/* The master's clock, on either arm (ms): frames on both fall on the same ticks. */
+int64_t lens_shared_now(void);
+
+#endif

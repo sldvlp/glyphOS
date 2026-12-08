@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-#define GLYPHOS_LIST_CAP 8192
+#define GLYPHOS_LIST_CAP 12288
 extern uint8_t *glyphos_list_buf; /* GLYPHOS_LIST_CAP bytes, or NULL while lent out */
 
 #endif

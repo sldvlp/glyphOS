@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+description: The G1 arm's control and strap lines
+compatible: "glyphos,g1-lines"
+properties:
+  role-gpios:
+    type: phandle-array
+    required: true
+    description: low on the master (right) arm, high on the slave (left) arm
+  panel-neg-gpios:
+    type: phandle-array
+    required: true
+    description: display -2 V rail enable
+  pmic-reset-gpios:
+    type: phandle-array
+  nfc-lpd-gpios:
+    type: phandle-array
+  aux-gpios:
+    type: phandle-array

@@ -44,7 +44,7 @@ struct gx_coord gx_my(const struct gx_move *m, int y);
 struct gx_glyphs {
 	struct gx_ctx *ctx;
 	uint16_t first, count, used;
-	uint32_t key[64];
+	uint32_t key[128];
 };
 
 void gx_glyphs_init(struct gx_glyphs *g, struct gx_ctx *c, uint16_t first, uint16_t count);

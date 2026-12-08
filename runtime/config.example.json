@@ -1,0 +1,8 @@
+{
+  "calendars": [
+    "https://calendar.google.com/calendar/ical/.../basic.ics"
+  ],
+  "stocks": ["AAPL", "NVDA", "FTSEMIB.MI", "BTC-EUR"],
+  "news": { "url": "https://www.ansa.it/sito/ansait_rss.xml", "source": "ANSA" },
+  "weather": { "place": "Milano", "latitude": 45.4642, "longitude": 9.19 }
+}
