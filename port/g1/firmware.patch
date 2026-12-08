@@ -1,0 +1,118 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2b5e884..0e838ce 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -80,3 +80,24 @@ if(TARGET dfu_application_zip)
+     VERBATIM)
+   add_dependencies(dfu_application_versioned_zip dfu_application_zip)
+ endif()
++
++# ── glyphOS ──────────────────────────────────────────────────────────────
++set(GLYPHOS_SOURCES
++  glyphos/core/gx_expr.c
++  glyphos/core/gx_list.c
++  glyphos/core/gx_build.c
++  glyphos/shell/splash.c
++  glyphos/shell/gx_text.c
++  glyphos/shell/buffers.c
++  glyphos/shell/shell.c
++  glyphos/port/g1/fonts_g1.c
++  glyphos/port/g1/link.c
++  glyphos/port/g1/heap.c
++  glyphos/port/g1/glyphos_g1.c
++)
++target_sources(app PRIVATE ${GLYPHOS_SOURCES})
++# Every f32 operation rounded on its own, as Glyph's preview computes it.
++set_source_files_properties(${GLYPHOS_SOURCES} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
++  COMPILE_DEFINITIONS "GX_MAX_RESOURCES=80;GX_CUSTOM_ALLOC;GLYPHOS_LIST_DYNAMIC")
++set_source_files_properties(glyphos/port/g1/glyphos_g1.c PROPERTIES
++  INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src;${CMAKE_CURRENT_SOURCE_DIR}/src/panel_display;${CMAKE_CURRENT_SOURCE_DIR}/src/ui")
+diff --git a/prj.conf b/prj.conf
+index bbca55f..9fcad56 100644
+--- a/prj.conf
++++ b/prj.conf
+@@ -10,14 +10,16 @@ CONFIG_FP_HARDABI=y
+ CONFIG_CBPRINTF_FP_SUPPORT=y
+ 
+ # Kernel
+-CONFIG_ASSERT=y
+-CONFIG_ASSERT_LEVEL=2
+-CONFIG_SPIN_VALIDATE=y
++CONFIG_ASSERT=n
++# CONFIG_ASSERT_LEVEL is not set
++CONFIG_SPIN_VALIDATE=n
+ CONFIG_THREAD_CUSTOM_DATA=y
+ CONFIG_MAIN_STACK_SIZE=16384
+ CONFIG_EVENTS=y
+ # _system_heap (.data 0x20003978): init_bytes 0x10000, kheap buffer 0x20032868..0x20042868 (r2_kcfg)
+ CONFIG_HEAP_MEM_POOL_SIZE=65536
++# glyphOS borrows from the system heap and shows what is free on its System page
++CONFIG_SYS_HEAP_RUNTIME_STATS=y
+ CONFIG_RING_BUFFER=y
+ CONFIG_REBOOT=y
+ CONFIG_HWINFO=y
+diff --git a/src/ble/ble_proto.c b/src/ble/ble_proto.c
+index 7bc5be7..33fdcf5 100644
+--- a/src/ble/ble_proto.c
++++ b/src/ble/ble_proto.c
+@@ -30,6 +30,7 @@ void cJSON_Delete(cJSON *item);
+ 
+ #include "g1_log.h"
+ #include "ble_proto.h"
++#include "../../glyphos/port/g1/link.h"
+ #include "ble_ancs.h"
+ #include "../dashboard/dashboard.h"
+ #include "../display/display_thread.h"
+@@ -3715,6 +3716,10 @@ void ble_handle_rx_data(uint8_t *data, uint32_t len, int dump)
+   if (dump) {
+     dump_hex("BLE-rec", data, len);
+   }
++  /* glyphOS link: writes that start with 0xA7 are glyphOS's (glyphos/port/g1/link.h) */
++  if (glyphos_ble_rx(data, len)) {
++    return;
++  }
+   if (spec_ble_command_hook(data, len)) {
+     ble_dispatch_raw_packet(data, len);
+   }
+diff --git a/src/display/display_thread.c b/src/display/display_thread.c
+index 8e27c3c..28ab44c 100644
+--- a/src/display/display_thread.c
++++ b/src/display/display_thread.c
+@@ -18,6 +18,7 @@
+ #include "../panel_display/panel.h"
+ #include "../production_test/production_test.h"
+ #include "../ui/ui.h"
++#include "../../glyphos/port/g1/glyphos_g1.h"
+ 
+ #define DISPLAY_MSG_MAX_LEN 10
+ 
+@@ -64,7 +65,8 @@ int ui_task_handler(struct GlassesState *gs, int screen_id, void *ctx, int event
+   case 9:
+     return ui_teleprompter_task(panel, ctx, event);
+   case 6:
+-    return ui_DashBoard_task(panel, ctx, event);
++    /* glyphOS: the shell in place of the dashboard */
++    return glyphos_screen_task(panel, ctx, event);
+   case 12:
+     return ui_QuickNote_task(panel, ctx, event);
+   case 11:
+diff --git a/src/main.c b/src/main.c
+index 74d5a91..cc1a3c2 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -9,6 +9,7 @@
+ #include <zephyr/drivers/flash.h>
+ #include <zephyr/drivers/mfd/npm1300.h>
+ #include <zephyr/sys/reboot.h>
++#include "../glyphos/port/g1/glyphos_g1.h"
+ #include <zephyr/sys/atomic.h>
+ #include <hal/nrf_ipc.h>
+ #include <stdlib.h>
+@@ -1372,6 +1373,7 @@ int main(void)
+ 
+   s = init_context();
+   component_init(s);
++  glyphos_boot_splash(s, 2800); /* glyphOS */
+ 
+   init_threads(s);
+   k_msleep(2000);

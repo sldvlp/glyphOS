@@ -1,0 +1,14 @@
+# local only: firmware and simulator clones, builds, recordings, vendor images
+work/
+out/
+_to_delete/
+# build products
+tests/node_modules/
+tests/golden.mjs
+tests/*.bin
+tests/check_golden
+tests/test_link
+tools/preview
+tools/shell_preview
+*.raw
+.DS_Store

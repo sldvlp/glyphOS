@@ -1,0 +1,11 @@
+{
+  "name": "glyphos-golden",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "golden": "esbuild golden.ts --bundle --platform=node --format=esm --outfile=golden.mjs --log-level=warning && node golden.mjs golden.bin"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}

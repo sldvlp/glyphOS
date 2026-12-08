@@ -1,0 +1,134 @@
+diff --git a/models/JBD_Display.cs b/models/JBD_Display.cs
+index 493578e..28affa9 100644
+--- a/models/JBD_Display.cs
++++ b/models/JBD_Display.cs
+@@ -210,9 +210,16 @@ namespace Antmicro.Renode.Peripherals.SPI
+                 AddJournalEntry(0x02, true,
+                     string.Format("pixel-window x={0} y={1} bytes={2} (+1 nibble)",
+                         pixelX, pixelY, pixelBytesWritten));
+-                this.Log(LogLevel.Info, "pixel window done: x={0} y={1} {2} pixel bytes, frame #{3}",
++                this.Log(LogLevel.Noisy, "pixel window done: x={0} y={1} {2} pixel bytes, frame #{3}",
+                     pixelX, pixelY, pixelBytesWritten, FrameCounter);
+-                RecordFrame(lastNibble);
++                if(RecordOnSync)
++                {
++                    NoteWindow(lastNibble);
++                }
++                else
++                {
++                    RecordFrame(lastNibble);
++                }
+                 break;
+ 
+             case State.PixelCoord:
+@@ -225,6 +232,10 @@ namespace Antmicro.Renode.Peripherals.SPI
+ 
+             case State.CommandPayload:
+                 AddJournalEntry(currentOpcode, currentOpcodeKnown, FormatPayload());
++                if(RecordOnSync && currentOpcode == CommandSync && recordPending)
++                {
++                    RecordPendingFrame();
++                }
+                 break;
+ 
+             case State.DiscardFrame:
+@@ -243,6 +254,17 @@ namespace Antmicro.Renode.Peripherals.SPI
+         public bool FirstPixelInLowNibble { get; set; }
+         public byte FillByte { get; set; }
+ 
++        // Speed (glyphOS turbo patch). The firmware writes the panel a row at
++        // a time and ends each update with a SYNC (0x97). With RecordOnSync the
++        // recording gets one line per update, at the SYNC, its box covering
++        // every row written since the last one, instead of one line (a SHA-1
++        // and a deflate of the whole 150 KB framebuffer) per row: what the
++        // panel shows is the same, at a fraction of the cost. Off: as before.
++        public bool RecordOnSync { get; set; } = true;
++        // Fastest deflate for recorded frames (16-level images compress about
++        // as well either way). Off: Optimal, as before.
++        public bool FastCompression { get; set; } = true;
++
+         // Dummy bytes emitted after the 0x9F opcode, before the ID bytes.
+         // The real G1 firmware reads the ID on received bytes 2 and 3, so it
+         // needs one dummy byte of read latency (set to 1 in g1.resc). Default
+@@ -407,7 +429,7 @@ namespace Antmicro.Renode.Peripherals.SPI
+             {
+                 currentOpcodeKnown = true;
+                 state = State.CommandPayload;
+-                this.Log(LogLevel.Info, "known command 0x{0:X2} (panel meaning unknown), journaling without side effects", opcode);
++                this.Log(LogLevel.Noisy, "known command 0x{0:X2} (panel meaning unknown), journaling without side effects", opcode);
+             }
+             else
+             {
+@@ -462,6 +484,32 @@ namespace Antmicro.Renode.Peripherals.SPI
+             pixelBytesWritten++;
+         }
+ 
++        // RecordOnSync: remember the rows a completed window covered.
++        private void NoteWindow(bool lastNibble)
++        {
++            var firstPixel = (pixelY * BytesPerRow + pixelX / 2) * 2;
++            var endPixel = firstPixel + pixelBytesWritten * 2 + (lastNibble ? 1 : 0);
++            endPixel = Math.Min(Math.Max(endPixel, firstPixel + 1), Width * Height);
++            pendingFirstRow = Math.Min(pendingFirstRow, firstPixel / Width);
++            pendingLastRow = Math.Max(pendingLastRow, (endPixel - 1) / Width);
++            recordPending = true;
++        }
++
++        // RecordOnSync: at the SYNC, one line for every window since the last.
++        private void RecordPendingFrame()
++        {
++            lock(recorderLock)
++            {
++                if(recorder != null)
++                {
++                    WriteFrameLine(false, pendingFirstRow, pendingLastRow);
++                }
++            }
++            recordPending = false;
++            pendingFirstRow = int.MaxValue;
++            pendingLastRow = -1;
++        }
++
+         // Appends the line for the pixel window that just completed to the
+         // recording, if one is open. lastNibble: the window ended with the
+         // high nibble of one more byte (see FinishTransmission).
+@@ -476,7 +524,7 @@ namespace Antmicro.Renode.Peripherals.SPI
+             }
+         }
+ 
+-        private void WriteFrameLine(bool lastNibble)
++        private void WriteFrameLine(bool lastNibble, int boxFirstRow = -1, int boxLastRow = -1)
+         {
+             var time = machine.LocalTimeSource.ElapsedVirtualTime.TotalSeconds.ToString("F6", CultureInfo.InvariantCulture);
+             string sha1 = null;
+@@ -513,10 +561,19 @@ namespace Antmicro.Renode.Peripherals.SPI
+                 w = Width;
+             }
+ 
++            if(boxFirstRow >= 0)
++            {
++                x = 0;
++                w = Width;
++                firstRow = boxFirstRow;
++                lastRow = Math.Max(boxFirstRow, boxLastRow);
++            }
++
+             string packed;
+             using(var compressed = new MemoryStream())
+             {
+-                using(var deflate = new DeflateStream(compressed, CompressionLevel.Optimal, true))
++                using(var deflate = new DeflateStream(compressed,
++                    FastCompression ? CompressionLevel.Fastest : CompressionLevel.Optimal, true))
+                 {
+                     deflate.Write(framebuffer, 0, framebuffer.Length);
+                 }
+@@ -593,6 +650,9 @@ namespace Antmicro.Renode.Peripherals.SPI
+         private readonly object recorderLock = new object();
+         private string lastRecordedSha1;
+         private bool framebufferChanged;
++        private bool recordPending;
++        private int pendingFirstRow = int.MaxValue, pendingLastRow = -1;
++        private const byte CommandSync = 0x97;
+ 
+         private readonly byte[] coordBytes = new byte[3];
+         private readonly byte[] framebuffer = new byte[BytesPerRow * Height];
