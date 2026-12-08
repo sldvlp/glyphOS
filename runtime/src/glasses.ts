@@ -99,7 +99,9 @@ export class Glasses {
     this.tab = t;
     const entry = this.apps[t - 1];
     if (!entry) return;
-    // The glasses dropped what the last app left: a fresh session knows they hold nothing.
+    // Both arms drop what the last app left (L2_BEGIN, in the same stream as what follows):
+    // a fresh session knows they hold nothing.
+    this.link.send(Uint8Array.from([L2.BEGIN, t]));
     const session = new Session({ send: async m => this.link.send(m) });
     const timers: Timers = new Set();
     const ui = makeUI(session, timers, text => this.host?.notify(entry.app.name, text));

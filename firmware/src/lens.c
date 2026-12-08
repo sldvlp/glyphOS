@@ -22,15 +22,19 @@ LOG_MODULE_REGISTER(lens, LOG_LEVEL_INF);
  *     [13..14] heap KB  [15..16] frame time, 10 us  [18..21] uptime s
  *     [22..23] link messages  [24..27] frames  [28..31] clock, minutes
  *     [32..35] when what is on show started, master ms  [36..39] the master's ms as sent (little-endian)
+ *     [40] the state's number  [41] the app frames shown (view.app_seq)
  *   kind TAPS  (slave -> master): [3] taps [4] double taps [5] long presses, so far
+ *     [6] the last state's number it got  [7] [8] the app tab, and the app frames it has
  */
 #define MAGIC 0x67
-#define VERSION 5 /* 1: 0.3 (shell only), 2: 0.4-0.5 (the view), 3: the numbers, 4: the clock, 5: the timing */
+#define VERSION 6 /* 1: 0.3, 2: the view, 3: the numbers, 4: the clock, 5: the timing, 6: acks and app frames */
 #define KIND_STATE 1
 #define KIND_TAPS 2
-#define PKT_LEN 40
+#define PKT_LEN 44
 #define PKT_SEQ 0x11
 #define REPEAT_MS 250
+#define RESEND_MS 12 /* a new state, again and again until the slave says it has it */
+#define RESEND_MAX 40
 
 static struct lens_state now;
 static uint8_t counts[3]; /* slave: taps, double taps, long presses so far */
@@ -38,6 +42,11 @@ static K_MUTEX_DEFINE(lock);
 static void (*follow_cb)(const struct lens_state *s);
 static void (*gestured_cb)(enum gesture g);
 static uint8_t seq;
+static uint8_t state_no, acked_no;   /* master: the state's number, and the slave's last ack */
+static int resends;
+static uint8_t got_no;               /* slave: the last state's number it got */
+static uint8_t app_tab, app_count;   /* slave: the app frames it has */
+static void (*peer_cb)(uint8_t tab, uint8_t count);
 
 static void send(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(repeat, send);
@@ -62,16 +71,25 @@ static void send(struct k_work *w)
 		sys_put_le32(n->frames, p + 24);
 		sys_put_le32(n->clock_min, p + 28);
 		sys_put_le32(v->at, p + 32);
+		p[40] = state_no;
+		p[41] = v->app_seq;
 	} else {
 		p[2] = KIND_TAPS;
 		memcpy(p + 3, counts, sizeof counts);
+		p[6] = got_no;
+		p[7] = app_tab;
+		p[8] = app_count;
+	}
+	bool unacked = board_is_right() && acked_no != state_no && resends < RESEND_MAX;
+	if (unacked) {
+		resends++;
 	}
 	k_mutex_unlock(&lock);
 	seq = seq == 0xff ? 1 : seq + 1;
 	p[PKT_SEQ] = seq;
 	sys_put_le32((uint32_t)k_uptime_get(), p + 36); /* last: as near the radio as can be */
 	netlink_esb_send(p, sizeof p);
-	k_work_reschedule(&repeat, K_MSEC(REPEAT_MS));
+	k_work_reschedule(&repeat, K_MSEC(unacked ? RESEND_MS : REPEAT_MS));
 }
 
 /*
@@ -131,7 +149,7 @@ static void received(const uint8_t *p, size_t len)
 		memset(&s, 0, sizeof s);
 		s.view = (struct gsys_view){.on = p[3], .tab = p[4], .page = p[5],
 					    .switcher = p[6], .highlight = p[7], .changes = p[8],
-					    .at = sys_get_le32(p + 32)};
+					    .at = sys_get_le32(p + 32), .app_seq = p[41]};
 		s.numbers = (struct lens_numbers){.battery = p[9], .link = p[10],
 						  .heap_free_kb = sys_get_le16(p + 11),
 						  .heap_size_kb = sys_get_le16(p + 13),
@@ -145,6 +163,10 @@ static void received(const uint8_t *p, size_t len)
 			last = s;
 			follow_cb(&s);
 		}
+		if (p[40] != got_no) {
+			got_no = p[40];
+			k_work_reschedule(&repeat, K_NO_WAIT); /* the ack, at once */
+		}
 	} else if (p[2] == KIND_TAPS && gestured_cb) {
 		static const enum gesture kinds[3] = {GESTURE_TAP, GESTURE_DOUBLE_TAP, GESTURE_LONG_PRESS};
 		static uint8_t seen[3];
@@ -156,6 +178,32 @@ static void received(const uint8_t *p, size_t len)
 		}
 		have = true;
 		memcpy(seen, p + 3, sizeof seen);
+		k_mutex_lock(&lock, K_FOREVER);
+		acked_no = p[6];
+		k_mutex_unlock(&lock);
+		static uint8_t peer_tab = 0xff, peer_count;
+		if (peer_cb && (p[7] != peer_tab || p[8] != peer_count)) {
+			peer_tab = p[7];
+			peer_count = p[8];
+			peer_cb(peer_tab, peer_count);
+		}
+	}
+}
+
+void lens_on_peer(void (*cb)(uint8_t tab, uint8_t count))
+{
+	peer_cb = cb;
+}
+
+void lens_report_app(uint8_t tab, uint8_t count)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	bool changed = tab != app_tab || count != app_count;
+	app_tab = tab;
+	app_count = count;
+	k_mutex_unlock(&lock);
+	if (changed) {
+		k_work_reschedule(&repeat, K_NO_WAIT);
 	}
 }
 
@@ -174,6 +222,10 @@ void lens_publish(const struct lens_state *s)
 	bool moved = memcmp(&now.view, &s->view, sizeof now.view) != 0 ||
 		     now.numbers.clock_min != s->numbers.clock_min; /* a new minute: on both at once */
 	now = *s;
+	if (moved) {
+		state_no++;
+		resends = 0;
+	}
 	k_mutex_unlock(&lock);
 	if (moved) {
 		k_work_reschedule(&repeat, K_NO_WAIT);

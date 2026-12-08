@@ -46,6 +46,11 @@ void lens_publish(const struct lens_state *s);
 /* On the slave: a gesture on its touch bar, for the master. */
 void lens_gesture(enum gesture g);
 
+/* The slave: which app frames it has (the master waits for them, shell/system.c). */
+void lens_report_app(uint8_t tab, uint8_t count);
+/* The master: called (on the IPC thread) when the slave's report changes. */
+void lens_on_peer(void (*cb)(uint8_t tab, uint8_t count));
+
 /* On the slave: a time on the master's clock (ms, 32 bits) on its own. */
 uint32_t lens_master_to_local(uint32_t master_ms);
 bool lens_synced(void);

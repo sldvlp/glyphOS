@@ -30,7 +30,8 @@ from bleak import BleakClient, BleakScanner
 NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"  # host -> glasses
 NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"  # glasses -> host
 MAGIC, EVENT = 0xA7, 0xA8
-DIAG, WAKE, GESTURE, LOG, DISPLAY, POWER_OFF, HEADUP, TOUCH = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17
+DIAG, WAKE, GESTURE, LOG, DISPLAY = 0x10, 0x11, 0x12, 0x13, 0x14
+POWER_OFF, HEADUP, TOUCH = 0x30, 0x31, 0x32  # not 0x15..0x1C: the draw protocol's
 DIAG_REPLY, LOG_REPLY, HEADUP_REPLY, TOUCH_REPLY = 0x90, 0x91, 0x92, 0x93
 GESTURES = {"tap": 1, "double": 2, "hold": 3}
 SMP_CHAR = "da2e7828-fbce-4e01-ae9e-261174997c48"  # MCUmgr's SMP: updates, and glyphOS's diagnostics

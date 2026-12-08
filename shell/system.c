@@ -391,6 +391,82 @@ static void calibrate_gesture(struct gsys *s, enum gesture g, int64_t now)
 
 /* ── showing a tab ──────────────────────────────────────────────────────── */
 
+/*
+ * The app's frames, the same on both lenses. Both arms get the host's
+ * messages, each over its own Bluetooth link, so one may have a frame the
+ * other does not have yet. The leader shows a frame only once the follower
+ * reported it has it too (or after FOLLOWER_WAIT_MS, so that a lost follower
+ * does not freeze the leader); the follower shows the frame the leader says
+ * is on show (view.app_seq), from the leader's moment.
+ */
+#define FOLLOWER_WAIT_MS 600
+
+static bool app_on_show(const struct gsys *s)
+{
+	if (!s->app || s->app_tab != s->v.tab || s->v.tab == 0) {
+		return false;
+	}
+	if (s->port.right) {
+		return s->app_shown > 0;
+	}
+	return s->v.app_seq > 0 && (uint8_t)(s->app_count - s->v.app_seq) < 128; /* we have it */
+}
+
+static void show_app(struct gsys *s, int64_t now)
+{
+	if (s->v.on && !s->v.switcher && app_on_show(s)) {
+		present(s, s->app, now);
+	}
+}
+
+/* The leader: show the newest frame if the follower has it too. */
+static void leader_try(struct gsys *s, int64_t now)
+{
+	if (!s->port.right || s->app_count == s->app_shown || s->app_tab == 0) {
+		return;
+	}
+	bool peer_has = s->peer_tab == s->app_tab && (uint8_t)(s->peer_count - s->app_count) < 128;
+	if (!s->port.paired || peer_has || now - s->waiting_since >= FOLLOWER_WAIT_MS) {
+		s->app_shown = s->app_count;
+		if (s->v.tab == s->app_tab) {
+			s->v.app_seq = s->app_shown;
+			s->v.changes++;
+			show_app(s, now);
+		}
+	}
+}
+
+void gsys_peer(struct gsys *s, uint8_t tab, uint8_t count, int64_t now)
+{
+	s->peer_tab = tab;
+	s->peer_count = count;
+	leader_try(s, now);
+}
+
+/* L2_BEGIN: the host starts drawing a tab afresh: what the last app left goes. */
+static void begin_app(struct gsys *s, uint8_t tab, int64_t now)
+{
+	if (!s->app) {
+		s->app = new_ctx(s->port.right, 64 * 1024);
+	} else {
+		gx_reset(s->app);
+		gx_init(s->app, W, H, NULL, 64 * 1024);
+		s->app->lens = s->port.right;
+	}
+	bool was_showing = s->showing == s->app;
+	s->app_tab = tab;
+	s->app_count = s->app_shown = 0;
+	if (s->port.right) {
+		s->v.app_seq = 0;
+		s->v.changes++;
+	} else if (s->port.report) {
+		s->port.report(s->port.user, tab, 0);
+	}
+	if (was_showing && s->v.on && s->v.tab == tab && !s->v.switcher) {
+		draw_placeholder(s, now);
+	}
+}
+
 static void show_tab(struct gsys *s, int64_t now)
 {
 	if (s->v.tab != 0) {
@@ -398,7 +474,7 @@ static void show_tab(struct gsys *s, int64_t now)
 	}
 	if (s->v.tab == 0) {
 		open_home(s, now, s->v.page);
-	} else if (s->app && s->app_presented) {
+	} else if (app_on_show(s)) {
 		present(s, s->app, now);
 	} else {
 		draw_placeholder(s, now);
@@ -412,16 +488,9 @@ static void select_tab(struct gsys *s, uint8_t tab, int64_t now)
 	}
 	bool changed = tab != s->v.tab;
 	s->v.tab = tab;
-	if (changed && tab != 0) {
-		/* A new app: whatever the last one left on the glasses goes. */
-		if (!s->app) {
-			s->app = new_ctx(s->port.right, 64 * 1024);
-		} else {
-			gx_reset(s->app);
-			gx_init(s->app, W, H, NULL, 64 * 1024);
-			s->app->lens = s->port.right;
-		}
-		s->app_presented = false;
+	if (s->port.right) {
+		/* What the follower is told is on show: the app's frame, once the host drew this tab. */
+		s->v.app_seq = s->app_tab == tab ? s->app_shown : 0;
 	}
 	if (changed && s->port.right) {
 		send2(s, L2_TAB, tab);
@@ -560,7 +629,7 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 			send(s, r, n);
 			send2(s, L2_TAB, s->v.tab);
 		}
-		if (s->v.on && s->v.tab && !s->app_presented && !s->v.switcher) {
+		if (s->v.on && s->v.tab && !app_on_show(s) && !s->v.switcher) {
 			draw_placeholder(s, now);
 		}
 		return true;
@@ -631,6 +700,11 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 			select_tab(s, m[1], now);
 		}
 		return true;
+	case L2_BEGIN:
+		if (len >= 2 && m[1] != 0) {
+			begin_app(s, m[1], now);
+		}
+		return true;
 	default:
 		break;
 	}
@@ -639,18 +713,27 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		return false;
 	}
 	bool ok = gx_apply(s->app, m, len);
-	if (ok && (m[0] & 127) == 28) {
-		s->app_presented = true;
-		if (s->v.on && s->v.tab != 0 && !s->v.switcher) {
-			uint32_t leader = s->v.at;
-			present(s, s->app, now);
-			if (!s->port.right) {
-				/* Both lenses get the app's frames; the leader may have shown this one already. */
+	if (ok && (m[0] & 127) == 28 && s->app_tab) {
+		s->app_count++;
+		if (s->port.right) {
+			if ((uint8_t)(s->app_count - s->app_shown) == 1) { /* the wait starts with the first frame not shown */
+				s->waiting_since = now;
+			}
+			leader_try(s, now);
+		} else {
+			if (s->port.report) {
+				s->port.report(s->port.user, s->app_tab, s->app_count);
+			}
+			/* Late: the leader shows this frame already. From its moment. */
+			if (s->v.app_seq && s->v.tab == s->app_tab && s->app_count == s->v.app_seq &&
+			    s->showing != s->app) {
+				uint32_t leader = s->v.at;
+				show_app(s, now);
+				s->v.at = leader;
 				int64_t at = widen(leader, now);
-				if (at <= now && now - at < 400) {
+				if (at <= now) {
 					s->presented_at = at;
 				}
-				s->v.at = leader;
 			}
 		}
 	}
@@ -716,9 +799,17 @@ static void follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 void gsys_follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 {
 	uint32_t before = s->v.at;
+	uint8_t seq_before = s->v.app_seq;
 	bool was_on = s->v.on;
+	bool was_app = s->showing == s->app && s->app;
 	follow(s, v, now);
 	s->v.at = v->at;
+	(void)was_app;
+	if (v->on && v->tab && !v->switcher && v->app_seq != seq_before && app_on_show(s)) {
+		present(s, s->app, now); /* the leader shows a new frame of the app: so do we */
+		s->v.at = v->at;
+		before = v->at + 1; /* below: from the leader's moment */
+	}
 	if (v->at == before) {
 		return;
 	}
@@ -759,6 +850,9 @@ static void fade(uint8_t *fb, float level, int dy)
 bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 {
 	*moving = false;
+	if (s->port.right && s->app_count != s->app_shown) {
+		leader_try(s, now); /* a frame waiting for the follower: not for ever */
+	}
 	/* The right lens refreshes Home (the time, the numbers, the ticker); the left one follows it. */
 	if (s->port.right && s->showing == s->home && s->home && !s->animating) {
 		use_shell(s);

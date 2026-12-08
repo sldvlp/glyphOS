@@ -45,6 +45,13 @@ struct gsys_port {
 	 * May be NULL.
 	 */
 	bool (*calibrate)(void *user, int step);
+	/*
+	 * The follower: it has `count` frames of the app on `tab` (it tells the
+	 * leader, which shows a frame only once both lenses have it). The leader:
+	 * NULL, and `paired` says whether to wait for the follower at all.
+	 */
+	void (*report)(void *user, uint8_t tab, uint8_t count);
+	bool paired;
 };
 
 /* What one lens shows, so that the other can show the same (the lenses' link). */
@@ -56,6 +63,7 @@ struct gsys_view {
 	uint8_t highlight; /* the carousel's item; the calibration's step */
 	uint8_t changes;   /* goes up on every page turn and refresh, so the follower does the same */
 	uint32_t at;       /* when what is on show started (presented, or the screen went off), ms */
+	uint8_t app_seq;   /* the app's frames shown so far (the leader's count, for its tab) */
 };
 
 struct gsys {
@@ -73,7 +81,11 @@ struct gsys {
 	uint8_t prev_highlight;
 	uint8_t apps;                              /* app tabs the host announced */
 	char names[GSYS_MAX_APPS][GSYS_NAME_MAX + 1];
-	bool app_presented;                        /* the host has drawn the current app tab */
+	uint8_t app_tab;                           /* the tab the app context holds (L2_BEGIN), 0 none */
+	uint8_t app_count;                         /* its frames (28) received */
+	uint8_t app_shown;                         /* of them, the one on show */
+	uint8_t peer_tab, peer_count;              /* leader: what the follower has */
+	int64_t waiting_since;                     /* leader: a frame waits for the follower since */
 	bool host;                                 /* a host said hello */
 	struct glyphos_dash dash;                  /* the Dashboard's lines, from the host */
 };
@@ -93,6 +105,8 @@ struct gsys_view gsys_view(const struct gsys *s);
  * on the follower's own clock (the program converts it), so an animation runs
  * on both lenses at the same moment.
  */
+/* The leader: what the follower reported (port.report). */
+void gsys_peer(struct gsys *s, uint8_t tab, uint8_t count, int64_t now);
 /* The head-up calibration is on show: head movements do not turn the screen off. */
 bool gsys_calibrating(const struct gsys *s);
 void gsys_follow(struct gsys *s, const struct gsys_view *v, int64_t now);

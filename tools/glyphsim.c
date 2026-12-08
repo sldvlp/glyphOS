@@ -168,6 +168,13 @@ static void set_time(void *user, uint32_t local_epoch)
 	clock_set = true;
 }
 
+/* The left lens tells the right one which app frames it has (on the glasses: over the arms' link). */
+static void sim_report(void *user, uint8_t tab, uint8_t count)
+{
+	(void)user;
+	gsys_peer(&lenses[MASTER].sys, tab, count, now_ms());
+}
+
 /* The simulator has no motion sensor: the calibration's steps just pass. */
 static bool sim_calibrate(void *user, int step)
 {
@@ -185,7 +192,7 @@ static void lens_init(struct lens *l, int index)
 	l->booting = glyphos_splash_present(&l->splash) == 0;
 	l->boot_at = now_ms();
 	struct gsys_port port = {&sys[index], index == MASTER ? to_host : NULL, set_time, NULL, index, index == MASTER,
-				  sim_calibrate};
+				  sim_calibrate, index == MASTER ? NULL : sim_report, index == MASTER};
 	gsys_init(&l->sys, &port);
 }
 

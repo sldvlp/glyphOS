@@ -35,12 +35,11 @@ LOG_MODULE_REGISTER(server, LOG_LEVEL_INF);
 #define TILT_POLL_MS 40
 #define IDLE_POLL_MS 20 /* the touch bar and gestures, while nothing moves */
 #define IDLE_CLOSE_MS 30000 /* a screen woken by a gesture goes off by itself */
-#define HEAD_OPEN_MAX_MS 60000 /* one the head opened, after a minute without a touch */
 #define CAL_UP_PCT 80
 #define CAL_DOWN_PCT 55
 #define SPLASH_MAX_MS 6000
 
-enum { EV_TOUCH = 1, EV_HOST, EV_FOLLOW, EV_SLAVE_GESTURE };
+enum { EV_TOUCH = 1, EV_HOST, EV_FOLLOW, EV_SLAVE_GESTURE, EV_PEER };
 K_MSGQ_DEFINE(events, sizeof(uint8_t), 16, 1);
 
 static uint8_t fb[DISPLAY_STRIDE * DISPLAY_H]; /* the canvas, 640 x 200 */
@@ -52,7 +51,6 @@ static struct lens_state published;    /* master: what the slave was last told *
 static struct lens_state followed;     /* slave: the master's latest view */
 static K_MUTEX_DEFINE(follow_lock);
 static bool head_up;
-static int64_t head_since;
 static int64_t last_input;
 /* For the diagnostics (debug_message): how the arm came up, and what it has seen. */
 static int touch_err = -EAGAIN, imu_err = -EAGAIN;
@@ -269,6 +267,20 @@ static void on_follow(const struct lens_state *st)
 	k_msgq_put(&events, &ev, K_NO_WAIT);
 }
 
+static atomic_t peer_report; /* the slave's app frames: tab << 8 | count, +1 << 16 when new */
+static void on_peer(uint8_t tab, uint8_t count)
+{
+	atomic_set(&peer_report, (atomic_val_t)(1 << 16 | tab << 8 | count));
+	uint8_t ev = EV_PEER;
+	k_msgq_put(&events, &ev, K_NO_WAIT);
+}
+
+static void port_report(void *user, uint8_t tab, uint8_t count)
+{
+	ARG_UNUSED(user);
+	lens_report_app(tab, count);
+}
+
 static atomic_t slave_gestures[4];
 static void on_slave_gesture(enum gesture g)
 {
@@ -335,7 +347,6 @@ static void poll_head(void)
 		return;
 	}
 	head_up = up;
-	head_since = now;
 	LOG_INF("head %s (%d%s), system heap %d bytes free", up ? "up" : "down", deg,
 		headcal_valid() ? "% of the calibrated angle" : " degrees", heap_free());
 	k_mutex_lock(&lock, K_FOREVER);
@@ -411,6 +422,9 @@ static void send_diag(void)
 }
 
 /* True if `msg` was a diagnostics message (handled here, not by the system). */
+/* The debug messages must never take the draw protocol's numbers (an upload is 21). */
+BUILD_ASSERT(L2_POWER_OFF > 28 && L2_HEADUP > 28 && L2_TOUCH > 28 && L2_DISPLAY_RETRY < 21);
+
 static bool debug_message(const uint8_t *msg, uint32_t len)
 {
 	switch (msg[0]) {
@@ -644,6 +658,7 @@ static void run(void *a, void *b, void *c)
 	if (board_is_right()) {
 		headcal_load();
 	}
+	lens_on_peer(on_peer);
 	lens_init(on_follow, on_slave_gesture);
 
 	for (;;) {
@@ -666,6 +681,12 @@ static void run(void *a, void *b, void *c)
 				k_mutex_lock(&lock, K_FOREVER);
 			} else if (ev == EV_FOLLOW) {
 				follow();
+			} else if (ev == EV_PEER) {
+				atomic_val_t r = atomic_set(&peer_report, 0);
+				if (r & (1 << 16)) {
+					gsys_peer(&gs, (uint8_t)(r >> 8), (uint8_t)r, k_uptime_get());
+					publish();
+				}
 			} else if (ev == EV_SLAVE_GESTURE) {
 				for (int g = GESTURE_TAP; g <= GESTURE_LONG_PRESS; g++) {
 					for (atomic_val_t n = atomic_set(&slave_gestures[g], 0); n > 0; n--) {
@@ -686,9 +707,8 @@ static void run(void *a, void *b, void *c)
 		gesture(gesture_tick(&bar, k_uptime_get()));
 		int64_t now = k_uptime_get();
 		/* A screen a gesture woke goes off by itself; one the head opened stays until it goes down. */
-		if (board_is_right() && gs.v.on && !gsys_calibrating(&gs) &&
-		    now - last_input > (head_up ? HEAD_OPEN_MAX_MS : IDLE_CLOSE_MS) &&
-		    (!head_up || now - head_since > HEAD_OPEN_MAX_MS)) {
+		if (board_is_right() && gs.v.on && !head_up && !gsys_calibrating(&gs) &&
+		    now - last_input > IDLE_CLOSE_MS) {
 			gsys_head(&gs, false, now);
 			publish();
 		}
@@ -717,6 +737,8 @@ int server_start(void)
 		.instance = 0,
 		.right = board_is_right(),
 		.calibrate = port_calibrate,
+		.report = board_is_right() ? NULL : port_report,
+		.paired = board_is_right(),
 	};
 	gsys_init(&gs, &port);
 	k_thread_create(&thread, stack, K_THREAD_STACK_SIZEOF(stack), run, NULL, NULL, NULL, 6, 0, K_NO_WAIT);

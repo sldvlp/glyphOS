@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.9.0 (2026-12-08)
+
+**The two lenses show the same, always.**
+
+- **App frames wait for both lenses.** Each arm gets the app's messages over
+  its own Bluetooth link, so one could have a frame the other had not yet:
+  Weather on the right, "opening" on the left. Now the left arm tells the
+  right which frames it has, and the right shows a frame only once both
+  have it (or after 0.6 s, so that a lost arm does not freeze the other);
+  the left shows the frame the right says is on show, from the right's
+  moment.
+- **A new app starts on both arms in the same place in the stream**
+  (L2_BEGIN, sent by the runtime before it draws): before, the left arm
+  cleared the app when the right arm's view reached it over the arms' link,
+  sometimes after the app had already arrived over Bluetooth, and threw it
+  away ("opening" for ever).
+- **The arms' link answers.** A new view is sent again every 12 ms until the
+  left arm acknowledges it (it was every 250 ms): with Bluetooth busy, the
+  left lens could lag behind by a quarter of a second and more.
+- A screen the head opened stays on while the head is up (the one-minute
+  limit of 0.8.0 is gone: it turned lenses off while reading).
+
+## 0.8.3 (2026-12-08)
+
+- **Apps open on the glasses.** The debug messages added in 0.7.2 and 0.8.0
+  (off, head-up, touch) took the numbers 0x15-0x17, which are the draw
+  protocol's upload (21) and evict (22): every upload of an app was taken
+  for "off" and dropped, so its screen was empty ("no such list"), and evicts
+  were taken for head-up calibration steps. They are 0x30-0x32 now, and the
+  build checks that they stay clear of the draw protocol. The simulator
+  never showed it: it has no debug messages.
+- Recalibrate the head-up angle once: stray evicts may have changed it.
+
 ## 0.8.2 (2026-12-08)
 
 - **Flow control on the bridge.** An app opening sends a burst of messages;
