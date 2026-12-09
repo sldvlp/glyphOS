@@ -5,16 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="color-scheme" content="dark">
 <title>glyphOS</title>
-<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<!-- The splash, as on the glasses: the wordmark unfolds, a light runs across it, the line, the versions. -->
+<!-- The splash: the wordmark lights up, folds into the glasses (its O a lens), the versions under them. -->
 <div id="splash" aria-hidden="true">
   <div class="splash-in">
-    <div class="wm big"><span class="wm-dim">glyphOS</span><span class="wm-lit">glyphOS</span><i class="light"></i></div>
-    <div class="hair"></div>
+    <div class="stage">
+      <div class="wm big"><span class="wm-dim">glyphOS</span><span class="wm-lit">glyphOS</span><i class="light"></i></div>
+      <svg class="splash-glasses" viewBox="0 0 120 50">
+        <circle class="lens l" cx="32" cy="27" r="20"/><circle class="lens r" cx="88" cy="27" r="20"/>
+        <path class="bridge" d="M52 23 q8-8 16 0"/>
+        <path class="arm" d="M12 25 L2 21"/><path class="arm" d="M108 25 L118 21"/>
+        <path class="hud" d="M23 28h18M79 28h18"/>
+      </svg>
+    </div>
     <div class="ver" id="splash-ver"></div>
   </div>
 </div>
@@ -54,22 +61,23 @@
 </div>
 <div id="editors" hidden>
   <div data-edit="stocks">
-    <div class="chips" id="stock-chips"></div>
-    <div class="row"><input id="stock-add" placeholder="AAPL, ENI.MI, BTC-EUR…" autocapitalize="characters" autocorrect="off"><button id="stock-add-go" class="ghost">Add</button></div>
-    <div class="step">Prices in</div>
-    <div class="seg" id="currency"><button data-v="EUR">Euro €</button><button data-v="USD">Dollar $</button><button data-v="">As quoted</button></div>
+    <p class="dim">Which of the Stocks app's symbols this widget shows (none chosen: all of them).</p>
+    <div class="chips pick" id="stock-pick"></div>
+    <button class="ghost wide" data-goto="Stocks">Edit the list in the Stocks app</button>
   </div>
   <div data-edit="chart">
     <label>The stock drawn<select id="dash-chart"></select></label>
-    <p class="dim">One of your stocks (Stocks), its last days as a line, with its price and change.</p>
+    <p class="dim">One from the Stocks app, its last days as a line, with its price and change.</p>
+    <button class="ghost wide" data-goto="Stocks">Edit the list in the Stocks app</button>
   </div>
   <div data-edit="news">
-    <label>Source<select id="news-pick"></select></label>
-    <label class="news-custom">Feed address (RSS)<input id="news-url" inputmode="url" autocapitalize="off"></label>
-    <p class="dim">For more sources at once: make your own widget, "Feed".</p>
+    <label>Feed shown<select id="news-pick"></select></label>
+    <p class="dim">One of the News app's feeds: its latest headlines.</p>
+    <button class="ghost wide" data-goto="News">Add or remove feeds in the News app</button>
   </div>
   <div data-edit="weather">
-    <label>City<input id="place"></label>
+    <p class="dim">The Weather app's city: <b id="weather-city"></b>. For another city, make your own widget, "Weather".</p>
+    <button class="ghost wide" data-goto="Weather">Change it in the Weather app</button>
   </div>
   <div data-edit="calendar">
     <p class="dim" id="cal-state">The next event from the calendars on this iPhone: iCloud, Google, Outlook, and TimeTree once it syncs to the iPhone's calendar (TimeTree: Settings > Calendar sync).</p>
@@ -104,8 +112,9 @@
 <div id="sheet" class="sheet" hidden>
   <div class="sheet-panel">
     <header class="sheet-top">
+      <button class="icon back" data-close aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <h1 id="sheet-title"></h1>
-      <button class="icon close" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <span></span>
     </header>
     <div class="sheet-body">
       <section data-panel="Dashboard">
@@ -135,6 +144,15 @@
         </div>
       </section>
 
+      <section data-panel="Assistant">
+        <div class="card">
+          <h2>Ask</h2>
+          <p class="dim">Hold the right touch bar 2 seconds, anywhere, and speak. Or write here: the answer comes on the glasses and here.</p>
+          <div class="chat" id="chat"></div>
+          <form class="row ask" id="ask-form"><input id="ask-text" placeholder="Ask anything…" autocomplete="off" enterkeyhint="send"><button class="primary" id="ask-go">Send</button></form>
+        </div>
+      </section>
+
       <section data-panel="Navigator">
         <div class="card">
           <h2>Where to</h2>
@@ -144,17 +162,64 @@
           </div>
           <div class="seg modes"><button data-mode="car" class="sel">Car</button><button data-mode="bike">Bike</button><button data-mode="foot">Walk</button></div>
           <div class="map" id="nav-map"></div>
+          <p class="dim map-hint">Tap the map where you want to go</p>
           <p id="nav-route" class="route"></p>
-          <div class="row"><button id="nav-go" class="primary">Go</button><button id="nav-stop" class="ghost">Stop</button></div>
+          <div class="routes" id="nav-routes"></div>
+          <div class="nav-live" id="nav-live" hidden><b id="nav-live-to"></b><span id="nav-live-left"></span></div>
+          <div class="row"><button id="nav-go" class="primary">Go</button><button id="nav-stop" class="ghost" hidden>Stop</button></div>
           <p id="nav-state" class="dim"></p>
         </div>
       </section>
 
       <section data-panel="Notes">
-        <div class="card">
+        <div class="card" id="notes-list-card">
           <h2>Your notes</h2>
-          <p class="dim">One slide at a time on the glasses: "# Title" starts a slide, and so does "---".</p>
-          <textarea id="notes" rows="14" spellcheck="false"></textarea>
+          <input id="notes-find" placeholder="Find…" autocomplete="off">
+          <div class="notes-list" id="notes-list"></div>
+          <button id="note-new" class="primary wide">+ New note</button>
+          <p class="dim">On the glasses: tap the next one, double tap to read it. Or ask the assistant: "read me my note about…", "write down…".</p>
+        </div>
+        <div class="card" id="note-edit" hidden>
+          <label>Title<input id="note-title" maxlength="60"></label>
+          <label>Tags<input id="note-tags" placeholder="trip, work, recipe" autocapitalize="off"></label>
+          <label>Text<textarea id="note-body" rows="12" spellcheck="true"></textarea></label>
+          <div class="row"><button id="note-save" class="primary">Save</button><button id="note-back" class="ghost">Back</button></div>
+          <button id="note-delete" class="ghost wide danger">Delete this note</button>
+        </div>
+      </section>
+
+      <section data-panel="News">
+        <div class="card">
+          <h2>Your feeds</h2>
+          <div class="feeds" id="feeds"></div>
+          <div class="step">Add one</div>
+          <select id="feed-preset"></select>
+          <div class="row"><input id="feed-url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://…/rss.xml"><button id="feed-add" class="ghost">Add</button></div>
+          <p class="dim">On the glasses: tap the next headline (after the last, the next feed), double tap to read it. The Dashboard's News widget shows the feed you pick in its panel.</p>
+        </div>
+        <div class="card">
+          <h2 id="headlines-title">Headlines</h2>
+          <div class="headlines" id="headlines"></div>
+        </div>
+      </section>
+
+      <section data-panel="Stocks">
+        <div class="card">
+          <h2>Your list</h2>
+          <div class="quotes" id="quotes"></div>
+          <div class="row"><input id="stock-add" placeholder="AAPL, ENI.MI, BTC-EUR…" autocapitalize="characters" autocorrect="off"><button id="stock-add-go" class="ghost">Add</button></div>
+          <div class="step">Prices in</div>
+          <div class="seg" id="currency"><button data-v="EUR">Euro €</button><button data-v="USD">Dollar $</button><button data-v="">As quoted</button></div>
+          <p class="dim">On the glasses: tap the next one, double tap its last five days. The Dashboard's Stocks and Chart widgets pick from this list.</p>
+        </div>
+      </section>
+
+      <section data-panel="Weather">
+        <div class="card">
+          <h2>City</h2>
+          <label><input id="place"></label>
+          <p class="dim" id="weather-now"></p>
+          <p class="dim">On the glasses: now and the next hours, tap for the next 16 days. The Dashboard's Weather widget and the assistant use this city.</p>
         </div>
       </section>
 
@@ -175,6 +240,15 @@
     <span></span>
   </header>
   <div class="sheet-body">
+    <h2 class="label">Language</h2>
+    <div class="card">
+      <label>Language<select id="lang">
+        <option value="it">Italiano</option><option value="en">English</option><option value="es">Español</option>
+        <option value="fr">Français</option><option value="de">Deutsch</option><option value="pt">Português</option>
+      </select></label>
+      <p class="dim">The app, the assistant (it listens and answers in it) and the translator (into it): all in this language.</p>
+    </div>
+
     <h2 class="label">Screen</h2>
     <div class="card">
       <label class="slider">Brightness<input id="bright" type="range" min="0" max="42" value="21"></label>
@@ -189,7 +263,7 @@
 
     <h2 class="label">Intelligence</h2>
     <div id="ai-page">
-      <div class="card">
+      <div class="card" hidden>
         <h2>You</h2>
         <label>You speak<select id="me">
           <option value="it">Italian</option><option value="en">English</option><option value="es">Spanish</option>
@@ -237,14 +311,12 @@
         <p class="dim">The language is found by itself.</p>
       </div>
       <div class="card">
-        <h2>Translator</h2>
-        <label>Translate into<select id="to">
+        <label hidden>Translate into<select id="to">
           <option value="it">Italian</option><option value="en">English</option><option value="es">Spanish</option>
           <option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option>
           <option value="nl">Dutch</option><option value="ja">Japanese</option><option value="zh">Chinese</option>
           <option value="ko">Korean</option><option value="ru">Russian</option><option value="ar">Arabic</option>
         </select></label>
-        <p class="dim">What anyone says is translated into it, whatever the language; what you say goes back into theirs.</p>
         <div class="row"><button id="ai-save" class="primary">Save</button><span id="ai-saved" class="dim"></span></div>
         <p class="dim">Keys stay on this phone.</p>
       </div>

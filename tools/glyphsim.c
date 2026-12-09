@@ -615,6 +615,12 @@ static int check_home(void)
 	press(900); /* closes the brightness */
 	EXPECT("back on the Dashboard", g->v.switcher == 0 && g->v.tab == 0 && g->v.on);
 	EXPECT("the left lens too", l->v.switcher == 0 && l->v.tab == 0 && l->v.on);
+	/* The touch controller reports the long press twice in one press: still home at 3 s. */
+	act(GESTURE_LONG_PRESS, MASTER);
+	act(GESTURE_LONG_PRESS, MASTER);
+	act(GESTURE_HOME, SLAVE); /* the left bar: the Dashboard */
+	act(GESTURE_RELEASE, MASTER);
+	EXPECT("a long press reported twice, held 3 s: the Dashboard", g->v.switcher == 0 && g->v.tab == 0);
 	/* The right bar held 3 s: the Assistant, listening. */
 	static const uint8_t tabs[] = {0x02, 2, 9, 'A','s','s','i','s','t','a','n','t', 5, 'T','i','m','e','r'};
 	gsys_host_message(g, tabs, sizeof tabs, now_ms());

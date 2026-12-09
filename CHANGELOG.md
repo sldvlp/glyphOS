@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.25.0 + companion 0.18.0 (2026-12-09)
+
+- Assistant: glyphOS's own commands done without a model, answered in the app's language — apps
+  ("apri il meteo", "torna alla home"), the weather (any day, any city), timers (start, stop, how
+  long left), notes ("prendi nota che…", "apri la nota sulla spesa"), the way somewhere ("portami
+  al Duomo a piedi", "ferma la navigazione"), news, notifications, the time and the date,
+  greetings, "cosa sai fare". The model only gets questions about the world, in a prompt in the
+  user's language; its answer is cleaned (no tool-call scraps like "type"), put into the right
+  language or dropped, and "non ho capito" when there is nothing sure to say. Asking it to speak
+  another language, or to be something else, gets a fixed answer.
+- Apps and widgets: an app owns its things, its widget picks from them. News (new): your feeds, the
+  headlines, read on the glasses; the News widget shows one of its feeds. Stocks (new): your list,
+  prices, five days drawn; the Stocks widget shows some of it, the Chart widget one. Weather: the
+  city is set in the app. A widget's panel sends you to its app.
+- Up to 14 apps in the carousel (8 before).
+
+## 0.24.0 + companion 0.17.0 (2026-12-09)
+
+- Assistant: always answers in the app's language; it gets only the tools a question can need (a
+  greeting gets none: no weather for "ciao").
+- Glasses → phone: 16 Bluetooth buffers instead of 3, and touches, app changes, head and
+  notifications wait and go again when they are full (they were lost: "No buffer available").
+- The log says how long a finger stayed on the bar.
+
+## companion 0.16.0 (2026-12-09)
+
+- Assistant: answers what is asked (a "hi" is a hello, not the weather); no more offers to make notes
+  or open apps; tools only when needed. Typed questions answered in the language they are written in.
+- Navigator: a map in glyphOS's look (MapLibre, OpenFreeMap's vector tiles: black, green roads);
+  suggestions no longer replaced by older answers arriving late; the house number typed is kept.
+  Head up shows the map also when you were already looking up as it started. The glasses' map
+  draws the streets around the way. Starting is quicker (a fix from the last minutes is used).
+- The app in Spanish, French, German and Portuguese too.
+
+## 0.23.0 + companion 0.15.0 (2026-12-09)
+
+- Updating: each lens shows "UPDATING GLYPHOS" and how far it is, instead of stuttering frames.
+- Navigator: "Preparing your route" on the glasses at once (Go); the suggestions work again with the
+  app in Italian (Photon refuses "it": no suggestions at all); a bigger map.
+- App: each app on a page of its own, the whole screen; the splash fades into the app.
+
+## 0.22.0 + companion 0.14.0 (2026-12-09)
+
+- The left bar held 3 s goes home again from anywhere (also in an app that talks). The touch
+  controller can report a long press twice: the carousel no longer took the second one as a choice.
+- Navigator on the glasses: head up, the whole way on a map with you moving on it, arrival time and
+  what is left; head down, the next turn sliding in when it changes. Tap swaps them. Stopping (here,
+  on the phone, by the assistant) goes back to the Dashboard.
+- Dashboard weather: the icon no longer over the city's name.
+- App: one Language setting (Settings, at the top) for the app's words, the assistant and the
+  translator; Italian throughout. Cities chosen from a list as you type, or "where I am"; the
+  Navigator's search near you (or the Dashboard's city), and a tap on the map chooses a place.
+- A new splash: the wordmark lights up and draws itself into the glasses, the versions under them.
+
+## 0.21.0 + companion 0.13.0 (2026-12-09)
+
+- Assistant: write to it from the phone (its page): the answer on the glasses and in the app.
+- Navigator: the map works again (OpenStreetMap; CARTO now wants a key); up to three ways, drawn
+  and listed (time, length, main roads), one to choose; Go and Stop only when they make sense.
+  On the glasses, by mode: car (turn, distance, road, speed, the limit), bike (speed, time left),
+  on foot (a compass to the next turn); arrival time and a line of how far along you are.
+- Translate: listens as soon as it opens; what was said above, in its language; below, yours.
+- Notes: a list (title, tags), each one to read; on the phone a list with search, and an editor.
+  The assistant finds, reads, writes, deletes and shows them.
+- Notifications: a new app with all of them; iPhone and Android ones already in the phone's list
+  when the glasses connect come too; cleared on the phone, gone on the glasses.
+- Status page: versions (glasses, app), frame time, free memory, uptime, link, messages, battery,
+  the app's last log lines. The "glyphOS" page is gone.
+- The weather icon on the phone: sun and cloud apart.
+
 ## 0.20.0 + companion 0.12.0 (2026-12-09)
 
 - Carousel: a hold opens the app at once (no letting go); holding on no longer goes home.

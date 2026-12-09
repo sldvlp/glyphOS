@@ -71,11 +71,70 @@ BT_GATT_SERVICE_DEFINE(link_svc,
 	BT_GATT_CCC(on_tx_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 );
 
+/*
+ * What the glasses tell the phone. Bluetooth has few buffers: when they are full a notification is
+ * refused. The ones that must arrive (a touch, the app chosen, the head, a notification, hello) wait
+ * here and go again a moment later, in order; the ones that are only a picture (the app's lens,
+ * pixels, sound) are dropped, the next comes soon.
+ */
+#define PENDING 16
+#define PENDING_LEN 200
+static struct { uint16_t len; uint8_t data[PENDING_LEN]; } pending[PENDING];
+static int p_head, p_len;
+static K_MUTEX_DEFINE(pending_lock);
+static void resend(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(resend_work, resend);
+
+static bool must_arrive(const uint8_t *data, uint16_t len)
+{
+	uint8_t kind = len >= 2 ? data[1] : 0;
+	return len <= PENDING_LEN && kind != 0x85 /* AUDIO */ && kind != 0x87 /* FRAME */ && kind != 0x88 /* VIEW */;
+}
+
+static void resend(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	k_mutex_lock(&pending_lock, K_FOREVER);
+	while (p_len && tx_subscribed) {
+		if (bt_gatt_notify(NULL, &link_svc.attrs[4], pending[p_head].data, pending[p_head].len)) {
+			k_work_reschedule(&resend_work, K_MSEC(15));
+			break;
+		}
+		p_head = (p_head + 1) % PENDING;
+		p_len--;
+	}
+	if (!tx_subscribed) {
+		p_len = 0;
+	}
+	k_mutex_unlock(&pending_lock);
+}
+
 void radio_link_send(const uint8_t *data, uint16_t len)
 {
-	if (tx_subscribed) {
-		bt_gatt_notify(NULL, &link_svc.attrs[4], data, len);
+	if (!tx_subscribed) {
+		return;
 	}
+	k_mutex_lock(&pending_lock, K_FOREVER);
+	bool queued = p_len > 0;
+	k_mutex_unlock(&pending_lock);
+	/* Something waiting already: behind it, so the order holds. */
+	if (!queued && bt_gatt_notify(NULL, &link_svc.attrs[4], data, len) == 0) {
+		return;
+	}
+	if (!must_arrive(data, len)) {
+		return;
+	}
+	k_mutex_lock(&pending_lock, K_FOREVER);
+	if (p_len == PENDING) { /* full: the oldest goes */
+		p_head = (p_head + 1) % PENDING;
+		p_len--;
+	}
+	int at = (p_head + p_len) % PENDING;
+	pending[at].len = len;
+	memcpy(pending[at].data, data, len);
+	p_len++;
+	k_mutex_unlock(&pending_lock);
+	k_work_reschedule(&resend_work, K_MSEC(15));
 }
 
 bool radio_connected(void)

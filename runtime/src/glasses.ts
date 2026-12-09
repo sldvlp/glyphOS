@@ -25,6 +25,8 @@ export class Glasses {
   private adpcm = new AdpcmDecoder();
   /** The tab on show when the timer rang (it goes back there once stopped). */
   private ringFrom: number | null = null;
+  /** Where the head is (the glasses say when it changes): an app that cares hears it when it starts. */
+  private headUp = false;
   /** The firmware's version, from its hello. */
   firmware = "";
   /** The tab on show (0 Home). */
@@ -35,7 +37,7 @@ export class Glasses {
   private readonly link: Link;
   private readonly loader: AppLoader;
   /** The Dashboard's lines, sent on connecting (dashboard.ts), and where apps' notifications go. */
-  host: { messages(): Uint8Array[]; notify(app: string, text: string): void } | null = null;
+  host: { messages(): Uint8Array[]; notify(app: string, text: string, key?: string): void; forget?(key: string): void } | null = null;
   constructor(name: string, link: Link, loader: AppLoader) {
     this.name = name;
     this.link = link;
@@ -132,6 +134,7 @@ export class Glasses {
     this.running = { app: entry.app, ui, timers };
     this.log(`tab ${t}: ${entry.app.name}`);
     try { await entry.app.start(ui); } catch (e) { console.error(`${entry.app.name}: ${(e as Error).stack}`); }
+    try { entry.app.head?.(this.headUp, ui); } catch (e) { console.error(e); }
   }
 
   /** The timer's badge on the glasses: counting, paused, rung (blinking), or none (`clear`). */
@@ -146,6 +149,10 @@ export class Glasses {
 
   /** Puts an app on show on the glasses, by its name. */
   open(name: string, wake = false): void {
+    if (/^(dashboard|home)$/i.test(name)) {
+      if (this.connected) this.link.send(Uint8Array.from([L2.SELECT, 0, wake ? 1 : 0]));
+      return;
+    }
     const k = this.apps.findIndex(a => a.app.name.toLowerCase() === name.toLowerCase());
     if (k >= 0 && this.connected) this.link.send(Uint8Array.from([L2.SELECT, k + 1, wake ? 1 : 0]));
   }
@@ -188,12 +195,23 @@ export class Glasses {
           at += n;
         }
         const [app, title, text] = parts;
-        if (app) this.host?.notify(app, title && text ? `${title}: ${text}` : title || text || "");
+        // Newer glasses add its iPhone id (to drop it when it is cleared there) and whether it was
+        // already there when they connected.
+        const key = at + 4 <= msg.length ? `ios:${new DataView(msg.buffer, msg.byteOffset + at, 4).getUint32(0, true)}` : undefined;
+        if (app) this.host?.notify(app, title && text ? `${title}: ${text}` : title || text || "", key);
         break;
       }
-      case L2.HEAD:
-        this.log(`head ${msg[1] ? "up" : "down"}`);
+      case L2.NOTIFY_GONE: {
+        if (msg.length >= 5) this.host?.forget?.(`ios:${new DataView(msg.buffer, msg.byteOffset + 1, 4).getUint32(0, true)}`);
         break;
+      }
+      case L2.HEAD: {
+        this.log(`head ${msg[1] ? "up" : "down"}`);
+        this.headUp = !!msg[1];
+        const r = this.running;
+        if (r?.app.head) { try { r.app.head(!!msg[1], r.ui); } catch (e) { console.error(e); } }
+        break;
+      }
     }
   }
 }

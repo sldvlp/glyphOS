@@ -7,6 +7,7 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 mkdirSync(`${here}www`, { recursive: true });
 cpSync(`${here}static`, `${here}www`, { recursive: true });
 cpSync(`${here}node_modules/leaflet/dist/leaflet.css`, `${here}www/leaflet.css`);
+cpSync(`${here}node_modules/maplibre-gl/dist/maplibre-gl.css`, `${here}www/maplibre-gl.css`);
 
 // The splash and the settings show both versions: glyphOS (shell/version.h) and this app.
 const osVersion = /GLYPHOS_VERSION "([^"]+)"/.exec(readFileSync(`${here}../shell/version.h`, "utf8"))?.[1] ?? "?";

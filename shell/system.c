@@ -775,12 +775,13 @@ static void menu_select(struct gsys *s, int64_t now)
 void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 {
 	if (g == GESTURE_HOME) {
-		/* Held 3 s: the Dashboard, from an app or the carousel. Not while talking: that is speech,
-		 * nor when this press already chose an app in the carousel. */
+		/* The left bar held 3 s: the Dashboard, from anywhere (an app that talks too), unless this
+		 * press already chose an app in the carousel. */
 		s->menu_armed = false;
-		if (s->home_block || s->holding || !s->v.on || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
+		if (s->home_block || !s->v.on || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
 			return;
 		}
+		hold(s, false); /* talking (an app's hold): stopped, home wins (the right bar's is the assistant's) */
 		s->v.switcher = 0;
 		s->v.tab = 0xff; /* shown afresh, even if it was the Dashboard under the carousel */
 		select_tab(s, 0, now);
@@ -788,6 +789,7 @@ void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 	}
 	if (g == GESTURE_RELEASE) {
 		s->home_block = false;
+		s->menu_let_go = true;
 		hold(s, false); /* the end of a hold to talk */
 		if (s->menu_armed) {
 			s->menu_armed = false; /* the carousel, held and let go before 3 s: its choice */
@@ -819,8 +821,15 @@ void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 			s->v.highlight = (uint8_t)((s->v.highlight + 1) % n);
 		} else if (g == GESTURE_DOUBLE_TAP) {
 			s->v.highlight = (uint8_t)((s->v.highlight + n - 1) % n);
+		} else if (!s->menu_let_go) {
+			/*
+			 * The press that opened the carousel, reported again (the touch controller can): as
+			 * before, chosen when let go, and held on to 3 s, the Dashboard.
+			 */
+			s->menu_armed = true;
+			return;
 		} else {
-			/* Held: chosen now (no need to let go); holding on does not go home. */
+			/* A new hold in the carousel: chosen now (no need to let go); holding on does not go home. */
 			s->home_block = true;
 			menu_select(s, now);
 			return;
@@ -836,6 +845,7 @@ void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 	}
 	if (g == GESTURE_LONG_PRESS || (talks && g == GESTURE_DOUBLE_TAP)) {
 		hold(s, false);
+		s->menu_let_go = false; /* until let go, a long press again is this same press (below) */
 		s->v.switcher = 1;
 		s->v.highlight = s->prev_highlight = s->v.tab;
 		draw_menu(s, now, true);

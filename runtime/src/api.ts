@@ -107,6 +107,8 @@ export interface App {
   start(ui: UI): void | Promise<void>;
   /** A tap or a double tap while it is on show. */
   input?(gesture: Gesture, ui: UI): void | Promise<void>;
+  /** The head went up (looking up) or down, while it is on show. */
+  head?(up: boolean, ui: UI): void;
   /** It went away. Timers from `every` stop by themselves. */
   stop?(): void;
   /** It needs a computer (it runs programs or reads the Mac): not in the phone app. */

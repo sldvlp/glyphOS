@@ -11,7 +11,10 @@ import type { AppLoader } from "../../runtime/src/glasses.ts";
 import { setPlatform } from "../../runtime/src/platform.ts";
 import assistant from "../../apps/assistant/app.ts";
 import navigator from "../../apps/navigator/app.ts";
+import news from "../../apps/news/app.ts";
+import stocks from "../../apps/stocks/app.ts";
 import notes from "../../apps/notes/app.ts";
+import notifications from "../../apps/notifications/app.ts";
 import timer from "../../apps/timer/app.ts";
 import transcribe from "../../apps/transcribe/app.ts";
 import translate from "../../apps/translate/app.ts";
@@ -25,7 +28,10 @@ const APPS: { dir: string; app: App }[] = [
   { dir: "navigator", app: navigator },
   { dir: "translate", app: translate },
   { dir: "transcribe", app: transcribe },
+  { dir: "news", app: news },
+  { dir: "stocks", app: stocks },
   { dir: "notes", app: notes },
+  { dir: "notifications", app: notifications },
   { dir: "timer", app: timer },
   { dir: "weather", app: weather },
 ];
@@ -169,6 +175,25 @@ export async function saveSettings(c: Config): Promise<void> {
 }
 
 /** A place's coordinates (Open-Meteo's geocoding: free, no key). */
+/** Cities and towns whose name starts with `q` (Open-Meteo's geocoding: no key), for a list to choose from. */
+export async function cities(q: string, lang = "it"): Promise<{ place: string; detail: string; latitude: number; longitude: number }[]> {
+  if (q.trim().length < 2) return [];
+  const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=6&language=${lang}&name=${encodeURIComponent(q.trim())}`);
+  if (!r.ok) return [];
+  const j = (await r.json()) as { results?: { name: string; latitude: number; longitude: number; admin1?: string; country?: string }[] };
+  return (j.results ?? []).map(g => ({ place: g.name, detail: [g.admin1, g.country].filter(Boolean).join(", "), latitude: g.latitude, longitude: g.longitude }));
+}
+
+/** The name of the place at a point (Photon, OpenStreetMap): the town, or the street. */
+export async function placeAt(latitude: number, longitude: number): Promise<{ name: string; city: string } | null> {
+  const r = await fetch(`https://photon.komoot.io/reverse?lat=${latitude}&lon=${longitude}&limit=1`);
+  if (!r.ok) return null;
+  const p = ((await r.json()) as any).features?.[0]?.properties;
+  if (!p) return null;
+  const street = p.street ? `${p.street}${p.housenumber ? " " + p.housenumber : ""}` : "";
+  return { name: p.name || street || p.city || "", city: p.city || p.town || p.village || p.name || "" };
+}
+
 export async function geocode(place: string): Promise<{ place: string; latitude: number; longitude: number } | null> {
   const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=it&name=${encodeURIComponent(place)}`);
   if (!r.ok) return null;

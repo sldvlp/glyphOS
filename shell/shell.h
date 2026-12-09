@@ -50,7 +50,7 @@ void shell_use(int instance);
 
 void shell_init(struct gx_ctx *c, const struct glyphos_sys *sys);
 /* Each returns true if it presented a new list: the display server restarts its clock. */
-#define SHELL_PAGES 3 /* Dashboard, Status, About */
+#define SHELL_PAGES 2 /* Dashboard, Status */
 
 /*
  * What the Dashboard shows besides the time: lines the host sends (link v2's
@@ -63,8 +63,9 @@ void shell_init(struct gx_ctx *c, const struct glyphos_sys *sys);
  * (the two places on the right, then the strip at the bottom; see shell.c); chart
  * "AAPL|231.40|+1.2%|<the day, 2 digits a point, 00..99>".
  */
-/* DASH_CUSTOM: the user's own widgets, line i for kind 'A' + i, "LABEL|text". DASH_TICKER: the strip's pieces, "LABEL|text". */
-enum { DASH_CALENDAR, DASH_NOTIFICATIONS, DASH_STOCKS, DASH_NEWS, DASH_WEATHER, DASH_LAYOUT, DASH_CHART, DASH_CUSTOM, DASH_TICKER, DASH_SECTIONS };
+/* DASH_INFO: the phone app's version, then its last log lines (the Status page).
+ * DASH_CUSTOM: the user's own widgets, line i for kind 'A' + i, "LABEL|text". DASH_TICKER: the strip's pieces, "LABEL|text". */
+enum { DASH_CALENDAR, DASH_NOTIFICATIONS, DASH_STOCKS, DASH_NEWS, DASH_WEATHER, DASH_LAYOUT, DASH_CHART, DASH_CUSTOM, DASH_TICKER, DASH_INFO, DASH_SECTIONS };
 #define DASH_LINES 8
 #define DASH_TEXT 96
 struct glyphos_dash {

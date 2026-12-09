@@ -10,14 +10,20 @@ import { platform } from "../../runtime/src/platform.ts";
 import { Dashboard } from "../../runtime/src/dashboard.ts";
 import { Glasses } from "../../runtime/src/glasses.ts";
 import { L2 } from "../../runtime/src/link.ts";
-import { navigation, previewRoute, suggest, type Mode, type Place } from "../../runtime/src/nav.ts";
+import { navigation, routeOptions, suggest, type Mode, type Place, type RouteOption } from "../../runtime/src/nav.ts";
 import { NavMap } from "./navmap.ts";
 import { timer } from "../../runtime/src/timer.ts";
+import { findNotes, parseNotes, writeNotes } from "../../runtime/src/notes.ts";
+import { assistantLink, setIntent } from "../../runtime/src/intent.ts";
+import { headlines, newsFeeds, sourceOf, type Feed } from "../../runtime/src/news.ts";
+import { money, pct, quote, shortName } from "../../runtime/src/stocks.ts";
+import { weatherWords } from "../../runtime/src/dashboard.ts";
 import type { CustomWidget, DashPlace } from "../../runtime/src/config.ts";
 import { Pair, type Arm } from "./ble.ts";
-import { geocode, keepRunning, loadSettings, mobileApps, probeNative, readText, saveSettings, useMobilePlatform, writeText } from "./mobile.ts";
+import { cities, geocode, keepRunning, placeAt, loadSettings, mobileApps, probeNative, readText, saveSettings, useMobilePlatform, writeText } from "./mobile.ts";
 import { GlyphNative } from "./native.ts";
 import { Lens } from "./lens.ts";
+import { setLanguage, t } from "./i18n.ts";
 import { Preferences } from "@capacitor/preferences";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -29,11 +35,19 @@ function log(s: string): void {
   logLines.length = Math.min(logLines.length, 200);
   const el = $("#log");
   if (el) el.textContent = logLines.join("\n");
+  // The glasses' Status page shows the last lines too (not more than once a few seconds).
+  if (!infoTimer) infoTimer = setTimeout(() => {
+    infoTimer = null;
+    (globalThis as any).glyphDashboard?.info(__APP_VERSION__, logLines.slice(0, 2).map(l => l.replace(/^\S+\s+/, "")));
+  }, 3000);
 }
+let infoTimer: ReturnType<typeof setTimeout> | null = null;
 
 const native = await probeNative();
 useMobilePlatform();
 await loadSettings();
+// The app in the language chosen (the assistant's), from the first screen.
+setLanguage(config().ai.me || (navigator.language || "it").slice(0, 2));
 
 // The AI on the phone itself, free and offline (Apple Intelligence or Gemini Nano, the phone's
 // own speech recognizer): the default wherever no other service was set up (no key).
@@ -59,6 +73,8 @@ const previewReady = dashLens.load().then(() => {
 }).catch(() => {});
 const dashboard = new Dashboard(null, msg => { glasses.send(msg); dashLens.host(msg); }, s => log(`dashboard: ${s}`));
 glasses.host = dashboard;
+(globalThis as any).glyphDashboard = dashboard;
+dashboard.info(__APP_VERSION__, []);
 pair.onLog = log;
 // The glasses' messages one after the other: an app opening (TAB) is done before the hold that
 // follows it (the right bar's shortcut: the Assistant, then "hold") reaches it.
@@ -140,23 +156,29 @@ const ICONS: Record<string, string> = {
   Transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>',
   Notes: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/>',
   Timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2h4"/>',
-  Weather: '<circle cx="9" cy="9" r="3.5"/><path d="M9 2v1.5M2 9h1.5M4 4l1 1M14 4l-1 1"/><path d="M8 20h9a3.5 3.5 0 000-7 5 5 0 00-9.6 1.4A2.8 2.8 0 008 20z"/>',
+  Notifications: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5h4"/>',
+  Weather: '<circle cx="7" cy="7" r="2.6"/><path d="M7 1.6v1.3M1.6 7h1.3M3.2 3.2l.9.9M10.8 3.2l-.9.9M3.2 10.8l.9-.9"/><path d="M11 20h7.5a3.5 3.5 0 0 0 .2-7 4.8 4.8 0 0 0-9 1.3A2.9 2.9 0 0 0 11 20z"/>',
   Hello: '<path d="M7 12V6.5a1.5 1.5 0 013 0V11M10 10V5a1.5 1.5 0 013 0v6M13 10.5V6.5a1.5 1.5 0 013 0V13M16 11.5a1.5 1.5 0 013 0V14a7 7 0 01-7 7c-2.5 0-4-1-5.5-3L4 14.5a1.5 1.5 0 012.3-1.9L7 13.5"/>',
   Music: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  News: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 9.5h8M8 13h8M8 16.5h5"/>',
+  Stocks: '<path d="M4 19.5h16"/><path d="M5 15l4.5-4.5 3.5 3 6-6.5"/><path d="M15 7h4v4"/>',
   Mac: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
 };
 const ABOUT: Record<string, string> = {
-  Assistant: "From anywhere: hold the right touch bar 2 seconds, and speak (let go at once: it listens until you tap). The answer comes on the lenses. It searches the web, adds notes, events and reminders, and takes you places. Who answers is in Settings.",
-  Translate: "Listens to whoever speaks to you and translates on the lenses, finding the language by itself. Hold the bar to translate what you say.",
+  Assistant: "From anywhere: hold the right touch bar 2 seconds, and speak (let go at once: it listens until you tap). The answer comes on the lenses. It runs glyphOS: opens apps, the weather, timers, notes, the way somewhere, news and notifications; it searches the web for the rest. Who answers is in Settings.",
+  Translate: "Opens listening: what people say around you comes on the lenses in their language, and under it the translation into yours. Tap to pause. Hold the bar to translate what you say.",
   Transcribe: "The words around you, written on the lenses. Tap to start and stop.",
   Timer: "A timer on the lenses: tap to start and stop.",
-  Weather: "The weather where the Dashboard says.",
+  Weather: "The weather in the city you pick here.",
+  Notifications: "Every notification on hand, the newest first: the phone's (also those already there when the glasses connected), the timer's, the apps'. Tap the next one, double tap to read it. Cleared on the phone, gone here.",
   Hello: "A test app.",
 };
 const icon = (name: string) =>
   `<svg viewBox="0 0 24 24">${ICONS[name] ?? `<text x="12" y="17" text-anchor="middle" font-size="15" fill="currentColor" stroke="none">${name[0]}</text>`}</svg>`;
 
 let searching = false;
+/** What an app's page does when it opens (fills in what it shows). */
+const sheetHooks: Record<string, () => void> = {};
 let sheetApp: { name: string; tab: number } | null = null;
 
 function toast(text: string): void {
@@ -234,6 +256,7 @@ function openSheet(name: string, tab: number): void {
     return openOnGlasses(name, tab);
   }
   $("#sheet").hidden = false;
+  sheetHooks[name]?.();
   if (name === "Navigator") {
     navigation.locate();
     (window as any).glyphNavMap?.show();
@@ -253,11 +276,12 @@ function closeAll(): void {
 }
 
 function splash(): void {
-  $("#splash-ver").textContent = `v${__OS_VERSION__} · app ${__APP_VERSION__}`;
+  $("#splash-ver").innerHTML = `OS <b>${__OS_VERSION__}</b> &nbsp;·&nbsp; App <b>${__APP_VERSION__}</b>`;
   const el = $("#splash");
-  setTimeout(() => el.classList.add("fold"), 2000);
-  setTimeout(() => el.classList.add("gone"), 2300);
-  setTimeout(() => el.remove(), 2800);
+  // The end: the splash fades out while the app fades in (no folding away).
+  document.body.classList.add("booting");
+  setTimeout(() => { el.classList.add("gone"); document.body.classList.remove("booting"); }, 3300);
+  setTimeout(() => el.remove(), 4000);
 }
 
 async function setup(): Promise<void> {
@@ -347,13 +371,89 @@ async function setup(): Promise<void> {
   };
   $("#cal-reset").onclick = () => pair.arms.R?.ask(Uint8Array.of(0x31, 2), 0x92).then(() => (cal.textContent = "The default angle."));
 
-  // Notes: what the Notes app shows.
-  const notes = $<HTMLTextAreaElement>("#notes");
-  notes.value = (await readText("notes")) ?? "# Notes\nWrite here: \"# A title\" starts a slide.";
-  let typing: ReturnType<typeof setTimeout> | null = null;
-  notes.oninput = () => {
-    if (typing) clearTimeout(typing);
-    typing = setTimeout(() => writeText("notes", notes.value), 500);
+  // Notes: a list (find, open, new); one to edit, with its title, tags and text.
+  let editingNote: number | null = null; // index, or -1 new
+  const notesEsc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const showNotes = async () => {
+    const all = parseNotes((await readText("notes")) ?? "");
+    const q = $<HTMLInputElement>("#notes-find").value.trim();
+    const shown = q ? findNotes(all, q) : all;
+    $("#notes-list").innerHTML = shown.map(n => `<button class="note-card" data-k="${all.indexOf(n)}"><b>${notesEsc(n.title)}</b>` +
+      `<small>${n.tags.length ? `<span class="tags">${n.tags.map(t => "#" + notesEsc(t)).join(" ")}</span> · ` : ""}${notesEsc(n.body.split("\n").find(l => l.trim()) ?? "")}</small></button>`).join("")
+      || `<p class="dim">${q ? "Nothing found." : "No notes yet."}</p>`;
+    for (const b of document.querySelectorAll<HTMLButtonElement>("#notes-list .note-card")) b.onclick = () => editNote(Number(b.dataset.k));
+  };
+  const editNote = async (k: number) => {
+    const all = parseNotes((await readText("notes")) ?? "");
+    const n = all[k] ?? { title: "", tags: [], body: "" };
+    editingNote = all[k] ? k : -1;
+    $<HTMLInputElement>("#note-title").value = n.title;
+    $<HTMLInputElement>("#note-tags").value = n.tags.join(", ");
+    $<HTMLTextAreaElement>("#note-body").value = n.body;
+    $("#note-delete").hidden = editingNote < 0;
+    $("#notes-list-card").hidden = true;
+    $("#note-edit").hidden = false;
+    if (editingNote < 0) $<HTMLInputElement>("#note-title").focus();
+  };
+  const backToNotes = () => { $("#note-edit").hidden = true; $("#notes-list-card").hidden = false; editingNote = null; showNotes(); };
+  $("#note-new").onclick = () => editNote(-1);
+  $("#note-back").onclick = backToNotes;
+  $<HTMLInputElement>("#notes-find").oninput = () => showNotes();
+  $("#note-save").onclick = async () => {
+    const all = parseNotes((await readText("notes")) ?? "");
+    const n = {
+      title: $<HTMLInputElement>("#note-title").value.trim() || "Untitled",
+      tags: $<HTMLInputElement>("#note-tags").value.split(/[,#]/).map(t => t.trim()).filter(Boolean),
+      body: $<HTMLTextAreaElement>("#note-body").value,
+    };
+    if (editingNote !== null && editingNote >= 0 && all[editingNote]) all[editingNote] = n; else all.unshift(n);
+    await writeText("notes", writeNotes(all));
+    toast("Saved");
+    backToNotes();
+  };
+  $("#note-delete").onclick = async () => {
+    if (editingNote === null || editingNote < 0) return;
+    if (!confirm("Delete this note?")) return;
+    const all = parseNotes((await readText("notes")) ?? "");
+    all.splice(editingNote, 1);
+    await writeText("notes", writeNotes(all));
+    backToNotes();
+  };
+  platform().watchText("notes", () => { if (editingNote === null) showNotes(); });
+  showNotes();
+
+  // A city: chosen from a list as you type (no free text), or where you are now.
+  type City = { place: string; latitude: number; longitude: number };
+  const cityPicker = (input: HTMLInputElement, pick: (c: City) => void) => {
+    const list = document.createElement("ul");
+    list.className = "suggest";
+    list.hidden = true;
+    input.after(list);
+    input.autocomplete = "off";
+    const here = document.createElement("button");
+    here.className = "ghost chip-btn";
+    here.textContent = t("Use where I am");
+    list.after(here);
+    let wait: ReturnType<typeof setTimeout> | null = null;
+    const choose = (c: City) => { input.value = c.place; list.hidden = true; input.blur(); pick(c); };
+    input.oninput = () => {
+      if (wait) clearTimeout(wait);
+      wait = setTimeout(async () => {
+        const found = await cities(input.value, config().ai.me || "it").catch(() => []);
+        list.innerHTML = found.map((c, k) => `<li data-k="${k}"><b>${c.place.replace(/</g, "&lt;")}</b><small>${c.detail.replace(/</g, "&lt;")}</small></li>`).join("");
+        list.hidden = !found.length;
+        for (const li of list.querySelectorAll<HTMLElement>("li")) li.onclick = () => choose(found[Number(li.dataset.k)]);
+      }, 200);
+    };
+    input.onchange = null;
+    here.onclick = async () => {
+      navigation.locate();
+      for (let i = 0; i < 40 && !navigation.here; i++) await new Promise(r => setTimeout(r, 250));
+      const p = navigation.here;
+      if (!p) return toast(t("Waiting for the GPS…"));
+      const named = await placeAt(p.latitude, p.longitude).catch(() => null);
+      choose({ place: named?.city || named?.name || "Here", latitude: p.latitude, longitude: p.longitude });
+    };
   };
 
   // ── The Dashboard: a shape, widgets in its boxes and along the strip; each widget's settings
@@ -372,8 +472,6 @@ async function setup(): Promise<void> {
     ["Ars", "https://feeds.arstechnica.com/arstechnica/index", "Ars Technica"],
     ["HN", "https://hnrss.org/frontpage", "Hacker News"],
   ];
-  $<HTMLSelectElement>("#news-pick").innerHTML =
-    NEWS.map(([, , name], k) => `<option value="${k}">${name}</option>`).join("") + `<option value="custom">Another feed…</option>`;
   const dsh = () => config().dashboard ?? { strip: "ticker", chart: "" };
   const saveDash = async (patch: Record<string, unknown>) => {
     await saveSettings(patch as any);
@@ -389,7 +487,7 @@ async function setup(): Promise<void> {
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     calendar: '<rect x="4" y="5.5" width="16" height="14" rx="3"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
     notifications: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5h4"/>',
-    weather: '<circle cx="9" cy="9" r="3.5"/><path d="M9 2.5v1.5M2.5 9H4M4.4 4.4l1 1M13.6 4.4l-1 1"/><path d="M8 19.5h9a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.5 1.5A2.8 2.8 0 0 0 8 19.5z"/>',
+    weather: '<circle cx="7" cy="7" r="2.6"/><path d="M7 1.6v1.3M1.6 7h1.3M3.2 3.2l.9.9M10.8 3.2l-.9.9M3.2 10.8l.9-.9"/><path d="M11 20h7.5a3.5 3.5 0 0 0 .2-7 4.8 4.8 0 0 0-9 1.3A2.9 2.9 0 0 0 11 20z"/>',
     stocks: '<path d="M4 19.5h16"/><path d="M7 16v-4M12 16V7M17 16v-6"/>',
     chart: '<path d="M3.5 17l5-6 4 3.5 7.5-9"/><path d="M15.5 5.5H20V10"/>',
     news: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 9.5h8M8 13h8M8 16.5h5"/>',
@@ -590,8 +688,9 @@ async function setup(): Promise<void> {
     $("#editor-icon").innerHTML = k === "new" ? glyph("text") : glyph(k);
     editorBody.append(panel);
     editor.hidden = editorBack.hidden = false;
-    if (k === "stocks") chips();
-    if (k === "chart") chips();
+    if (k === "stocks" || k === "chart") chips();
+    if (k === "news") newsPage();
+    if (k === "weather") $("#weather-city").textContent = config().weather.place;
     if (isCustom) customForm(k === "new" ? null : custom(k)!);
   }
   $("#widget-new").onclick = () => {
@@ -609,6 +708,7 @@ async function setup(): Promise<void> {
     web: "A value from any address: a JSON API (say where the value is), or a page's text. Checked every two minutes.",
   };
   let wType = "text";
+  let wCity: City | null = null;
   const showType = (t: string) => {
     wType = t;
     seg("#w-type", t);
@@ -630,6 +730,7 @@ async function setup(): Promise<void> {
     $<HTMLInputElement>("#w-place").value = w?.place ?? "";
     $("#w-delete").hidden = !w;
   }
+  cityPicker($<HTMLInputElement>("#w-place"), c => { wCity = c; });
   $("#w-save").onclick = async () => {
     const old = editing && editing !== "new" ? custom(editing) : undefined;
     const id = old?.id ?? "ABCDEFGH".split("").find(c => !widgets().some(w => w.id === c));
@@ -641,8 +742,9 @@ async function setup(): Promise<void> {
     if (wType === "stock") w.symbol = val("#w-symbol").toUpperCase();
     if (wType === "countdown") w.date = val("#w-date");
     if (wType === "weather") {
-      const g = val("#w-place") ? await geocode(val("#w-place")) : null;
-      if (!g) return toast("City not found");
+      const g = wCity && wCity.place === val("#w-place") ? wCity : old?.place === val("#w-place") && old.latitude !== undefined
+        ? { place: old.place!, latitude: old.latitude!, longitude: old.longitude! } : null;
+      if (!g) return toast(t("City not found"));
       Object.assign(w, { place: g.place, latitude: g.latitude, longitude: g.longitude });
     }
     if ((wType === "feed" || wType === "web") && !/^https?:\/\//.test(w.url ?? "")) return toast("An address starting with https://");
@@ -704,28 +806,116 @@ async function setup(): Promise<void> {
     if (config().phoneCalendar) show().catch(() => {});
   }
 
-  const chips = () => {
-    const stocks = config().stocks;
-    $("#stock-chips").innerHTML = stocks.map((s, k) => `<span class="chip">${esc(s)}<button data-k="${k}" aria-label="Remove">×</button></span>`).join("");
-    for (const b of document.querySelectorAll<HTMLButtonElement>("#stock-chips button")) {
-      b.onclick = () => saveDash({ stocks: config().stocks.filter((_, k) => k !== Number(b.dataset.k)) }).then(chips);
+  // ── The apps own their things; the widgets pick from them ──
+  // News: the app's feeds; its widget shows one. Stocks: the app's list; its widgets some of it.
+  // Weather: the app's city. A widget's panel sends you to the app to change what it picks from.
+  const feeds = () => newsFeeds();
+  const saveFeeds = (list: Feed[]) => {
+    // The widget's feed stays one of the app's: the first, if it was removed.
+    const shown = list.some(f => f.url === config().news?.url) ? config().news : list[0] ?? { url: "", source: "" };
+    return saveDash({ newsFeeds: list, news: shown }).then(newsPage);
+  };
+  let headlinesOf = "";
+  async function showHeadlines(url: string): Promise<void> {
+    headlinesOf = url;
+    const f = feeds().find(x => x.url === url);
+    $("#headlines-title").textContent = f ? f.source : t("Headlines");
+    const box = $("#headlines");
+    box.innerHTML = `<p class="dim">${t("Loading…")}</p>`;
+    try {
+      const items = (await headlines(url)).slice(0, 12);
+      if (headlinesOf !== url) return;
+      box.innerHTML = items.map((h, k) => `<button class="headline" data-k="${k}"><b>${esc(h.title)}</b>${h.date ? `<small>${h.date.toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })}</small>` : ""}</button>`).join("");
+      for (const b of box.querySelectorAll<HTMLButtonElement>(".headline")) {
+        b.onclick = () => { const h = items[Number(b.dataset.k)]; if (h.link) window.open(h.link, "_blank"); };
+      }
+    } catch (e) {
+      if (headlinesOf === url) box.innerHTML = `<p class="dim">${esc(t("This feed does not answer"))}: ${esc((e as Error).message)}</p>`;
+    }
+  }
+  function newsPage(): void {
+    const list = feeds();
+    $("#feeds").innerHTML = list.length ? list.map((f, k) =>
+      `<div class="feed${f.url === headlinesOf ? " sel" : ""}" data-k="${k}"><span><b>${esc(f.source)}</b><small>${esc(f.url.replace(/^https?:\/\//, ""))}</small></span>` +
+      `${f.url === config().news?.url ? `<em>${t("On the Dashboard")}</em>` : ""}<button data-del="${k}" aria-label="Remove">×</button></div>`).join("")
+      : `<p class="dim">${t("No feeds yet: add one below.")}</p>`;
+    for (const el of document.querySelectorAll<HTMLElement>("#feeds .feed")) {
+      el.onclick = e => {
+        const del = (e.target as HTMLElement).closest<HTMLElement>("[data-del]");
+        if (del) return void saveFeeds(feeds().filter((_, k) => k !== Number(del.dataset.del)));
+        showHeadlines(feeds()[Number(el.dataset.k)].url).then(newsPage);
+      };
+    }
+    $<HTMLSelectElement>("#feed-preset").innerHTML = `<option value="">${t("A source…")}</option>` +
+      NEWS.filter(([, url]) => !list.some(f => f.url === url)).map(([, url, nm]) => `<option value="${esc(url)}">${esc(nm)}</option>`).join("");
+    // The widget's panel: which of them.
+    $<HTMLSelectElement>("#news-pick").innerHTML = list.map(f => `<option value="${esc(f.url)}">${esc(f.source)}</option>`).join("");
+    $<HTMLSelectElement>("#news-pick").value = config().news?.url ?? "";
+    if (!headlinesOf && list[0]) void showHeadlines((list.find(f => f.url === config().news?.url) ?? list[0]).url);
+  }
+  const addFeed = (url: string, source?: string) => {
+    url = url.trim();
+    if (!/^https?:\/\//.test(url)) return toast(t("An address starting with https://"));
+    if (feeds().some(f => f.url === url)) return;
+    const preset = NEWS.find(([, u]) => u === url);
+    void saveFeeds([...feeds(), { url, source: source ?? preset?.[0] ?? sourceOf(url) }]).then(() => showHeadlines(url)).then(newsPage);
+  };
+  $<HTMLSelectElement>("#feed-preset").onchange = () => {
+    const v = $<HTMLSelectElement>("#feed-preset").value;
+    if (v) addFeed(v);
+  };
+  $("#feed-add").onclick = () => { addFeed($<HTMLInputElement>("#feed-url").value); $<HTMLInputElement>("#feed-url").value = ""; };
+  $<HTMLSelectElement>("#news-pick").onchange = () => {
+    const f = feeds().find(x => x.url === $<HTMLSelectElement>("#news-pick").value);
+    if (f) void saveDash({ news: f }).then(newsPage);
+  };
+  // Settings from before: the one feed becomes the app's first.
+  if (!config().newsFeeds?.length && config().news?.url) void saveDash({ newsFeeds: [config().news] });
+
+  async function stocksPage(): Promise<void> {
+    const list = config().stocks;
+    const box = $("#quotes");
+    const row = (sym: string, k: number, right: string) =>
+      `<div class="quote"><b>${esc(shortName(sym))}</b><small>${esc(sym)}</small><span>${right}</span><button data-k="${k}" aria-label="Remove">×</button></div>`;
+    box.innerHTML = list.length ? list.map((sym, k) => row(sym, k, "…")).join("") : `<p class="dim">${t("No stocks yet: add one below.")}</p>`;
+    const wire = () => {
+      for (const b of box.querySelectorAll<HTMLButtonElement>("button[data-k]")) {
+        b.onclick = () => saveDash({ stocks: config().stocks.filter((_, k) => k !== Number(b.dataset.k)), stocksShown: (config().stocksShown ?? []).filter(x => x !== list[Number(b.dataset.k)]) }).then(stocksPage);
+      }
+    };
+    wire();
+    const got = await Promise.all(list.map(sym => quote(sym).catch(() => null)));
+    if (config().stocks.join() !== list.join()) return;
+    box.innerHTML = list.map((sym, k) => {
+      const q = got[k];
+      return row(sym, k, q ? `${esc(money(q))} <i class="${q.change >= 0 ? "up" : "down"}">${pct(q.change)}</i>` : t("no data"));
+    }).join("");
+    wire();
+    widgetPicks();
+  }
+  /** The Stocks and Chart widgets' panels: picks from the app's list. */
+  const widgetPicks = () => {
+    const stocks = config().stocks, shown = (config().stocksShown ?? []).filter(x => stocks.includes(x));
+    $("#stock-pick").innerHTML = stocks.map(sym => `<button class="chip${shown.includes(sym) ? " sel" : ""}" data-s="${esc(sym)}">${esc(shortName(sym))}</button>`).join("") ||
+      `<p class="dim">${t("No stocks yet: add one below.")}</p>`;
+    for (const b of document.querySelectorAll<HTMLButtonElement>("#stock-pick button")) {
+      b.onclick = () => {
+        const cur = (config().stocksShown ?? []).filter(x => config().stocks.includes(x));
+        const next = cur.includes(b.dataset.s!) ? cur.filter(x => x !== b.dataset.s) : [...cur, b.dataset.s!];
+        saveDash({ stocksShown: next }).then(widgetPicks);
+      };
     }
     const chart = $<HTMLSelectElement>("#dash-chart");
-    chart.innerHTML = stocks.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+    chart.innerHTML = stocks.map(s => `<option value="${esc(s)}">${esc(shortName(s))}</option>`).join("");
     chart.value = dsh().chart && stocks.includes(dsh().chart!) ? dsh().chart! : stocks[0] ?? "";
   };
+  const chips = widgetPicks;
   seg("#currency", config().currency ?? "EUR");
-  {
-    const k = NEWS.findIndex(([, url]) => url === config().news.url);
-    $<HTMLSelectElement>("#news-pick").value = k >= 0 ? String(k) : "custom";
-    $<HTMLInputElement>("#news-url").value = config().news.url;
-    $<HTMLElement>(".news-custom").hidden = k >= 0;
-    $<HTMLInputElement>("#place").value = config().weather.place;
-  }
-  chips();
+  widgetPicks();
+  newsPage();
   $<HTMLSelectElement>("#dash-chart").onchange = () => saveDash({ dashboard: { ...dsh(), chart: $<HTMLSelectElement>("#dash-chart").value } });
   for (const b of document.querySelectorAll<HTMLButtonElement>("#currency button")) {
-    b.onclick = () => { seg("#currency", b.dataset.v!); saveDash({ currency: b.dataset.v! }); };
+    b.onclick = () => { seg("#currency", b.dataset.v!); saveDash({ currency: b.dataset.v! }).then(stocksPage); };
   }
   layoutEditor();
   calendarCard();
@@ -733,30 +923,65 @@ async function setup(): Promise<void> {
     const sym = $<HTMLInputElement>("#stock-add").value.trim().toUpperCase();
     if (!sym || config().stocks.includes(sym)) return;
     $<HTMLInputElement>("#stock-add").value = "";
-    saveDash({ stocks: [...config().stocks, sym].slice(0, 6) }).then(chips);
+    saveDash({ stocks: [...config().stocks, sym].slice(0, 12) }).then(stocksPage);
   };
   $("#stock-add-go").onclick = addStock;
   $<HTMLInputElement>("#stock-add").onkeydown = e => { if (e.key === "Enter") addStock(); };
-  $<HTMLSelectElement>("#news-pick").onchange = () => {
-    const v = $<HTMLSelectElement>("#news-pick").value;
-    $<HTMLElement>(".news-custom").hidden = v !== "custom";
-    if (v !== "custom") {
-      const [source, url] = NEWS[Number(v)];
-      $<HTMLInputElement>("#news-url").value = url;
-      saveDash({ news: { url, source } });
-    }
+
+  const weatherPage = async () => {
+    const w = config().weather;
+    $<HTMLInputElement>("#place").value = w.place;
+    $("#weather-city").textContent = w.place;
+    try {
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${w.latitude}&longitude=${w.longitude}&current=temperature_2m,weather_code&timezone=auto`);
+      const j = await r.json();
+      $("#weather-now").textContent = `${t("Now")}: ${Math.round(j.current.temperature_2m)}°, ${t(weatherWords(j.current.weather_code))}`;
+    } catch { $("#weather-now").textContent = ""; }
   };
-  $<HTMLInputElement>("#news-url").onchange = () => {
-    const url = $<HTMLInputElement>("#news-url").value.trim();
-    if (url) saveDash({ news: { url, source: new URL(url).hostname.replace(/^www\./, "").split(".")[0].toUpperCase() } });
+  void weatherPage();
+  cityPicker($<HTMLInputElement>("#place"), async c => {
+    await saveDash({ weather: c });
+    toast(`${t("Weather")}: ${c.place}`);
+    void weatherPage();
+  });
+  sheetHooks.News = () => { newsPage(); if (headlinesOf) void showHeadlines(headlinesOf); };
+  sheetHooks.Stocks = () => void stocksPage();
+  sheetHooks.Weather = () => void weatherPage();
+  // From a widget's panel to the app that owns what it shows.
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-goto]")) {
+    b.onclick = () => {
+      closeEditor();
+      const name = b.dataset.goto!;
+      openSheet(name, glasses.appNames.indexOf(name) + 1);
+    };
+  }
+
+  // ── the assistant, typed ──
+  const chatEl = $("#chat");
+  const bubble = (cls: string, text: string) => {
+    const el = document.createElement("div");
+    el.className = cls;
+    el.textContent = text;
+    chatEl.append(el);
+    chatEl.scrollTop = chatEl.scrollHeight;
+    return el;
   };
-  $<HTMLInputElement>("#place").onchange = async () => {
-    const place = $<HTMLInputElement>("#place").value.trim();
-    const weather = place ? (await geocode(place)) ?? null : null;
-    if (!weather) return toast(`${place}: not found`);
-    $<HTMLInputElement>("#place").value = weather.place;
-    await saveDash({ weather });
-    toast(`Weather: ${weather.place}`);
+  let waiting: HTMLElement | null = null;
+  assistantLink.heard.add(turn => {
+    if (waiting) { waiting.remove(); waiting = null; }
+    if (!chatEl.lastElementChild || chatEl.lastElementChild.textContent !== turn.question) bubble("q", turn.question);
+    bubble(turn.error ? "a err" : "a", turn.answer);
+  });
+  $<HTMLFormElement>("#ask-form").onsubmit = e => {
+    e.preventDefault();
+    const input = $<HTMLInputElement>("#ask-text"), text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    bubble("q", text);
+    waiting = bubble("a wait", "…");
+    if (assistantLink.ask) assistantLink.ask(text);
+    else if (pair.ready) { setIntent("Assistant", { ask: text }); glasses.open("Assistant"); }
+    else { waiting.textContent = "Connect the glasses first: the assistant answers on them."; waiting.className = "a err"; waiting = null; }
   };
 
   // The timer: any length, from here or from the assistant.
@@ -790,35 +1015,75 @@ async function setup(): Promise<void> {
   const navMap = new NavMap($("#nav-map"));
   (window as any).glyphNavMap = navMap;
   const input = $<HTMLInputElement>("#nav-to"), list = $("#nav-suggest");
-  const fmt = (m: number, s: number) =>
-    `${m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : Math.round(m) + " m"} · ${s >= 3600 ? Math.floor(s / 3600) + " h " : ""}${Math.round((s % 3600) / 60)} min`;
+  // Or a tap on the map: there.
+  navMap.onPick = async (lat, lon) => {
+    if (navigation.state.active) return;
+    const named = await placeAt(lat, lon).catch(() => null);
+    chosen = { name: named?.name || named?.city || `${lat.toFixed(4)}, ${lon.toFixed(4)}`, at: [lon, lat] };
+    input.value = chosen.name;
+    list.hidden = true;
+    preview();
+  };
+  const fmtDist = (m: number) => (m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : Math.round(m) + " m");
+  const fmtTime = (s: number) => `${s >= 3600 ? Math.floor(s / 3600) + " h " : ""}${Math.max(1, Math.round((s % 3600) / 60))} min`;
+  const escH = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  // The ways there (up to three): drawn on the map, listed under it; one chosen (tap a card or a line).
+  let options: RouteOption[] = [];
+  let pick = 0;
+  const showOptions = () => {
+    navMap.ways(options.map(o => o.line), pick, k => { pick = k; showOptions(); });
+    $("#nav-routes").innerHTML = options.map((o, k) =>
+      `<button class="route-opt${k === pick ? " sel" : ""}" data-k="${k}"><b>${fmtTime(o.duration)}</b><span>${fmtDist(o.distance)}</span>` +
+      `<small>${k === 0 ? "Fastest" : `+${fmtTime(Math.max(60, o.duration - options[0].duration))}`}${o.via ? ` · via ${escH(o.via)}` : ""}</small></button>`).join("");
+    for (const b of document.querySelectorAll<HTMLButtonElement>("#nav-routes .route-opt")) {
+      b.onclick = () => { pick = Number(b.dataset.k); showOptions(); };
+    }
+  };
   const preview = async () => {
     navMap.to(chosen?.at ?? null);
+    options = [];
+    pick = 0;
+    $("#nav-routes").innerHTML = "";
     const here = navigation.here;
     if (!chosen || !here) {
       $("#nav-route").textContent = chosen && !here ? "Waiting for the GPS…" : "";
       return;
     }
-    $("#nav-route").textContent = "Finding the way…";
+    $("#nav-route").textContent = "Finding the ways…";
     try {
-      const r = await previewRoute(here, chosen.at, mode);
-      navMap.way(r.line);
-      $("#nav-route").textContent = fmt(r.distance, r.duration);
+      options = await routeOptions(here, chosen.at, mode);
+      $("#nav-route").textContent = options.length > 1 ? `${options.length} ways` : "";
+      showOptions();
     } catch (e) {
       $("#nav-route").textContent = (e as Error).message;
     }
   };
   let looking: ReturnType<typeof setTimeout> | null = null;
+  let asked = 0; // the newest search: an older answer coming late is dropped
   input.oninput = () => {
     chosen = null;
     if (looking) clearTimeout(looking);
+    const mine = ++asked;
     looking = setTimeout(async () => {
-      const found = await suggest(input.value, navigation.here, navigator.language.slice(0, 2)).catch(() => []);
-      list.innerHTML = found.map((p, k) => `<li data-k="${k}"><b>${p.name}</b>${p.detail ? `<small>${p.detail}</small>` : ""}</li>`).join("");
+      // Near where you are; before the GPS has a fix, near the Dashboard's city (not the world).
+      const near = navigation.here ?? ({ latitude: config().weather.latitude, longitude: config().weather.longitude } as any);
+      const typed = input.value;
+      const found = await suggest(typed, near, config().ai.me || "it").catch(() => []);
+      if (mine !== asked || chosen) return;
+      list.innerHTML = found.map((p, k) => `<li data-k="${k}"><b>${escH(p.name)}</b>${p.detail ? `<small>${escH(p.detail)}</small>` : ""}</li>`).join("");
       list.hidden = !found.length;
       for (const li of list.querySelectorAll<HTMLElement>("li")) {
-        li.onclick = () => {
-          chosen = found[Number(li.dataset.k)];
+        li.onclick = async () => {
+          asked++; // nothing more from this typing
+          let pick = found[Number(li.dataset.k)];
+          // A street, and a number was typed ("viale ranzoni 5"): that number on it, if the map has it.
+          const num = /\b(\d+[a-z]?)\b/i.exec(typed)?.[1];
+          if (num && !/\d/.test(pick.name)) {
+            const exact = await suggest(`${pick.name} ${num}, ${pick.detail}`, near, "en").catch(() => []);
+            const hit = exact.find(p => p.name.includes(num) || (p.detail ?? "").includes(num));
+            pick = hit ? { ...hit, name: `${pick.name} ${num}` } : { ...pick, name: `${pick.name} ${num}` };
+          }
+          chosen = pick;
           input.value = chosen.name;
           list.hidden = true;
           input.blur();
@@ -834,24 +1099,36 @@ async function setup(): Promise<void> {
       preview();
     };
   }
+  // Going: what is left, and Stop; not going: the ways, and Go.
   const navState = () => {
     const n = navigation.state;
     if (n.position) navMap.here(n.position.latitude, n.position.longitude);
-    $("#nav-state").textContent = n.active
-      ? `${n.destination}: ${(n.remaining / 1000).toFixed(1)} km, ${Math.round(n.eta / 60)} min${n.error ? " · " + n.error : ""}`
-      : n.error || "";
+    $("#nav-go").hidden = n.active;
+    $("#nav-stop").hidden = !n.active;
+    $("#nav-live").hidden = !n.active;
+    $("#nav-routes").hidden = n.active;
+    if (n.active) {
+      $("#nav-live-to").textContent = n.destination;
+      const at = new Date(Date.now() + n.eta * 1000);
+      $("#nav-live-left").textContent = n.arrived ? "Arrived"
+        : `${fmtDist(n.remaining)} · ${fmtTime(n.eta)} · arriving ${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+    }
+    $("#nav-state").textContent = n.error || "";
   };
   navigation.on(navState);
+  navState();
   $("#nav-go").onclick = async () => {
     const to = chosen ?? input.value.trim();
     if (!to) return;
     $("#nav-state").textContent = "Finding the way...";
-    $("#nav-state").textContent = await navigation.go(to, mode).catch(e => (e as Error).message);
+    glasses.open("Navigator"); // "Preparing your route" there, at once
+    const said = await navigation.go(to, mode, pick).catch(e => (e as Error).message);
+    if (!navigation.state.active) { $("#nav-state").textContent = said; return; }
     navMap.way(navigation.path);
+    navState();
     glasses.open("Navigator");
-    closeAll();
   };
-  $("#nav-stop").onclick = () => { navigation.stop(); navState(); };
+  $("#nav-stop").onclick = () => { navigation.stop(); navMap.clear(); options = []; navState(); preview(); };
 
   // Who answers and who listens.
   const ai = config().ai;
@@ -866,7 +1143,17 @@ async function setup(): Promise<void> {
   v("speech-model").value = ai.speech.model ?? "";
   v("to").value = ai.translateTo;
   $<HTMLSelectElement>("#me").value = ai.me || "it";
-  $<HTMLSelectElement>("#me").onchange = () => saveSettings({ ai: { ...config().ai, me: $<HTMLSelectElement>("#me").value } });
+  // One language for all: the app's words, the assistant's (it listens and answers in it), the translator's.
+  const langSel = $<HTMLSelectElement>("#lang");
+  langSel.value = ai.me || "it";
+  langSel.onchange = async () => {
+    const l = langSel.value;
+    $<HTMLSelectElement>("#me").value = l;
+    v("to").value = l;
+    await saveSettings({ ai: { ...config().ai, me: l, translateTo: l } });
+    setLanguage(l);
+    toast(t("Saved"));
+  };
   // The chat model on the phone: a preset, or any GGUF on Hugging Face by its name.
   const deviceModel = $<HTMLSelectElement>("#device-model");
   const modelName = $<HTMLInputElement>("#model-name");
@@ -1034,7 +1321,10 @@ async function setup(): Promise<void> {
     await navigator.clipboard.writeText(logLines.join("\n")).catch(() => {});
     toast("Copied");
   };
-  GlyphNative.addListener("notification", n => dashboard.notify(n.app, n.title ? `${n.title}: ${n.text}` : n.text)).catch(() => {});
+  // Android: the phone's notifications, those already in its list too; cleared there, gone here.
+  GlyphNative.addListener("notification", n => dashboard.notify(n.app, n.title ? `${n.title}: ${n.text}` : n.text, n.key ? `and:${n.key}` : undefined)).catch(() => {});
+  GlyphNative.addListener("notificationRemoved", n => dashboard.forget(`and:${n.key}`)).catch(() => {});
+  if (Capacitor.getPlatform() === "android") GlyphNative.replayNotifications().catch(() => {});
 
   // Back from the background: the time, and the state, again.
   Cap.addListener("appStateChange", s => {

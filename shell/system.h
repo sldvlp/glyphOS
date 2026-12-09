@@ -26,7 +26,7 @@
 #include "gesture.h"
 #include "shell.h"
 
-#define GSYS_MAX_APPS 8
+#define GSYS_MAX_APPS 14
 #define GSYS_NAME_MAX 20
 
 /* What the system needs from the program around it. */
@@ -98,6 +98,7 @@ struct gsys {
 	bool badge_running;
 	bool dash_dirty;                           /* new Dashboard lines, to draw once a page turn is over */
 	int badge_drawn;                           /* the seconds last drawn, -1 none */
+	bool menu_let_go;                          /* the press that opened the carousel has ended */
 	bool home_block;                           /* this press chose in the carousel: no home when held on */
 	bool menu_armed;                           /* carousel: held, selects when let go (unless held to home) */
 	bool host;                                 /* a host said hello */

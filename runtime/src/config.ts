@@ -32,8 +32,12 @@ export interface Config {
   calendars?: string[];
   /** Yahoo Finance symbols: "AAPL", "NVDA", "FTSEMIB.MI", "^GSPC", "BTC-EUR"... */
   stocks?: string[];
-  /** An RSS feed, and the name to show for it. */
+  /** The News widget's feed (one of the News app's), and the name to show for it. */
   news?: { url: string; source: string };
+  /** The News app's feeds: what it reads, and what the News widget picks from. Unset: just `news`. */
+  newsFeeds?: { url: string; source: string }[];
+  /** The Stocks widget's symbols (some of the Stocks app's `stocks`); unset: all of them. */
+  stocksShown?: string[];
   /**
    * The Dashboard's right side (two places) and its bottom strip, as the phone sets them:
    * places: calendar | notifications | weather | stocks | chart | news | none;
@@ -90,6 +94,8 @@ export const DEFAULT_CONFIG: Required<Config> = {
   calendars: [],
   stocks: ["AAPL", "NVDA", "FTSEMIB.MI", "BTC-EUR"],
   news: { url: "https://www.ansa.it/sito/ansait_rss.xml", source: "ANSA" },
+  newsFeeds: [],
+  stocksShown: [],
   weather: { place: "Milano", latitude: 45.4642, longitude: 9.19 },
   dashboard: {
     strip: "ticker", chart: "",

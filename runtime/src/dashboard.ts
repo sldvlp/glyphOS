@@ -14,7 +14,7 @@
  */
 import { ascii } from "./ui.ts";
 
-export const SECTION = { calendar: 0, notifications: 1, stocks: 2, news: 3, weather: 4, layout: 5, chart: 6, custom: 7, ticker: 8 } as const;
+export const SECTION = { calendar: 0, notifications: 1, stocks: 2, news: 3, weather: 4, layout: 5, chart: 6, custom: 7, ticker: 8, info: 9 } as const;
 type Section = keyof typeof SECTION;
 const DASH = 0x05;
 const MAX_LINES = 8;
@@ -28,15 +28,20 @@ const UA = { "User-Agent": "Mozilla/5.0 (Macintosh; glyphOS runtime)" };
 const clean = (s: string) => ascii(s).replace(/\|/g, "/").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
 const pad = (n: number) => String(n).padStart(2, "0");
 
+export interface Notice { app: string; text: string; at: number; key?: string }
+
+/** The notifications on hand, for the Notifications app (and anything else that wants them). */
+export const notices = { list: [] as Notice[], listeners: new Set<() => void>() };
+
 export class Dashboard {
   private lines: Record<Section, { total: number; lines: string[] }> = {
     calendar: { total: 0, lines: [] }, notifications: { total: 0, lines: [] },
     stocks: { total: 0, lines: [] }, news: { total: 0, lines: [] },
     weather: { total: 0, lines: [] }, layout: { total: 0, lines: [] }, chart: { total: 0, lines: [] },
-    custom: { total: 0, lines: [] }, ticker: { total: 0, lines: [] },
+    custom: { total: 0, lines: [] }, ticker: { total: 0, lines: [] }, info: { total: 0, lines: [] },
   };
   private events: { start: Date; allDay: boolean; title: string }[] = [];
-  private notes: { app: string; text: string; at: number }[] = [];
+  private notes: Notice[] = [];
   private readonly changed: (msg: Uint8Array) => void;
   private readonly log: (s: string) => void;
 
@@ -48,6 +53,11 @@ export class Dashboard {
   constructor(_config: Config | null, changed: (msg: Uint8Array) => void, log = (s: string) => console.log(`[dashboard] ${s}`)) {
     this.changed = changed;
     this.log = log;
+  }
+
+  /** The Status page's lines: the app's version, then its last log lines (newest first). */
+  info(version: string, log: string[]): void {
+    this.set("info", [version, ...log.slice(0, 2)]);
   }
 
   /** Every section, as DASH messages: for glasses that just connected. */
@@ -84,19 +94,31 @@ export class Dashboard {
     every(60_000, async () => this.updateNotifications());
   }
 
-  /** A notification: the newest first; kept for an hour. */
-  notify(app: string, text: string): void {
+  /**
+   * A notification, the newest first. `key`: the phone's own id for it (the iPhone's, Android's):
+   * the same one again replaces it, and `forget` drops it when it is cleared on the phone. Without
+   * one (the timer's, the apps'), kept a day.
+   */
+  notify(app: string, text: string, key?: string): void {
     const [a, t] = [clean(app), clean(text)];
     // The same from two pairs of glasses at once (glyphsim and the emulator run the same apps): once.
-    if (this.notes.some(n => n.app === a && n.text === t && Date.now() - n.at < 5000)) return;
-    this.notes.unshift({ app: clean(app), text: clean(text), at: Date.now() });
-    this.notes.length = Math.min(this.notes.length, 20);
+    if (this.notes.some(n => (key ? n.key === key : n.app === a && n.text === t) && Date.now() - n.at < 5000)) return;
+    this.notes = this.notes.filter(n => !key || n.key !== key);
+    this.notes.unshift({ app: a, text: t, at: Date.now(), key });
+    this.notes.length = Math.min(this.notes.length, 50);
     this.log(`notification: ${app}: ${text}`);
     this.updateNotifications();
   }
 
+  /** Cleared on the phone: off the glasses too. */
+  forget(key: string): void {
+    const before = this.notes.length;
+    this.notes = this.notes.filter(n => n.key !== key);
+    if (this.notes.length !== before) this.updateNotifications();
+  }
+
   /** The notifications kept (the newest first). */
-  notifications(): { app: string; text: string; at: number }[] {
+  notifications(): Notice[] {
     return this.notes.slice();
   }
 
@@ -114,7 +136,7 @@ export class Dashboard {
     if (before.total === now.total && before.lines.join("\n") === now.lines.join("\n")) return;
     this.lines[section] = now;
     this.changed(this.message(section));
-    if (section !== "ticker" && section !== "layout") this.updateTicker();
+    if (section !== "ticker" && section !== "layout" && section !== "info") this.updateTicker();
   }
 
   private message(section: Section): Uint8Array {
@@ -128,8 +150,11 @@ export class Dashboard {
   }
 
   private updateNotifications(): void {
-    const hour = Date.now() - 3600_000;
-    this.notes = this.notes.filter(n => n.at > hour);
+    // The phone's (with a key) stay until cleared there; the others a day.
+    const day = Date.now() - 86400_000;
+    this.notes = this.notes.filter(n => n.key || n.at > day);
+    notices.list = this.notes.slice();
+    for (const l of notices.listeners) l();
     this.set("notifications", this.notes.map(n => `${n.app}|${n.text}`), this.notes.length);
   }
 
@@ -170,7 +195,8 @@ export class Dashboard {
 
   private async fetchStocks(): Promise<void> {
     const out: string[] = [];
-    for (const sym of this.config.stocks.slice(0, MAX_LINES)) {
+    const shown = (this.config.stocksShown ?? []).filter(s => this.config.stocks.includes(s));
+    for (const sym of (shown.length ? shown : this.config.stocks).slice(0, MAX_LINES)) {
       try {
         const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=1d&interval=1d`, { headers: UA });
         if (!r.ok) throw new Error(String(r.status));

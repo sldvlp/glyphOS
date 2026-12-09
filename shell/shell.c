@@ -35,7 +35,7 @@
 #define GLYPH_COUNT 160
 
 #define PAGES SHELL_PAGES
-static const char *const page_title[PAGES] = {"DASHBOARD", "STATUS", "ABOUT"};
+static const char *const page_title[PAGES] = {"DASHBOARD", "STATUS"};
 
 struct shell_state {
 	struct gx_ctx *c;
@@ -117,170 +117,66 @@ static void stat(struct gx_dl *d, const char *name, const char *value, int x, in
 	gx_dl_text(d, &sh.glyphs, sh.sys->text, value, x, y + 16, m, level, NULL);
 }
 
-/* Where the dial's 28 ticks point, x and y per 1024, from bottom left round to bottom right (270 degrees). */
-#define TICKS 28
-static const int16_t tick_dir[TICKS][2] = {
-	{-724, 724}, {-839, 587}, {-928, 433}, {-989, 265}, {-1020, 89}, {-1020, -89}, {-989, -265},
-	{-928, -433}, {-839, -587}, {-724, -724}, {-587, -839}, {-433, -928}, {-265, -989}, {-89, -1020},
-	{89, -1020}, {265, -989}, {433, -928}, {587, -839}, {724, -724}, {839, -587}, {928, -433},
-	{989, -265}, {1020, -89}, {1020, 89}, {989, 265}, {928, 433}, {839, 587}, {724, 724}};
+static const char *field(const char *line, int n, char *out, size_t cap);
+static const char *fit(const struct gx_font *f, const char *s, int max, char *out, size_t cap);
 
 /*
- * A dial: a ring of ticks open at the bottom, lit up to `per_mille`, the value
- * in the middle and the label in the opening. The ticks are drawn here into
- * two images (all of them dim; the lit ones bright, brighter as they go round),
- * so a dial is a few calls however many ticks it has. With `sweep` the lit
- * ring is uncovered from left to right, so the dial fills to its value.
- */
-#define DIAL_R 46
-#define DIAL_SIDE (2 * DIAL_R + 4)
-static uint8_t dial_levels[DIAL_SIDE * DIAL_SIDE];
-static uint8_t dial_packed[5 + (DIAL_SIDE + 1) / 2 * DIAL_SIDE + 16];
-
-static bool dial_image(uint16_t id, int lit, bool dim)
-{
-	memset(dial_levels, 0, sizeof dial_levels);
-	const int c = DIAL_SIDE / 2;
-	for (int k = 0; k < TICKS; k++) {
-		if (!dim && k >= lit) {
-			continue;
-		}
-		uint8_t level = dim ? 2 : (uint8_t)(7 + k * 8 / (TICKS - 1));
-		for (int step = 0; step <= 16; step++) { /* r - 8 .. r, 2 px thick */
-			int rr = (DIAL_R - 8) * 2 + step;
-			int x = c + tick_dir[k][0] * rr / 2048, y = c + tick_dir[k][1] * rr / 2048;
-			for (int dy = 0; dy < 2; dy++) {
-				for (int dx = 0; dx < 2; dx++) {
-					int px = x + dx - 1, py = y + dy - 1;
-					if (px >= 0 && py >= 0 && px < DIAL_SIDE && py < DIAL_SIDE) {
-						dial_levels[py * DIAL_SIDE + px] = level;
-					}
-				}
-			}
-		}
-	}
-	size_t n = gx_image_resource(dial_packed, sizeof dial_packed, dial_levels, DIAL_SIDE, DIAL_SIDE);
-	return n && gx_upload(sh.c, id, dial_packed, (uint32_t)n);
-}
-
-/* One tick of a dial, as two lines side by side (2 px), at `level`; `o` may make it appear later. */
-static void tick_line(struct gx_dl *d, int cx, int cy, int k, uint8_t level, const struct gx_opts *o)
-{
-	int x0 = cx + tick_dir[k][0] * (DIAL_R - 8) / 1024, y0 = cy + tick_dir[k][1] * (DIAL_R - 8) / 1024;
-	int x1 = cx + tick_dir[k][0] * DIAL_R / 1024, y1 = cy + tick_dir[k][1] * DIAL_R / 1024;
-	bool flat = (tick_dir[k][0] < 0 ? -tick_dir[k][0] : tick_dir[k][0]) >
-		    (tick_dir[k][1] < 0 ? -tick_dir[k][1] : tick_dir[k][1]);
-	int ox = flat ? 0 : 1, oy = flat ? 1 : 0;
-	gx_dl_line(d, gx_px(x0 - ox), gx_px(y0 - oy), gx_px(x1 - ox), gx_px(y1 - oy), level, o);
-	gx_dl_line(d, gx_px(x0), gx_px(y0), gx_px(x1), gx_px(y1), level, o);
-}
-
-/*
- * A dial. How it is drawn depends on the page:
- *   coming in (sliding or rising)  the dim ring only: the lit ticks come after
- *   just arrived (`sweep`)         the lit ticks come on one by one, clockwise,
- *                                  at an even pace, and stop at the value
- *   still                          the lit ticks, as they ended
- *   going out                      the lit ring as one image, moving with the page
- * The dim ring is always an image (a few calls however many ticks).
- */
-enum dial_mode { DIAL_COMING, DIAL_SWEEP, DIAL_STILL, DIAL_GOING };
-#define TICK_MS 24
-
-static void dial(struct gx_dl *d, int index, int cx, int cy, int per_mille, const char *name, const char *value,
-		 const struct gx_move *m, uint32_t delay, enum dial_mode mode)
-{
-	int lit = per_mille <= 0 ? 0 : (per_mille * TICKS + 999) / 1000;
-	lit = lit > TICKS ? TICKS : lit;
-	/*
-	 * The dim ring is the same for every dial: one image, made once. An image that does not
-	 * fit the cache (with two pages of text on screen) is left out, never the whole page:
-	 * a list that names a missing image is refused, and the lens goes black.
-	 */
-	uint16_t dim_id = ID_DIALS, lit_id = (uint16_t)(ID_DIALS + 1 + index);
-	bool dim_ok = sh.c->res[dim_id].data || dial_image(dim_id, 0, true);
-	int x = cx - DIAL_SIDE / 2, y = cy - DIAL_SIDE / 2;
-	if (dim_ok) {
-		gx_dl_image(d, dim_id, gx_mx(m, x), gx_my(m, y), 15, true, false, NULL);
-	}
-	for (int k = 0; k < lit && (mode == DIAL_SWEEP || mode == DIAL_STILL); k++) {
-		uint8_t level = (uint8_t)(7 + k * 8 / (TICKS - 1));
-		if (mode == DIAL_SWEEP) {
-			/* Unseen until its moment: a window that opens at once, k ticks after the first. */
-			struct gx_opts on = gx_clip(gx_px(0), gx_px(0),
-						    gx_anim(gx_progress(1, delay + (uint32_t)k * TICK_MS), GX_LINEAR, 0, W),
-						    gx_px(H));
-			tick_line(d, cx, cy, k, level, &on);
-		} else {
-			tick_line(d, cx, cy, k, level, NULL);
-		}
-	}
-	if (lit && mode == DIAL_GOING && dial_image(lit_id, lit, false)) {
-		gx_dl_image(d, lit_id, gx_mx(m, x), gx_my(m, y), 15, true, false, NULL);
-	}
-	const struct gx_font *t = sh.sys->text;
-	gx_dl_text(d, &sh.glyphs, t, value, cx - gx_text_width(t, value) / 2, cy - 14, m, 15, NULL);
-	label(d, name, cx - gx_text_width(SMALL, name) / 2, cy + DIAL_R - 6, m, LABEL);
-}
-
-/*
- * Status: the glasses in numbers. Three dials (battery, free memory, the time
- * a frame takes against its 17 ms) and a column (uptime, the link, its messages).
- * On both lenses the numbers are the right arm's, so the two show the same.
+ * Status: what is useful to know about the glasses and the phone, as plain numbers. The versions
+ * (this firmware's, the phone app's), the frame time, free memory, uptime, the link and its
+ * messages, the battery; and the phone's last log lines. On both lenses, the right arm's numbers.
  */
 static void page_status(struct gx_dl *d, const struct gx_move *m, uint32_t delay, bool sweep)
 {
+	(void)delay;
+	(void)sweep;
 	struct glyphos_stats st = {0, 0, 0, -1, -1, 0, -1};
 	if (sh.sys->stats) {
 		sh.sys->stats(&st);
 	}
-	char v[3][16];
-	int pct = sh.sys->battery();
-	pct = pct > 100 ? 100 : pct;
-	if (pct >= 0) {
-		snprintf(v[0], sizeof v[0], "%d", pct);
-	} else {
-		snprintf(v[0], sizeof v[0], "-");
+	const struct glyphos_dash *dash = sh.dash;
+	char app[DASH_TEXT + 1] = "-", v[8][24];
+	if (dash && dash->count[DASH_INFO]) {
+		field(dash->line[DASH_INFO][0], 0, app, sizeof app);
 	}
-	int mem = -1;
-	if (st.heap_free >= 0 && st.heap_size > 0) {
-		mem = (int)((int64_t)st.heap_free * 1000 / st.heap_size);
-		snprintf(v[1], sizeof v[1], "%d", (int)(st.heap_free / 1024));
-	} else {
-		snprintf(v[1], sizeof v[1], "-");
-	}
-	int load = -1;
-	if (st.frames) {
-		load = (int)((int64_t)st.frame_us * 1000 / (GX_FRAME_MS * 1000));
-		snprintf(v[2], sizeof v[2], "%u.%u", (unsigned)(st.frame_us / 1000), (unsigned)(st.frame_us % 1000 / 100));
-	} else {
-		snprintf(v[2], sizeof v[2], "-");
-	}
-	const int cy = 102;
-	/* `sweep`: coming in while moving, or just arrived and still (then the ticks sweep round). */
-	enum dial_mode mode = m->active ? (sweep ? DIAL_COMING : DIAL_GOING) : (sweep ? DIAL_SWEEP : DIAL_STILL);
-	dial(d, 0, 96, cy, pct < 0 ? 0 : pct * 10, "BATTERY %", v[0], m, delay, mode);
-	dial(d, 1, 226, cy, mem, "FREE KB", v[1], m, delay + 200, mode);
-	dial(d, 2, 356, cy, load, "FRAME MS", v[2], m, delay + 400, mode);
-
-	gx_dl_fill(d, gx_mx(m, 440), gx_my(m, 54), gx_px(1), gx_px(112), 3);
-	char up[16], msgs[12];
-	snprintf(up, sizeof up, "%uh %02um", (unsigned)(st.uptime_s / 3600), (unsigned)(st.uptime_s / 60 % 60));
-	snprintf(msgs, sizeof msgs, "%u", (unsigned)st.link_messages);
-	stat(d, "UPTIME", up, 470, 48, m, VALUE);
+	snprintf(v[0], sizeof v[0], "%s", GLYPHOS_VERSION);
+	snprintf(v[1], sizeof v[1], "%.20s", app[0] ? app : "-");
+	snprintf(v[2], sizeof v[2], "%uh %02um", (unsigned)(st.uptime_s / 3600), (unsigned)(st.uptime_s / 60 % 60));
 	bool on = sh.sys->phone();
-	label(d, "LINK", 470, 92, m, LABEL);
-	struct gx_rr dot = {.fill = on ? 15 : 0, .border = on ? 15 : 6, .radius = 4, .outside = -1};
-	gx_dl_round_rect(d, gx_mx(m, 470), gx_my(m, 119), 8, 8, &dot, NULL);
-	gx_dl_text(d, &sh.glyphs, sh.sys->text, on ? "On" : "Off", 486, 110, m, on ? VALUE : 7, NULL);
-	stat(d, "MESSAGES", msgs, 470, 136, m, VALUE);
-}
-
-static void page_about(struct gx_dl *d, const struct gx_move *m)
-{
-	gx_dl_image(d, ID_WORDMARK, gx_mx(m, (W - ART_WORDMARK_W) / 2), gx_my(m, 38), 15, true, false, NULL);
-	gx_dl_image(d, ID_TAGLINE, gx_mx(m, (W - ART_TAGLINE_W) / 2), gx_my(m, 120), 7, true, false, NULL);
-	label(d, "V" GLYPHOS_VERSION, W / 2 - gx_text_width(SMALL, "V" GLYPHOS_VERSION) / 2, 146, m, 5);
+	snprintf(v[3], sizeof v[3], "%s", on ? "On" : "Off");
+	if (st.frames) {
+		snprintf(v[4], sizeof v[4], "%u.%u ms", (unsigned)(st.frame_us / 1000), (unsigned)(st.frame_us % 1000 / 100));
+	} else {
+		snprintf(v[4], sizeof v[4], "-");
+	}
+	if (st.heap_free >= 0) {
+		snprintf(v[5], sizeof v[5], "%d KB", (int)(st.heap_free / 1024));
+	} else {
+		snprintf(v[5], sizeof v[5], "-");
+	}
+	snprintf(v[6], sizeof v[6], "%u", (unsigned)st.link_messages);
+	int pct = sh.sys->battery();
+	snprintf(v[7], sizeof v[7], pct >= 0 ? "%d%%" : "-", pct > 100 ? 100 : pct);
+	static const char *const names[8] = {"OS", "APP", "UPTIME", "LINK", "FRAME", "FREE", "MESSAGES", "BATTERY"};
+	/* Two rows of four. */
+	for (int i = 0; i < 8; i++) {
+		int x = M + (i % 4) * 142, y = 44 + (i / 4) * 44;
+		if (i == 3) { /* the link: a dot, lit when on */
+			label(d, names[i], x, y, m, LABEL);
+			struct gx_rr dot = {.fill = on ? 15 : 0, .border = on ? 15 : 6, .radius = 4, .outside = -1};
+			gx_dl_round_rect(d, gx_mx(m, x), gx_my(m, y + 25), 8, 8, &dot, NULL);
+			gx_dl_text(d, &sh.glyphs, sh.sys->text, v[i], x + 16, y + 16, m, on ? VALUE : 7, NULL);
+			continue;
+		}
+		stat(d, names[i], v[i], x, y, m, VALUE);
+	}
+	/* The phone's last log lines. */
+	gx_dl_fill(d, gx_mx(m, M), gx_my(m, 134), gx_px(W - 2 * M), gx_px(1), 3);
+	label(d, "LAST", M, 140, m, LABEL);
+	for (int i = 1; dash && i < dash->count[DASH_INFO] && i < 3; i++) {
+		char out[DASH_TEXT + 4];
+		gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, dash->line[DASH_INFO][i], W - 2 * M - 50, out, sizeof out), M + 50, 140 + (i - 1) * 17, m,
+			   (uint8_t)(i == 1 ? 11 : 6), NULL);
+	}
 }
 
 /* ── the Dashboard ─────────────────────────────────────────────────────── */
@@ -766,20 +662,21 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 				label(d, lab, x + w - lw, y + 2, m, 9);
 			}
 			/* The picture, the degrees, the words (if they fit). */
-			int isz = tall ? 44 : 30, ty = y + 18;
-			weather_icon(d, code, x, ty - (tall ? 2 : 0), isz, 15, m);
+			/* Below the label, never over it (the sun's rays reach the icon's top edge). */
+			int isz = tall ? 40 : 28, ty = y + (tall ? 26 : 20);
+			weather_icon(d, code, x, ty, isz, 15, m);
 			const struct gx_font *tf = tall ? &glyphos_font_digits : sh.sys->text;
-			int xx = x + isz + 8;
-			xx += degrees(d, tf, b, xx, ty + (tall ? 2 : 0), VALUE, m) + 12;
+			int xx = x + isz + 10;
+			xx += degrees(d, tf, b, xx, ty + (tall ? 0 : 0), VALUE, m) + 12;
 			if (tall) {
 				char out[DASH_TEXT + 4];
-				gx_dl_text(d, &sh.glyphs, sh.sys->text, fit(sh.sys->text, c, w, out, sizeof out), x, ty + 50, m, 12, NULL);
+				gx_dl_text(d, &sh.glyphs, sh.sys->text, fit(sh.sys->text, c, w, out, sizeof out), x, ty + 46, m, 12, NULL);
 				if (!top) {
 					label(d, lab, x, y + h - 14, m, 9);
 				}
 			} else if (x + w - xx > 50) {
 				char out[DASH_TEXT + 4];
-				gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, c, x + w - xx, out, sizeof out), xx, ty + 8, m, 11, NULL);
+				gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, c, x + w - xx, out, sizeof out), xx, ty + 6, m, 11, NULL);
 			}
 		} else {
 			place_text(d, "WEATHER", "Not yet", x, y, w, h, m, 6, false);
@@ -899,8 +796,7 @@ static void draw_page(struct gx_dl *d, int page, const struct gx_move *m, uint32
 {
 	switch (page) {
 	case 0: page_dash(d, m); break;
-	case 1: page_status(d, m, delay, sweep); break;
-	default: page_about(d, m); break;
+	default: page_status(d, m, delay, sweep); break;
 	}
 }
 

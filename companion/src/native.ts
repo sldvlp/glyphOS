@@ -10,7 +10,10 @@ export interface GlyphNativePlugin {
   deleteModel(o: { model?: string }): Promise<void>;
   notificationAccess(): Promise<{ granted: boolean; supported: boolean }>;
   openNotificationSettings(): Promise<void>;
-  addListener(event: "notification", fn: (n: { app: string; title: string; text: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "notification", fn: (n: { app: string; title: string; text: string; key?: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "notificationRemoved", fn: (n: { key: string }) => void): Promise<PluginListenerHandle>;
+  /** Android: the notifications already in the phone's list, again as "notification" events. */
+  replayNotifications(): Promise<void>;
   addListener(event: "modelProgress", fn: (p: { fraction: number; model: string }) => void): Promise<PluginListenerHandle>;
 }
 

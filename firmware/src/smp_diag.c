@@ -17,6 +17,28 @@
 #include <mgmt/mcumgr/util/zcbor_bulk.h>
 
 #include "debug.h"
+#include <zephyr/mgmt/mcumgr/mgmt/callbacks.h>
+#include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt.h>
+#include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt_callbacks.h>
+
+void server_update_progress(int per_mille); /* server.c: the lens shows the update */
+
+/* An update coming in (scripts/ota.sh): how far, for the lens, instead of stuttering frames. */
+static enum mgmt_cb_return upload_chunk(uint32_t event, enum mgmt_cb_return prev, int32_t *rc, uint16_t *group,
+					bool *abort_more, void *data, size_t size)
+{
+	ARG_UNUSED(event); ARG_UNUSED(prev); ARG_UNUSED(rc); ARG_UNUSED(group); ARG_UNUSED(abort_more);
+	if (size == sizeof(struct img_mgmt_upload_check)) {
+		const struct img_mgmt_upload_check *u = data;
+		unsigned long long total = u->action->size;
+		size_t at = u->req->off + u->req->img_data.len;
+		if (total) {
+			server_update_progress((int)(at * 1000ULL / total));
+		}
+	}
+	return MGMT_CB_OK;
+}
+static struct mgmt_callback upload_cb = {.callback = upload_chunk, .event_id = MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK};
 
 #define GROUP 64
 
@@ -63,6 +85,7 @@ static struct mgmt_group group = {
 
 static int smp_diag_init(void)
 {
+	mgmt_callback_register(&upload_cb);
 	mgmt_register_group(&group);
 	return 0;
 }

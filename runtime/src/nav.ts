@@ -43,6 +43,21 @@ export interface NavState {
   error: string;
   position: Position | null;
   routing: boolean;
+  /** The whole way (m) and how far along it we are, 0..1. */
+  total: number;
+  progress: number;
+  /** Degrees from north to the next maneuver, and the way we face (null if unknown). */
+  bearing: number | null;
+  heading: number | null;
+}
+
+/** One way to go, of the few the router offers. */
+export interface RouteOption {
+  line: LonLat[];
+  distance: number;
+  duration: number;
+  /** The main roads: "Viale Monza, Via Padova". */
+  via: string;
 }
 
 const R = 6371000;
@@ -67,7 +82,10 @@ class Navigation {
   state: NavState = {
     active: false, destination: "", mode: "car", next: null, toNext: 0, then: null, remaining: 0, eta: 0,
     speed: null, limit: null, arrived: false, error: "", position: null, routing: false,
+    total: 0, progress: 0, bearing: null, heading: null,
   };
+  /** Which of the router's ways (the app's list): the first time it routes. */
+  private pick = 0;
   private steps: Step[] = [];
   private line: LonLat[] = [];
   /** Where each step starts on the line, and the distance from the line's start. */
@@ -94,6 +112,31 @@ class Navigation {
     return !!platform().watchPosition;
   }
 
+  /** The streets around the route, for the glasses' map (OpenStreetMap, Overpass): lines of [lon, lat]. */
+  roads: LonLat[][] = [];
+
+  private async loadRoads(): Promise<void> {
+    if (!this.line.length) return;
+    let s = Infinity, w = Infinity, n = -Infinity, e = -Infinity;
+    for (const [lo, la] of this.line) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
+    const padY = (n - s) * 0.12 + 0.002, padX = (e - w) * 0.12 + 0.003;
+    s -= padY; n += padY; w -= padX; e += padX;
+    // Small area: the little streets too; big: the main roads only.
+    const small = (n - s) * 111 < 4;
+    const kinds = small ? "motorway|trunk|primary|secondary|tertiary|residential|unclassified" : "motorway|trunk|primary|secondary";
+    const q = `[out:json][timeout:15];way[highway~"^(${kinds})$"](${s},${w},${n},${e});out geom;`;
+    try {
+      const r = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(q)}`);
+      if (!r.ok) return;
+      const ways = ((await r.json()) as any).elements as { geometry?: { lat: number; lon: number }[] }[];
+      this.roads = ways.filter(x => x.geometry?.length).slice(0, 220).map(x => {
+        const g = x.geometry!, step = Math.max(1, Math.ceil(g.length / 8));
+        return g.filter((_, i) => i % step === 0 || i === g.length - 1).map(p => [p.lon, p.lat] as LonLat);
+      });
+      this.changed();
+    } catch { /* the map without streets */ }
+  }
+
   /** The route on show (for a map): [lon, lat] points; empty when none. */
   get path(): LonLat[] {
     return this.line;
@@ -110,12 +153,27 @@ class Navigation {
   }
 
   /** Finds `place` (or goes to a place already found: the app's suggestions) and starts. The answer is for the assistant to say. */
-  async go(place: string | Place, mode: Mode = "car"): Promise<string> {
+  async go(place: string | Place, mode: Mode = "car", pick = 0): Promise<string> {
+    this.pick = pick;
     if (!platform().watchPosition) return "Navigation needs the phone's GPS: open the glyphOS app on the phone.";
+    // On the glasses meanwhile: "Preparing your route".
+    Object.assign(this.state, { routing: true, error: "", destination: typeof place === "string" ? place : place.name, mode });
+    this.changed();
     this.watch();
-    const here = await this.fix();
+    let here: Position;
+    try {
+      here = await this.fix();
+    } catch {
+      Object.assign(this.state, { routing: false, error: "No GPS fix" });
+      this.changed();
+      return "No GPS fix yet: try again outside, or in a moment.";
+    }
     const found = typeof place === "string" ? await geocode(place, here) : place;
-    if (!found) return `I could not find ${place}.`;
+    if (!found) {
+      Object.assign(this.state, { routing: false, error: "Not found" });
+      this.changed();
+      return `I could not find ${place}.`;
+    }
     this.target = found.at;
     Object.assign(this.state, { active: true, destination: found.name, mode, arrived: false, error: "" });
     await this.route(here);
@@ -138,7 +196,9 @@ class Navigation {
   }
 
   private fix(): Promise<Position> {
-    if (this.state.position && Date.now() - this.state.position.at < 30_000) return Promise.resolve(this.state.position);
+    // Where we were a few minutes ago is good enough to start (the route follows as we move):
+    // waiting for a fresh fix took long, and in the background longer still.
+    if (this.state.position && Date.now() - this.state.position.at < 5 * 60_000) return Promise.resolve(this.state.position);
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error("no GPS fix")), 20_000);
       const off = this.on(() => {
@@ -158,11 +218,12 @@ class Navigation {
     try {
       const profile = { car: "routed-car/route/v1/driving", bike: "routed-bike/route/v1/bike", foot: "routed-foot/route/v1/foot" }[this.state.mode];
       const url = `https://routing.openstreetmap.de/${profile}/${from.longitude},${from.latitude};${this.target[0]},${this.target[1]}` +
-        `?overview=full&geometries=geojson&steps=true`;
+        `?overview=full&geometries=geojson&steps=true${this.pick ? "&alternatives=3" : ""}`;
       const r = await fetch(url);
       if (!r.ok) throw new Error(`routing ${r.status}`);
       const j = (await r.json()) as any;
-      const route = j.routes?.[0];
+      const route = j.routes?.[Math.min(this.pick, (j.routes?.length ?? 1) - 1)];
+      this.pick = 0; // a new route later (off the way): the best one from there
       if (!route) throw new Error("no route");
       this.line = route.geometry.coordinates;
       this.steps = route.legs[0].steps.map((s: any) => ({
@@ -177,6 +238,8 @@ class Navigation {
         return best;
       });
       this.stepIdx = 1; // step 0 is "depart": the first maneuver to show is the next one
+      this.roads = [];
+      void this.loadRoads();
       this.state.error = "";
       this.update(from);
     } catch (e) {
@@ -225,6 +288,10 @@ class Navigation {
     const after = this.steps[this.stepIdx + 1];
     this.state.then = after && after.type !== "arrive" && next && next.distance < 150 ? after : null;
     this.state.remaining = Math.max(0, total - done);
+    this.state.total = total;
+    this.state.progress = total ? Math.min(1, done / total) : 0;
+    this.state.heading = p.heading != null && p.heading >= 0 ? p.heading : null;
+    this.state.bearing = next ? bearing(here, next.at) : null;
     const totalTime = this.steps.reduce((n, s) => n + s.duration, 0);
     this.state.eta = total ? (totalTime * this.state.remaining) / total : 0;
     if (this.target && dist(here, this.target) < 30) {
@@ -243,7 +310,8 @@ export interface Place { name: string; detail?: string; at: LonLat }
 export async function suggest(q: string, near?: Position | null, lang = "en"): Promise<Place[]> {
   if (q.trim().length < 2) return [];
   const bias = near ? `&lat=${near.latitude}&lon=${near.longitude}` : "";
-  const l = ["en", "it", "de", "fr"].includes(lang) ? `&lang=${lang}` : "";
+  // Photon knows only these (another, "it" say, is refused: no suggestions at all); else local names.
+  const l = ["en", "de", "fr"].includes(lang) ? `&lang=${lang}` : "";
   const r = await fetch(`https://photon.komoot.io/api/?limit=6&q=${encodeURIComponent(q)}${bias}${l}`);
   if (!r.ok) return [];
   return (((await r.json()) as any).features ?? []).map((f: any) => {
@@ -252,6 +320,31 @@ export async function suggest(q: string, near?: Position | null, lang = "en"): P
     const name = p.name || street || p.city || q;
     const detail = [p.name ? street : "", p.city && p.city !== name ? p.city : "", p.country].filter(Boolean).join(", ");
     return { name, detail, at: f.geometry.coordinates as LonLat };
+  });
+}
+
+/** Degrees from north, from a to b. */
+export function bearing(a: LonLat, b: LonLat): number {
+  const [lo1, la1] = a.map(x => (x * Math.PI) / 180), [lo2, la2] = b.map(x => (x * Math.PI) / 180);
+  const y = Math.sin(lo2 - lo1) * Math.cos(la2);
+  const x = Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(lo2 - lo1);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/** The ways to go (up to three), best first: each with its line, length, time and main roads. */
+export async function routeOptions(from: Position, to: LonLat, mode: Mode): Promise<RouteOption[]> {
+  const profile = { car: "routed-car/route/v1/driving", bike: "routed-bike/route/v1/bike", foot: "routed-foot/route/v1/foot" }[mode];
+  const r = await fetch(`https://routing.openstreetmap.de/${profile}/${from.longitude},${from.latitude};${to[0]},${to[1]}` +
+    "?overview=full&geometries=geojson&alternatives=3&steps=true");
+  if (!r.ok) throw new Error(`routing ${r.status}`);
+  const routes = ((await r.json()) as any).routes as any[] | undefined;
+  if (!routes?.length) throw new Error("no route");
+  return routes.slice(0, 3).map(rt => {
+    // The roads it spends longest on.
+    const by = new Map<string, number>();
+    for (const s of rt.legs[0].steps as any[]) if (s.name) by.set(s.name, (by.get(s.name) ?? 0) + s.distance);
+    const via = [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n]) => n).join(", ");
+    return { line: rt.geometry.coordinates, distance: rt.distance, duration: rt.duration, via };
   });
 }
 

@@ -4,12 +4,13 @@
 // Who listens and who answers: the settings (ChatGPT, Claude, DeepSeek, a model at home, the phone's own).
 // Tap: the next page of a long answer. Double tap: the carousel. It can say the answers too (settings).
 import type { App, UI } from "../../runtime/src/api.ts";
-import { chat, languageName, missing, transcribe, type Turn } from "../../runtime/src/ai.ts";
+import { chat, missing, transcribe, translate, type Tool, type Turn } from "../../runtime/src/ai.ts";
+import { cleanAnswer, command, lang, languageOf, say, systemPrompt, userTurn } from "../../runtime/src/jarvis.ts";
 import { concat, level, whenQuiet } from "../../runtime/src/audio.ts";
 import { config } from "../../runtime/src/config.ts";
-import { navigation } from "../../runtime/src/nav.ts";
 import { platform } from "../../runtime/src/platform.ts";
 import { assistantTools, cards, type WeatherCard } from "../../runtime/src/tools.ts";
+import { assistantLink, takeIntent } from "../../runtime/src/intent.ts";
 import { dayColumn, drop, icon, short, temp } from "../weather/draw.ts";
 
 const WIDTH = 560, LINES = 4;
@@ -33,28 +34,28 @@ let card: WeatherCard | null = null;
 let cardPages = 0; // pages the card takes before the text
 
 const DOING: Record<string, string> = {
-  web_search: "Searching the web", read_page: "Reading", add_note: "Adding to your notes",
+  web_search: "Searching the web", read_page: "Reading", create_note: "Writing a note", list_notes: "Looking at your notes",
+  search_notes: "Looking in your notes", read_note: "Reading your note", delete_note: "Deleting a note", open_note: "Opening your note",
   add_event: "Adding to your calendar", add_reminder: "Setting a reminder", navigate_to: "Finding the way",
   get_weather: "Looking at the weather", open_app: "Opening it",
 };
 
 let spoken = "";
 let toOpen = "";
-function system(): string {
-  const now = new Date();
-  const apps = appNames.filter(n => n !== "Assistant");
-  // Small models on the phone drift into English: say plainly which language to answer in.
-  const lang = spoken ? `The user is speaking ${languageName(spoken)} now: answer in ${languageName(spoken)}. ` : "Answer in the language the user speaks. ";
-  return `You are the user's personal assistant inside glyphOS, the user's own operating system for his ` +
-    `Even Realities G1 smart glasses. He talks to you by holding the glasses' touch bar; your answer is read on ` +
-    `the glasses' small display, so be brief: plain text, no markdown, at most about 50 words unless asked for more. ` +
-    lang +
-    `You can control the glasses: open their apps (${apps.join(", ")}) with open_app, after answering. ` +
-    `When the user asks something an app shows (the weather, the way somewhere, notes, a timer), answer with the facts ` +
-    `first (use get_weather for the weather: the glasses draw it as a card, so keep the words short), and open that ` +
-    `app only if the user asks to open it or to see it there. ` +
-    `You can also search the web, read pages, add notes, calendar events and reminders, and start navigation. ` +
-    `Now: ${now.toString()}.`;
+/**
+ * The tools a model may use, from the question's words. What glyphOS does itself (the weather, apps,
+ * timers, the way somewhere, notes to write) never gets here: jarvis.ts does it, by the words. The
+ * model gets the web, the notes to look in, the calendar and reminders, and only when asked about.
+ */
+const TOOL_WORDS: [RegExp, string[]][] = [
+  [/\b(not[ae]|appunt|notes?|notiz|notas?)\b/i, ["list_notes", "search_notes", "read_note"]],
+  [/calendar|evento|appuntament|riunion|agenda|meeting|event|cita\b|rendez|termin/i, ["add_event"]],
+  [/promemoria|ricordami|reminder|remind me|recuérdame|rappelle|erinnere|lembra/i, ["add_reminder"]],
+];
+function toolsFor(question: string, all: Tool[]): Tool[] {
+  const want = new Set<string>(["web_search", "read_page"]);
+  for (const [re, names] of TOOL_WORDS) if (re.test(question)) for (const n of names) want.add(n);
+  return all.filter(t => want.has(t.name));
 }
 
 let side: string[] = []; // the answer beside a one-day weather card
@@ -158,7 +159,7 @@ export function answered(ui: UI, answer: string): void {
 }
 
 async function ask(ui: UI, pcm: Int16Array): Promise<void> {
-  const lack = missing("speech") ?? missing("chat");
+  const lack = missing("speech");
   if (lack) { state = "error"; error = lack; draw(ui); return; }
   if (pcm.length < 16000 * 0.3) {
     state = "error";
@@ -178,27 +179,65 @@ async function ask(ui: UI, pcm: Int16Array): Promise<void> {
     heard = t.text;
     spoken = t.language || me || "";
     if (!heard) { state = "error"; error = "I heard nothing: hold the bar and speak"; draw(ui); return; }
-    draw(ui);
-    history.push({ role: "user", content: heard });
+    await think(ui, heard);
+  } catch (e) {
+    state = "error";
+    error = (e as Error).message;
+    if (view) draw(view);
+  }
+}
+
+/** A question (heard, or typed on the phone): the answer on the glasses, and to the phone. */
+async function think(ui: UI, question: string): Promise<void> {
+  heard = question;
+  state = "thinking";
+  doing = "";
+  draw(ui);
+  // Always the language of the settings: not the one it was spoken in, nor the one asked for.
+  const l = lang(config().ai.me || "it");
+  spoken = l;
+  try {
     toOpen = "";
     cards.weather = null;
-    const answer = await chat(system(), history.slice(-10), assistantTools(appNames.filter(n => n !== "Assistant"), name => (toOpen = name)), tool => {
-      doing = DOING[tool] ?? tool;
-      if (view) draw(view);
-    });
-    history.push({ role: "assistant", content: answer });
+    const apps = appNames.filter(n => n !== "Assistant");
+    let answer = "";
+    const done = await command(question, l, apps);
+    if (done) {
+      answer = done.answer;
+      toOpen = done.open ?? "";
+    } else {
+      const lack = missing("chat");
+      if (lack) { state = "error"; error = lack; draw(view ?? ui); return; }
+      const turns: Turn[] = [...history.slice(-6), { role: "user", content: userTurn(question, l) }];
+      const tools = toolsFor(question, assistantTools(apps));
+      const progress = (tool: string) => { doing = DOING[tool] ?? doing; if (view) draw(view); };
+      answer = cleanAnswer(await chat(systemPrompt(l, new Date(), tools.length > 0), turns, tools, progress));
+      // Nothing worth showing (a scrap of a tool call): once more, without tools.
+      if (!answer) answer = cleanAnswer(await chat(systemPrompt(l, new Date(), false), turns));
+      // In another language (small models drift into English): put into the right one, or not shown.
+      const got = answer ? languageOf(answer) : null;
+      if (got && got !== l) {
+        answer = cleanAnswer(await translate(answer, l, l, got).then(t => t.text).catch(() => ""));
+        const again = languageOf(answer);
+        if (again && again !== l) answer = "";
+      }
+      if (!answer) answer = say(question.trim().split(/\s+/).length <= 2 ? "unclear" : "noAnswer", l);
+    }
+    history.push({ role: "user", content: question }, { role: "assistant", content: answer });
+    history = history.slice(-12);
     answered(view ?? ui, answer);
-    if (config().ai.speak && answer) platform().speak?.(answer, t.language).catch(() => {});
-    if (navigation.state.active && doing === DOING.navigate_to) ui.open("Navigator");
-    else if (toOpen) {
+    for (const k of assistantLink.heard) k({ question, answer });
+    if (config().ai.speak && answer) platform().speak?.(answer, l).catch(() => {});
+    if (toOpen) {
       // The answer first, then the app it spoke of.
       const name = toOpen;
       toOpen = "";
-      setTimeout(() => ui.open(name), 3500);
+      setTimeout(() => ui.open(name), name === "Navigator" ? 1200 : 2500);
     }
   } catch (e) {
     state = "error";
     error = (e as Error).message;
+    for (const k of assistantLink.heard) k({ question, answer: error, error: true });
     if (view) draw(view);
   }
 }
@@ -209,7 +248,14 @@ export default {
   start(ui) {
     view = ui;
     appNames = ui.apps();
-    draw(ui);
+    // Typed on the phone: answered here, as if said.
+    assistantLink.ask = text => {
+      spoken = config().ai.me || "it"; // typed: in the app's language, as spoken
+      void think(view ?? ui, text);
+    };
+    const typed = takeIntent("Assistant")?.ask;
+    if (typeof typed === "string" && typed) assistantLink.ask(typed);
+    else draw(ui);
   },
   input(gesture, ui) {
     if (gesture === "hold") {
@@ -254,6 +300,7 @@ export default {
   stop() {
     if (handsFree) view?.listen(false);
     view = null;
+    assistantLink.ask = null;
     handsFree = false;
     if (state === "listening" || state === "sending") state = "idle";
   },

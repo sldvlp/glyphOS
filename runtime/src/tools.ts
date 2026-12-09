@@ -2,6 +2,7 @@
 /** What the assistant can do besides talking: search the web, read a page, notes, calendar, reminders, navigation. */
 import type { Tool } from "./ai.ts";
 import { config } from "./config.ts";
+import { findNotes, loadNotes, noteNamed, saveNotes } from "./notes.ts";
 import { setIntent } from "./intent.ts";
 import { minutes, timer } from "./timer.ts";
 import { navigation } from "./nav.ts";
@@ -53,8 +54,8 @@ export const cards: { weather: WeatherCard | null } = { weather: null };
 const DAY_NAMES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
 /** The forecast: `days` from today, or from `date` (YYYY-MM-DD, up to 16 days ahead) `days` days. */
-export async function forecast(days: number, date?: string): Promise<string> {
-  const { latitude, longitude, place } = config().weather;
+export async function forecast(days: number, date?: string, where?: { place: string; latitude: number; longitude: number }): Promise<string> {
+  const { latitude, longitude, place } = where ?? config().weather;
   const today = new Date();
   const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const want = Math.max(1, Math.min(16, Math.round(days) || 1));
@@ -155,20 +156,81 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
         return textOf(await r.text()).slice(0, 5000);
       },
     },
+    // The notes: a list with titles and tags (the Notes app shows them).
     {
-      name: "add_note",
-      description: "Add a line to the user's notes (the Notes app on the glasses).",
-      parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-      run: async a => {
-        if (!p.writeText) return "Notes cannot be written here.";
-        const now = (await p.readText("notes")) ?? "";
-        const stamp = new Date().toLocaleDateString();
-        const section = `# ${stamp}`;
-        const next = now.includes(section) ? `${now.trimEnd()}\n- ${a.text}\n` : `${now.trimEnd()}\n\n${section}\n- ${a.text}\n`;
-        await p.writeText("notes", next.trimStart());
-        return "Added.";
+      name: "list_notes",
+      description: "The user's notes: their titles and tags.",
+      parameters: { type: "object", properties: {} },
+      run: async () => {
+        const all = await loadNotes();
+        return all.length ? JSON.stringify(all.map(n => ({ title: n.title, tags: n.tags }))) : "No notes.";
       },
     },
+    {
+      name: "search_notes",
+      description: "Find notes about something (words in their title, tags or text): the best matches, with their text.",
+      parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+      run: async a => {
+        const found = findNotes(await loadNotes(), String(a.query)).slice(0, 3);
+        return found.length ? JSON.stringify(found.map(n => ({ title: n.title, tags: n.tags, text: n.body.slice(0, 800) }))) : "Nothing found.";
+      },
+    },
+    {
+      name: "read_note",
+      description: "One note's text, by its title (or what it is about).",
+      parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+      run: async a => {
+        const n = noteNamed(await loadNotes(), String(a.title));
+        return n ? JSON.stringify({ title: n.title, tags: n.tags, text: n.body.slice(0, 2000) }) : "No such note.";
+      },
+    },
+    {
+      name: "create_note",
+      description: "Make a new note, with a title, its text and tags (or add to the note with that title if it exists).",
+      parameters: {
+        type: "object",
+        properties: { title: { type: "string" }, text: { type: "string" }, tags: { type: "array", items: { type: "string" } } },
+        required: ["title", "text"],
+      },
+      run: async a => {
+        const all = await loadNotes();
+        const title = String(a.title).trim() || new Date().toLocaleDateString();
+        const tags = Array.isArray(a.tags) ? a.tags.map(String) : [];
+        const same = all.find(n => n.title.toLowerCase() === title.toLowerCase());
+        if (same) {
+          same.body = `${same.body.trimEnd()}\n${String(a.text)}`;
+          same.tags = [...new Set([...same.tags, ...tags])];
+        } else {
+          all.unshift({ title, tags, body: String(a.text) });
+        }
+        await saveNotes(all);
+        return same ? `Added to "${title}".` : `Note "${title}" made.`;
+      },
+    },
+    {
+      name: "delete_note",
+      description: "Delete a note, by its title. Only when the user asks to delete it.",
+      parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+      run: async a => {
+        const all = await loadNotes();
+        const n = noteNamed(all, String(a.title));
+        if (!n) return "No such note.";
+        await saveNotes(all.filter(x => x !== n));
+        return `Deleted "${n.title}".`;
+      },
+    },
+    ...(open && apps.includes("Notes") ? [{
+      name: "open_note",
+      description: "Show a note on the glasses to read (the Notes app), by its title or what it is about.",
+      parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+      run: async (a: Record<string, any>) => {
+        const n = noteNamed(await loadNotes(), String(a.title));
+        if (!n) return "No such note.";
+        setIntent("Notes", { note: n.title });
+        open("Notes");
+        return `Opening "${n.title}".`;
+      },
+    } satisfies Tool] : []),
     {
       name: "navigate_to",
       description: "Start navigation on the glasses to a place (an address, a shop, a city).",

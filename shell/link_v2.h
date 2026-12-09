@@ -46,7 +46,9 @@
  *   0x84 HEAD        [1 up, 0 down]
  *   0x85 AUDIO       [seq] [i16 LE predictor] [u8 step index] [ADPCM, 4 bits a sample, low nibble first]
  *                    the right arm's microphone: 16 kHz, 20 ms (320 samples, 160 bytes) a message
- *   0x86 NOTIFY      [len] [app] [len] [title] [len] [text]   an iPhone notification (ANCS)
+ *   0x86 NOTIFY      [len] [app] [len] [title] [len] [text] [u32 uid] [old]   an iPhone notification (ANCS;
+ *                    old: already in the Notification Centre when the glasses connected)
+ *   0x89 NOTIFY_GONE [u32 uid]                        that notification was cleared on the iPhone
  *   0x87 FRAME       [row] [u16 LE first byte] [runs: count, byte]   rows that changed (4 bits a pixel,
  *                    320 bytes a row), run-length coded; a row longer than a message comes in pieces
  *   0x88 VIEW        [the arms' state packet, firmware/src/lens.c] what the lenses show: the phone
@@ -91,6 +93,7 @@ enum {
 	L2_NOTIFY = 0x86,
 	L2_FRAME = 0x87,
 	L2_VIEW = 0x88,
+	L2_NOTIFY_GONE = 0x89,
 	L2_DIAG_REPLY = 0x90,
 	L2_LOG_REPLY = 0x91,
 	L2_HEADUP_REPLY = 0x92,

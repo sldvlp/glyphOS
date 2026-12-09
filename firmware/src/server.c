@@ -120,6 +120,83 @@ static void mirror_dirty(int first, int last)
 	}
 }
 
+/*
+ * An update coming in: the lens says so, with how far it is, and nothing else (the app's frames
+ * stutter while the flash is written). Back to normal if it stops for 15 s (it failed, or ended
+ * and the glasses did not restart).
+ */
+static atomic_t update_pm = ATOMIC_INIT(-1);
+static atomic_t update_at;
+void server_update_progress(int per_mille)
+{
+	atomic_set(&update_pm, per_mille < 0 ? 0 : per_mille > 1000 ? 1000 : per_mille);
+	atomic_set(&update_at, (atomic_val_t)k_uptime_get_32());
+}
+
+/* 5 x 7 letters, for the few words the update screen needs. */
+static const char glyph_chars[] = "0123456789%UPDATINGLYHOS. ";
+static const uint8_t glyph_rows[][7] = {
+	{0x70, 0x88, 0x98, 0xa8, 0xc8, 0x88, 0x70}, {0x20, 0x60, 0x20, 0x20, 0x20, 0x20, 0x70},
+	{0x70, 0x88, 0x08, 0x10, 0x20, 0x40, 0xf8}, {0xf8, 0x10, 0x20, 0x10, 0x08, 0x88, 0x70},
+	{0x10, 0x30, 0x50, 0x90, 0xf8, 0x10, 0x10}, {0xf8, 0x80, 0xf0, 0x08, 0x08, 0x88, 0x70},
+	{0x30, 0x40, 0x80, 0xf0, 0x88, 0x88, 0x70}, {0xf8, 0x08, 0x10, 0x20, 0x40, 0x40, 0x40},
+	{0x70, 0x88, 0x88, 0x70, 0x88, 0x88, 0x70}, {0x70, 0x88, 0x88, 0x78, 0x08, 0x10, 0x60},
+	{0xc0, 0xc8, 0x10, 0x20, 0x40, 0x98, 0x18}, /* % */
+	{0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70}, /* U */ {0xf0, 0x88, 0x88, 0xf0, 0x80, 0x80, 0x80}, /* P */
+	{0xe0, 0x90, 0x88, 0x88, 0x88, 0x90, 0xe0}, /* D */ {0x70, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88}, /* A */
+	{0xf8, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20}, /* T */ {0x70, 0x20, 0x20, 0x20, 0x20, 0x20, 0x70}, /* I */
+	{0x88, 0xc8, 0xa8, 0x98, 0x88, 0x88, 0x88}, /* N */ {0x70, 0x88, 0x80, 0xb8, 0x88, 0x88, 0x78}, /* G */
+	{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xf8}, /* L */ {0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20}, /* Y */
+	{0x88, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88}, /* H */ {0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70}, /* O */
+	{0x78, 0x80, 0x80, 0x70, 0x08, 0x08, 0xf0}, /* S */ {0, 0, 0, 0, 0, 0x60, 0x60}, /* . */ {0},
+};
+static void fb_px(int x, int y, uint8_t level)
+{
+	if (x < 0 || x >= DISPLAY_W || y < 0 || y >= DISPLAY_H) {
+		return;
+	}
+	uint8_t *b = fb + y * DISPLAY_STRIDE + x / 2;
+	*b = (x & 1) ? (uint8_t)((*b & 0xf0) | level) : (uint8_t)((*b & 0x0f) | level << 4);
+}
+static void fb_text(const char *t, int cx, int y, int scale, uint8_t level)
+{
+	int n = (int)strlen(t), w = n * 6 * scale, x0 = cx - w / 2;
+	for (int i = 0; i < n; i++) {
+		const char *k = strchr(glyph_chars, t[i]);
+		if (!k) {
+			continue;
+		}
+		const uint8_t *g = glyph_rows[k - glyph_chars];
+		for (int r = 0; r < 7; r++) {
+			for (int c = 0; c < 5; c++) {
+				if (g[r] & (0x80 >> c)) {
+					for (int dy = 0; dy < scale; dy++) {
+						for (int dx = 0; dx < scale; dx++) {
+							fb_px(x0 + i * 6 * scale + c * scale + dx, y + r * scale + dy, level);
+						}
+					}
+				}
+			}
+		}
+	}
+}
+static void update_screen(int pm)
+{
+	memset(fb, 0, sizeof fb);
+	fb_text("UPDATING GLYPHOS", DISPLAY_W / 2, 52, 3, 15);
+	char pct[8];
+	snprintf(pct, sizeof pct, "%d%%", pm / 10);
+	fb_text(pct, DISPLAY_W / 2, 92, 3, 12);
+	/* The bar. */
+	const int x0 = 120, w = 400, y0 = 138;
+	for (int x = x0; x < x0 + w; x++) {
+		uint8_t lv = x < x0 + w * pm / 1000 ? 14 : 3;
+		for (int y = y0; y < y0 + 6; y++) {
+			fb_px(x, y, lv);
+		}
+	}
+}
+
 /* Sends the rows of fb that changed since the last frame. */
 static void push(uint32_t c0)
 {
@@ -436,7 +513,16 @@ static void handle_touch(void)
 	enum touch_event e = touch_read();
 	if (e != TOUCH_NONE) {
 		touch_events++;
-		gesture(gesture_touch(&bar, e == TOUCH_DOWN, k_uptime_get()));
+		/* In the log: how long the finger stayed (a hold cut short by the controller shows here). */
+		static int64_t down_at;
+		int64_t now = k_uptime_get();
+		if (e == TOUCH_DOWN) {
+			down_at = now;
+			LOG_INF("finger on the bar");
+		} else {
+			LOG_INF("finger off the bar after %lld ms", now - down_at);
+		}
+		gesture(gesture_touch(&bar, e == TOUCH_DOWN, now));
 	}
 }
 
@@ -1027,6 +1113,25 @@ static void run(void *a, void *b, void *c)
 		 * moment its frame will be seen, not the moment it starts: both lenses then show the
 		 * same instant of every transition, whichever arm is slower.
 		 */
+		/* An update coming in: its screen only, redrawn as it goes. */
+		static int update_drawn = -1;
+		int pm = (int)atomic_get(&update_pm);
+		if (pm >= 0 && (uint32_t)now - (uint32_t)atomic_get(&update_at) > 15000) {
+			atomic_set(&update_pm, -1); /* stopped: the apps again, drawn afresh */
+			pm = -1;
+			update_drawn = -1;
+			memset(sums, 0xff, sizeof sums);
+			gsys_screen(&gs, true, now);
+		}
+		if (pm >= 0) {
+			if (pm / 10 != update_drawn) {
+				update_drawn = pm / 10;
+				update_screen(pm);
+				push(c0);
+			}
+			k_mutex_unlock(&lock);
+			continue;
+		}
 		uint32_t lead_ms = MIN(drawn_us / 1000, 150u);
 		bool drew = gsys_frame(&gs, now + lead_ms, fb, &moving);
 		if (gsys_overlay(&gs, now, fb, drew) || drew) {

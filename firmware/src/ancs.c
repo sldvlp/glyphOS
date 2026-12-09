@@ -5,6 +5,7 @@
 #include <bluetooth/gatt_dm.h>
 #include <bluetooth/services/ancs_client.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/logging/log.h>
 
 #include "link.h"
@@ -40,10 +41,11 @@ static const char *app_name(const char *id)
 	return dot && dot[1] ? dot + 1 : id;
 }
 
-/* [0x86 NOTIFY] [len] [app] [len] [title] [len] [text] */
+/* [0x86 NOTIFY] [len] [app] [len] [title] [len] [text] [u32 LE uid] [1: it was there before we connected] */
+static bool reading_old;
 static void hand_over(void)
 {
-	uint8_t m[2 + 3 + sizeof app_id + sizeof title + sizeof message] = {GLYPHOS_LINK_EVENT, L2_NOTIFY};
+	uint8_t m[2 + 3 + sizeof app_id + sizeof title + sizeof message + 5] = {GLYPHOS_LINK_EVENT, L2_NOTIFY};
 	size_t n = 2;
 	const char *parts[3] = {app_name((const char *)app_id), (const char *)title, (const char *)message};
 	for (int i = 0; i < 3; i++) {
@@ -52,28 +54,84 @@ static void hand_over(void)
 		memcpy(m + n, parts[i], len);
 		n += len;
 	}
-	LOG_INF("notification: %s", parts[0]);
+	sys_put_le32(reading_uid, m + n);
+	n += 4;
+	m[n++] = reading_old;
+	LOG_INF("notification: %s%s", parts[0], reading_old ? " (already there)" : "");
 	radio_link_send(m, (uint16_t)n);
 }
+
+/*
+ * The notifications to read, one at a time (the iPhone answers one request at a time): new ones,
+ * and on connecting every one already in its Notification Centre (pre-existing).
+ */
+#define QUEUE 32
+static struct bt_ancs_evt_notif queue[QUEUE];
+static int q_head, q_len;
+static bool busy;
+static struct bt_ancs_client *client;
+static void next(void);
+static void stuck(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	busy = false; /* no answer: the next one */
+	next();
+}
+static K_WORK_DELAYABLE_DEFINE(stuck_work, stuck);
 
 static void written(struct bt_ancs_client *c, uint8_t err)
 {
 	if (err) {
 		LOG_WRN("the iPhone refused a request: 0x%02x", err);
+		busy = false;
+		next();
 	}
+}
+
+static void next(void)
+{
+	if (busy || !q_len || !client) {
+		return;
+	}
+	struct bt_ancs_evt_notif n = queue[q_head];
+	q_head = (q_head + 1) % QUEUE;
+	q_len--;
+	memset(app_id, 0, sizeof app_id);
+	memset(title, 0, sizeof title);
+	memset(message, 0, sizeof message);
+	reading_uid = n.notif_uid;
+	reading_old = n.evt_flags.pre_existing;
+	busy = true;
+	if (bt_ancs_request_attrs(client, &n, written)) {
+		busy = false;
+		return;
+	}
+	k_work_reschedule(&stuck_work, K_MSEC(2000));
 }
 
 static void on_notification(struct bt_ancs_client *c, int err, const struct bt_ancs_evt_notif *n)
 {
-	if (err || n->evt_id != BT_ANCS_EVENT_ID_NOTIFICATION_ADDED || n->evt_flags.pre_existing ||
-	    n->evt_flags.silent) {
+	if (err) {
 		return;
 	}
-	memset(app_id, 0, sizeof app_id);
-	memset(title, 0, sizeof title);
-	memset(message, 0, sizeof message);
-	reading_uid = n->notif_uid;
-	bt_ancs_request_attrs(c, n, written);
+	client = c;
+	if (n->evt_id == BT_ANCS_EVENT_ID_NOTIFICATION_REMOVED) {
+		/* Gone from the iPhone: gone from the glasses' list too. [0x89] [u32 uid] */
+		uint8_t m[6] = {GLYPHOS_LINK_EVENT, L2_NOTIFY_GONE};
+		sys_put_le32(n->notif_uid, m + 2);
+		radio_link_send(m, sizeof m);
+		return;
+	}
+	if (n->evt_id != BT_ANCS_EVENT_ID_NOTIFICATION_ADDED) {
+		return;
+	}
+	if (q_len == QUEUE) { /* full: the oldest waiting one goes */
+		q_head = (q_head + 1) % QUEUE;
+		q_len--;
+	}
+	queue[(q_head + q_len) % QUEUE] = *n;
+	q_len++;
+	next();
 }
 
 static void on_data(struct bt_ancs_client *c, const struct bt_ancs_attr_response *r)
@@ -84,6 +142,9 @@ static void on_data(struct bt_ancs_client *c, const struct bt_ancs_attr_response
 	/* The attributes come in the order they were registered: the message is the last. */
 	if (r->attr.attr_id == BT_ANCS_NOTIF_ATTR_ID_MESSAGE) {
 		hand_over();
+		k_work_cancel_delayable(&stuck_work);
+		busy = false;
+		next();
 	}
 }
 
@@ -138,5 +199,8 @@ void ancs_disconnected(struct bt_conn *conn)
 {
 	if (found && ancs.conn == conn) {
 		found = false;
+		client = NULL;
+		q_len = 0;
+		busy = false;
 	}
 }

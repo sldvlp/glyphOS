@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Live translation: whatever language is spoken, it comes up in yours (settings: "translate to");
 // what you say in yours, in the other one (settings: "translate from"), so a conversation works
-// both ways. Tap: start / stop. Hold: listen while you hold. Double tap: the carousel.
+// both ways. It listens as soon as it opens: what is said above, in its language; below, the
+// translation. Tap: pause / listen. Hold: listen while you hold. Double tap: the carousel.
 import type { App, UI } from "../../runtime/src/api.ts";
-import { missing, transcribe, translate } from "../../runtime/src/ai.ts";
+import { languageName, missing, transcribe, translate } from "../../runtime/src/ai.ts";
 import { Segmenter, whenQuiet } from "../../runtime/src/audio.ts";
 import { config } from "../../runtime/src/config.ts";
 
@@ -41,23 +42,28 @@ const segmenter = new Segmenter(async speech => {
 
 function draw(ui: UI): void {
   const { translateTo } = config().ai;
-  const back = theirs || (translateTo === "en" ? "it" : "en");
-  const right = on ? `${busy ? "... " : ""}${last ? last.from.toUpperCase() + " > " + (last.from === translateTo ? back : translateTo).toUpperCase() : "AUTO > " + translateTo.toUpperCase()}` : "PAUSED";
-  const s = ui.screen().header("Translate", right);
+  const s = ui.screen().header("Translate", on ? (busy ? "TRANSLATING..." : "LISTENING") : "PAUSED");
   if (!last) {
     if (error) {
       // Errors can be long: wrapped, as many lines as fit.
       const lines = ui.wrap(error, WIDTH).slice(0, 4);
       lines.forEach((l, i) => s.text(l, 320, 96 - lines.length * 14 + i * 28, { center: true, level: 12 }));
     } else {
-      s.text(on ? "Listening: speak, in any language" : "Tap to start", 320, 90, { center: true, level: 7 });
+      s.text(on ? "Listening to the people around you" : "Tap to listen", 320, 78, { center: true, level: on ? 13 : 7 });
+      s.text(`any language, into ${languageName(translateTo)}`, 320, 112, { center: true, font: "small", level: 6 });
     }
   } else {
-    ui.wrap(last.text, WIDTH).slice(0, 3).forEach((l, i) => s.text(l, 40, 50 + i * 30, { level: 15 }));
-    s.text(ui.wrap(last.original, WIDTH, "small")[0] ?? "", 40, 146, { font: "small", level: 6 });
+    // Above: what was said, in its language. Below: the same in yours (or in theirs, if it was you).
+    const to = last.from === translateTo ? (theirs || "en") : translateTo;
+    s.text(languageName(last.from).toUpperCase(), 40, 44, { font: "small", level: 6 });
+    ui.wrap(last.original, WIDTH, "small").slice(-2).forEach((l, i) => s.text(l, 40, 62 + i * 18, { font: "small", level: 10 }));
+    s.box(40, 103, 560, 1, { fill: 3 });
+    s.text(languageName(to).toUpperCase(), 40, 110, { font: "small", level: 9 });
+    const lines = ui.wrap(last.text, WIDTH);
+    lines.slice(-2).forEach((l, i) => s.text(l, 40, 128 + i * 26, { level: 15 }));
   }
-  if (error && last) s.text(ui.wrap(error, WIDTH, "small")[0] ?? "", 40, 172, { font: "small", level: 10 });
-  else s.hints(["tap", on ? "stop" : "start"], ["double", "carousel"]);
+  if (error && last) s.text(ui.wrap(error, WIDTH, "small")[0] ?? "", 40, 180, { font: "small", level: 10 });
+  else if (!last) s.hints(["tap", on ? "pause" : "listen"], ["double", "carousel"]);
   ui.show(s);
 }
 
@@ -75,7 +81,8 @@ export default {
   talks: true,
   start(ui) {
     view = ui;
-    draw(ui);
+    // Open: it listens at once.
+    listen(ui, true);
   },
   input(gesture, ui) {
     if (gesture === "tap") listen(ui, !on);
@@ -92,7 +99,7 @@ export default {
     if (on || trailing) segmenter.push(pcm);
   },
   stop() {
-    if (on) segmenter.flush();
+    if (on) { segmenter.flush(); view?.listen(false); }
     on = false;
     view = null;
   },

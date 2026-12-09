@@ -20,13 +20,28 @@ public class GlyphNativePlugin extends Plugin {
 
     @Override
     public void load() {
-        GlyphNotificationListener.sink = (app, title, text) -> {
-            JSObject o = new JSObject();
-            o.put("app", app);
-            o.put("title", title);
-            o.put("text", text);
-            notifyListeners("notification", o);
+        GlyphNotificationListener.sink = new GlyphNotificationListener.Sink() {
+            @Override public void posted(String app, String title, String text, String key) {
+                JSObject o = new JSObject();
+                o.put("app", app);
+                o.put("title", title);
+                o.put("text", text);
+                o.put("key", key);
+                notifyListeners("notification", o, true);
+            }
+            @Override public void removed(String key) {
+                JSObject o = new JSObject();
+                o.put("key", key);
+                notifyListeners("notificationRemoved", o);
+            }
         };
+    }
+
+    /** The notifications already in the phone's list: sent again as "notification" events. */
+    @PluginMethod
+    public void replayNotifications(PluginCall call) {
+        if (GlyphNotificationListener.instance != null) GlyphNotificationListener.instance.replay();
+        call.resolve();
     }
 
     @PluginMethod
