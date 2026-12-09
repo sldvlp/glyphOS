@@ -5,7 +5,8 @@
  * the emulator) do not share a counter or count a tap twice.
  */
 import type { App, Gesture } from "./api.ts";
-import { L2, hello, tabs, time, type Link } from "./link.ts";
+import { L2, hello, language, tabs, time, type Link } from "./link.ts";
+import { tr } from "./lang.ts";
 import { timer } from "./timer.ts";
 import { Session } from "./session.ts";
 import { makeUI } from "./ui.ts";
@@ -86,7 +87,8 @@ export class Glasses {
   hello(): void {
     this.connected = true;
     this.link.send(hello());
-    this.link.send(tabs(this.apps.map(a => a.app.name)));
+    this.link.send(language());
+    this.link.send(tabs(this.apps.map(a => tr(a.app.name))));
     this.link.send(time());
     for (const m of this.host?.messages() ?? []) this.link.send(m);
     if (timer.state.running || timer.state.left < timer.state.total) this.badge();
@@ -100,7 +102,15 @@ export class Glasses {
   /** After the apps were reloaded: the new tabs, and the app on show again. */
   async reloaded(): Promise<void> {
     if (!this.connected) return;
-    this.link.send(tabs(this.apps.map(a => a.app.name)));
+    this.link.send(tabs(this.apps.map(a => tr(a.app.name))));
+    if (this.tab > 0) await this.start(this.tab);
+  }
+
+  /** The language changed (the phone's settings): the glasses' own screens, the apps' names, the app on show. */
+  async languageChanged(): Promise<void> {
+    if (!this.connected) return;
+    this.link.send(language());
+    this.link.send(tabs(this.apps.map(a => tr(a.app.name))));
     if (this.tab > 0) await this.start(this.tab);
   }
 

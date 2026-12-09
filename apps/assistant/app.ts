@@ -5,7 +5,7 @@
 // Tap: the next page of a long answer. Double tap: the carousel. It can say the answers too (settings).
 import type { App, UI } from "../../runtime/src/api.ts";
 import { chat, missing, transcribe, translate, type Tool, type Turn } from "../../runtime/src/ai.ts";
-import { cleanAnswer, command, lang, languageOf, say, systemPrompt, userTurn } from "../../runtime/src/jarvis.ts";
+import { cleanAnswer, command, lang, languageOf, notIn, offTopic, say, systemPrompt, userTurn } from "../../runtime/src/jarvis.ts";
 import { concat, level, whenQuiet } from "../../runtime/src/audio.ts";
 import { config } from "../../runtime/src/config.ts";
 import { platform } from "../../runtime/src/platform.ts";
@@ -214,12 +214,13 @@ async function think(ui: UI, question: string): Promise<void> {
       answer = cleanAnswer(await chat(systemPrompt(l, new Date(), tools.length > 0), turns, tools, progress));
       // Nothing worth showing (a scrap of a tool call): once more, without tools.
       if (!answer) answer = cleanAnswer(await chat(systemPrompt(l, new Date(), false), turns));
+      // About something else (the weather to "why is the sky blue"): not shown.
+      if (answer && offTopic(question, answer)) answer = "";
       // In another language (small models drift into English): put into the right one, or not shown.
-      const got = answer ? languageOf(answer) : null;
-      if (got && got !== l) {
-        answer = cleanAnswer(await translate(answer, l, l, got).then(t => t.text).catch(() => ""));
-        const again = languageOf(answer);
-        if (again && again !== l) answer = "";
+      if (answer && notIn(answer, l)) {
+        const from = languageOf(answer) ?? (l === "en" ? "it" : "en");
+        answer = cleanAnswer(await translate(answer, l, l, from).then(t => t.text).catch(() => ""));
+        if (notIn(answer, l)) answer = "";
       }
       if (!answer) answer = say(question.trim().split(/\s+/).length <= 2 ? "unclear" : "noAnswer", l);
     }

@@ -115,26 +115,24 @@ class Navigation {
   /** The streets around the route, for the glasses' map (OpenStreetMap, Overpass): lines of [lon, lat]. */
   roads: LonLat[][] = [];
 
-  private async loadRoads(): Promise<void> {
-    if (!this.line.length) return;
-    let s = Infinity, w = Infinity, n = -Infinity, e = -Infinity;
-    for (const [lo, la] of this.line) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
-    const padY = (n - s) * 0.12 + 0.002, padX = (e - w) * 0.12 + 0.003;
-    s -= padY; n += padY; w -= padX; e += padX;
-    // Small area: the little streets too; big: the main roads only.
-    const small = (n - s) * 111 < 4;
-    const kinds = small ? "motorway|trunk|primary|secondary|tertiary|residential|unclassified" : "motorway|trunk|primary|secondary";
-    const q = `[out:json][timeout:15];way[highway~"^(${kinds})$"](${s},${w},${n},${e});out geom;`;
+  private roadsAt: LonLat | null = null;
+  /**
+   * The streets around where you are (the glasses' map shows ~650 m ahead at most): every kind of
+   * street within ~1 km, loaded again when you have moved 400 m.
+   */
+  private async loadRoads(at?: LonLat): Promise<void> {
+    const c = at ?? (this.state.position ? [this.state.position.longitude, this.state.position.latitude] as LonLat : this.line[0]);
+    if (!c) return;
+    if (this.roadsAt && dist(this.roadsAt, c) < 400 && this.roads.length) return;
+    this.roadsAt = c;
+    const q = `[out:json][timeout:12];way[highway~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|pedestrian|motorway_link|trunk_link|primary_link|secondary_link)$"](around:1000,${c[1]},${c[0]});out geom;`;
     try {
       const r = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(q)}`);
-      if (!r.ok) return;
+      if (!r.ok) { this.roadsAt = null; return; }
       const ways = ((await r.json()) as any).elements as { geometry?: { lat: number; lon: number }[] }[];
-      this.roads = ways.filter(x => x.geometry?.length).slice(0, 220).map(x => {
-        const g = x.geometry!, step = Math.max(1, Math.ceil(g.length / 8));
-        return g.filter((_, i) => i % step === 0 || i === g.length - 1).map(p => [p.lon, p.lat] as LonLat);
-      });
+      this.roads = ways.filter(x => x.geometry?.length).slice(0, 400).map(x => x.geometry!.map(p => [p.lon, p.lat] as LonLat));
       this.changed();
-    } catch { /* the map without streets */ }
+    } catch { this.roadsAt = null; /* the map without streets */ }
   }
 
   /** The route on show (for a map): [lon, lat] points; empty when none. */
@@ -238,7 +236,6 @@ class Navigation {
         return best;
       });
       this.stepIdx = 1; // step 0 is "depart": the first maneuver to show is the next one
-      this.roads = [];
       void this.loadRoads();
       this.state.error = "";
       this.update(from);
@@ -252,7 +249,7 @@ class Navigation {
   private moved(p: Position): void {
     this.state.position = p;
     this.state.speed = p.speed != null && p.speed >= 0 ? Math.round(p.speed * 3.6) : null;
-    if (this.state.active && this.line.length) this.update(p);
+    if (this.state.active && this.line.length) { this.update(p); void this.loadRoads([p.longitude, p.latitude]); }
     if (this.state.active && this.state.mode === "car" && Date.now() - this.lastLimit > 20_000) {
       this.lastLimit = Date.now();
       speedLimit(p).then(l => { this.state.limit = l; this.changed(); }).catch(() => {});
@@ -309,6 +306,12 @@ export interface Place { name: string; detail?: string; at: LonLat }
 /** Places matching what is typed so far, nearest first (Photon, OpenStreetMap): the app's suggestions. */
 export async function suggest(q: string, near?: Position | null, lang = "en"): Promise<Place[]> {
   if (q.trim().length < 2) return [];
+  // The phone's own maps first (Apple's: quick, with shops, stations and house numbers).
+  const native = platform().searchPlaces;
+  if (native) {
+    const found = await native(q, near).catch(() => []);
+    if (found.length) return found;
+  }
   const bias = near ? `&lat=${near.latitude}&lon=${near.longitude}` : "";
   // Photon knows only these (another, "it" say, is refused: no suggestions at all); else local names.
   const l = ["en", "de", "fr"].includes(lang) ? `&lang=${lang}` : "";
@@ -360,6 +363,11 @@ export async function previewRoute(from: Position, to: LonLat, mode: Mode): Prom
 
 /** A place, near where we are (Photon, OpenStreetMap). */
 export async function geocode(q: string, near?: Position | null): Promise<{ name: string; at: LonLat } | null> {
+  const native = platform().searchPlaces;
+  if (native) {
+    const hit = (await native(q, near).catch(() => []))[0];
+    if (hit) return { name: [hit.name, hit.detail].filter(Boolean).join(", "), at: hit.at };
+  }
   const bias = near ? `&lat=${near.latitude}&lon=${near.longitude}` : "";
   const r = await fetch(`https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(q)}${bias}`);
   if (!r.ok) return null;

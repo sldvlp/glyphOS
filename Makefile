@@ -26,11 +26,11 @@ splash: tools/preview
 	./tools/preview splash 3200 /tmp/splash.raw && python3 tools/film.py /tmp/splash.raw docs/splash.gif --sheet docs/splash-frames.png
 
 # The shell, scripted (look up, tap, tap...), with glyphOS's fonts.
-tools/shell_preview: tools/shell_preview.c shell/shell.c shell/gx_text.c shell/buffers.c shell/fonts_inter.c shell/gesture.c $(CORE)
+tools/shell_preview: tools/shell_preview.c shell/shell.c shell/lang.c shell/gx_text.c shell/buffers.c shell/fonts_inter.c shell/gesture.c $(CORE)
 	$(CC) $(CFLAGS) -DGX_MAX_RESOURCES=256 -o $@ $^ -lm
 
 # glyphsim: both lenses in real time, in a browser (http://127.0.0.1:8341).
-SIM_SRC = tools/glyphsim.c shell/system.c shell/shell.c shell/splash.c shell/gx_text.c shell/buffers.c shell/fonts_inter.c shell/gesture.c $(CORE)
+SIM_SRC = tools/glyphsim.c shell/system.c shell/lang.c shell/shell.c shell/splash.c shell/gx_text.c shell/buffers.c shell/fonts_inter.c shell/gesture.c $(CORE)
 tools/glyphsim: $(SIM_SRC) shell/*.h core/*.h
 	$(CC) $(CFLAGS) -DGX_MAX_RESOURCES=256 -DSHELL_INSTANCES=2 -DGX_CUSTOM_ALLOC -o $@ $(SIM_SRC) -lm
 

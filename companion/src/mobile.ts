@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The runtime's platform on the phone: settings and notes in the app's storage, the portable apps. */
 import { Preferences } from "@capacitor/preferences";
-import { registerPlugin } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { BackgroundGeolocationPlugin } from "@capacitor-community/background-geolocation";
 import { CapacitorCalendar } from "@ebarooni/capacitor-calendar";
 import { GlyphNative, toBase64 } from "./native.ts";
@@ -92,6 +92,13 @@ export function useMobilePlatform(): void {
       await calendar();
       await CapacitorCalendar.createReminder({ title: r.title, dueDate: r.due?.getTime() });
     },
+    // Apple Maps' search on the iPhone (shops, stations, house numbers, quick); Photon elsewhere.
+    ...(Capacitor.getPlatform() === "ios" ? {
+      searchPlaces: async (query: string, near?: { latitude: number; longitude: number } | null) => {
+        const r = await GlyphNative.searchPlaces({ query, lat: near?.latitude, lon: near?.longitude });
+        return r.places.map(p => ({ name: p.name, detail: p.detail || undefined, at: [p.lon, p.lat] as [number, number] }));
+      },
+    } : {}),
     watchPosition: fix => {
       let id: string | null = null;
       let stopped = false;

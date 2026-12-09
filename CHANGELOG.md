@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.26.0 + companion 0.19.0 (2026-12-09)
+
+- The glasses in your language: the app's language (Settings → Language) goes to the glasses
+  (link v2 LANG, kept across restarts): the Dashboard, the status page, the carousel, the
+  brightness and head-up screens, the dates, the weather words, the update screen; the apps'
+  names and every word the apps write. The app's own pages: the apps' names translated too.
+- The time without the app: the right arm reads the iPhone's clock (Current Time Service, over
+  the pairing used for notifications). Never 00:00: with no time yet, "--:--" and what to do.
+- Top bar: both arms' batteries (L and R); a crossed-out phone when none is connected.
+- Updating: both lenses show the update of either arm ("left arm", "right arm"), then
+  "restarting", instead of pages and the carousel flickering.
+- Navigator: places and addresses from Apple Maps on the iPhone (quick, house numbers, shops,
+  stations); the app's map lighter to draw, with metro and train stations, restaurants, bars,
+  shops; a tap on the map while going offers a new destination, and the glasses follow it
+  ("preparing your route", then the new way). Head up: a car navigator's map around you, the way
+  ahead pointing up, the streets around, the next turn.
+- Assistant: answers about something else (the weather to anything) or in another language are
+  caught even when short.
+
 ## 0.25.0 + companion 0.18.0 (2026-12-09)
 
 - Assistant: glyphOS's own commands done without a model, answered in the app's language — apps

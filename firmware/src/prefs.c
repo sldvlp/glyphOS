@@ -16,18 +16,19 @@ LOG_MODULE_REGISTER(prefs, LOG_LEVEL_INF);
 struct record {
 	uint32_t magic;
 	struct prefs p;
-	uint8_t pad[3];
+	uint8_t pad[2];
 	uint32_t check;
 };
 
 static uint32_t check(const struct record *r)
 {
+	/* The language is not in it: records from before it (its byte was 0, English) still check. */
 	return r->magic ^ (uint32_t)r->p.brightness * 2654435761u ^ 0xA5A5A5A5u;
 }
 
 void prefs_load(struct prefs *p)
 {
-	*p = (struct prefs){.brightness = PREFS_BRIGHTNESS_AUTO};
+	*p = (struct prefs){.brightness = PREFS_BRIGHTNESS_AUTO, .lang = 1};
 	const struct flash_area *fa;
 	if (flash_area_open(PM_EMPTY_0_ID, &fa)) {
 		return;
@@ -35,6 +36,9 @@ void prefs_load(struct prefs *p)
 	struct record r;
 	if (flash_area_read(fa, OFFSET, &r, sizeof r) == 0 && r.magic == MAGIC && r.check == check(&r)) {
 		*p = r.p;
+		if (p->lang >= 6) {
+			p->lang = 1;
+		}
 	}
 	flash_area_close(fa);
 }

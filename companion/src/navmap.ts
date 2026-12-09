@@ -8,6 +8,7 @@ import maplibregl, { type GeoJSONSource, type StyleSpecification } from "maplibr
 import type { LonLat } from "../../runtime/src/nav.ts";
 
 const GREEN = "#3dff6e";
+const GREEN_LIT = "#5cff86";
 type FC = { type: "FeatureCollection"; features: F[] };
 type F = { type: "Feature"; properties: Record<string, unknown>; geometry: { type: string; coordinates: unknown } };
 
@@ -34,6 +35,25 @@ const STYLE: StyleSpecification = {
     { id: "road-name", type: "symbol", source: "omt", "source-layer": "transportation_name", minzoom: 14,
       layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11 },
       paint: { "text-color": "#3a8c52", "text-halo-color": "#000", "text-halo-width": 1.4 } },
+    // Metro, trains, trams: a green ring with its name, from far; the places to eat, drink and shop: a
+    // dot with its name, close up.
+    { id: "poi-food", type: "circle", source: "omt", "source-layer": "poi", minzoom: 15,
+      filter: ["in", ["get", "class"], ["literal", ["restaurant", "fast_food", "cafe", "bar", "beer", "ice_cream", "bakery"]]],
+      paint: { "circle-radius": 3, "circle-color": "#2c9a4c" } },
+    { id: "poi-shop", type: "circle", source: "omt", "source-layer": "poi", minzoom: 16,
+      filter: ["in", ["get", "class"], ["literal", ["shop", "grocery", "clothing_store", "pharmacy", "bank", "cinema", "theatre", "museum", "hospital"]]],
+      paint: { "circle-radius": 2.5, "circle-color": "#1d6b35" } },
+    { id: "poi-label", type: "symbol", source: "omt", "source-layer": "poi", minzoom: 16,
+      filter: ["in", ["get", "class"], ["literal", ["restaurant", "fast_food", "cafe", "bar", "beer", "ice_cream", "bakery", "pharmacy", "cinema", "theatre", "museum", "hospital"]]],
+      layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 10, "text-offset": [0, 0.9], "text-anchor": "top", "text-optional": true },
+      paint: { "text-color": "#3a8c52", "text-halo-color": "#000", "text-halo-width": 1.2 } },
+    { id: "transit", type: "circle", source: "omt", "source-layer": "poi", minzoom: 12,
+      filter: ["any", ["==", ["get", "class"], "railway"], ["in", ["get", "subclass"], ["literal", ["subway", "station", "tram_stop", "halt"]]]],
+      paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 3, 16, 7], "circle-color": "#000", "circle-stroke-color": GREEN_LIT, "circle-stroke-width": 2 } },
+    { id: "transit-label", type: "symbol", source: "omt", "source-layer": "poi", minzoom: 13,
+      filter: ["any", ["==", ["get", "class"], "railway"], ["in", ["get", "subclass"], ["literal", ["subway", "station", "tram_stop", "halt"]]]],
+      layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-offset": [0, 1.1], "text-anchor": "top", "text-optional": true },
+      paint: { "text-color": GREEN_LIT, "text-halo-color": "#000", "text-halo-width": 1.5 } },
     { id: "place", type: "symbol", source: "omt", "source-layer": "place",
       layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": ["interpolate", ["linear"], ["zoom"], 10, 11, 15, 14], "text-transform": "uppercase", "text-letter-spacing": 0.12 },
       paint: { "text-color": "#4fbf6c", "text-halo-color": "#000", "text-halo-width": 1.5 } },
@@ -54,9 +74,14 @@ export class NavMap {
   onPick: ((lat: number, lon: number) => void) | null = null;
   private choose: ((k: number) => void) | null = null;
 
+  /** Where it opens before the GPS has a fix (the Weather app's city). */
+  start: [number, number] = [9.19, 45.4642];
+
   constructor(el: HTMLElement) {
     this.el = el;
   }
+
+
 
   private when(fn: () => void): void {
     if (this.ready) fn(); else this.pending.push(fn);
@@ -69,7 +94,14 @@ export class NavMap {
   /** Once its box is on screen. */
   show(): void {
     if (!this.map) {
-      this.map = new maplibregl.Map({ container: this.el, style: STYLE, center: [9.19, 45.4642], zoom: 12, attributionControl: { compact: true }, pitchWithRotate: false });
+      // Light to draw: at most twice the screen's pixels (an iPhone's 3x drew 2.25 times as many
+      // for nothing), no fading in of labels and tiles, no rotation by touch.
+      this.map = new maplibregl.Map({
+        container: this.el, style: STYLE, center: this.start, zoom: 13, attributionControl: { compact: true },
+        pitchWithRotate: false, dragRotate: false, touchPitch: false, pixelRatio: Math.min(2, window.devicePixelRatio || 1),
+        fadeDuration: 0, maxTileCacheSize: 200, refreshExpiredTiles: false, crossSourceCollisions: false,
+      });
+      this.map.touchZoomRotate.disableRotation();
       this.map.on("load", () => {
         const m = this.map!;
         for (const id of ["others", "route", "me", "target"]) m.addSource(id, { type: "geojson", data: empty });

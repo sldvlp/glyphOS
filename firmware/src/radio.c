@@ -13,6 +13,7 @@
 
 #include "board.h"
 #include "ancs.h"
+#include "cts.h"
 #include "link.h"
 
 LOG_MODULE_REGISTER(radio, LOG_LEVEL_INF);
@@ -195,6 +196,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		last_writer = NULL;
 	}
 	ancs_disconnected(conn);
+	cts_disconnected(conn);
 	LOG_INF("disconnected (0x%02x)", reason);
 	/* Once the connection object is free again. */
 	k_work_reschedule(&advertise_work, K_MSEC(100));
@@ -225,6 +227,7 @@ int radio_init(void)
 	settings_load_subtree("bt");
 	if (board_is_right()) {
 		ancs_init();
+		cts_init();
 	}
 	bt_addr_le_t addr;
 	size_t count = 1;

@@ -3,6 +3,7 @@
 
 #include <string.h>
 #include <bluetooth/gatt_dm.h>
+#include "cts.h"
 #include <bluetooth/services/ancs_client.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
@@ -150,6 +151,7 @@ static void on_data(struct bt_ancs_client *c, const struct bt_ancs_attr_response
 
 static void discovered(struct bt_gatt_dm *dm, void *ctx)
 {
+	struct bt_conn *conn = bt_gatt_dm_conn_get(dm);
 	if (!bt_ancs_handles_assign(dm, &ancs)) {
 		found = true;
 		bt_ancs_subscribe_notification_source(&ancs, on_notification);
@@ -157,16 +159,19 @@ static void discovered(struct bt_gatt_dm *dm, void *ctx)
 		LOG_INF("reading the iPhone's notifications");
 	}
 	bt_gatt_dm_data_release(dm);
+	cts_look(conn); /* then the iPhone's clock */
 }
 
 static void not_found(struct bt_conn *conn, void *ctx)
 {
 	LOG_INF("no ANCS on this connection (not an iPhone)");
+	cts_look(conn);
 }
 
 static void failed(struct bt_conn *conn, int err, void *ctx)
 {
 	LOG_WRN("ANCS discovery: %d", err);
+	cts_look(conn);
 }
 
 static const struct bt_gatt_dm_cb discovery = {
@@ -187,6 +192,7 @@ int ancs_init(void)
 void ancs_secured(struct bt_conn *conn)
 {
 	if (found) {
+		cts_look(conn);
 		return;
 	}
 	int err = bt_gatt_dm_start(conn, BT_UUID_ANCS, &discovery, NULL);

@@ -4,6 +4,7 @@ import { CfwSession, DisplayList, E } from "@gabrielevierti/glyph/cfw";
 import type { Coord, Curve, Font, Screen, TextOptions, UI } from "./api.ts";
 import fontJson from "../fonts/inter.json" with { type: "json" };
 import { fromBase64 } from "./platform.ts";
+import { tr } from "./lang.ts";
 
 interface FontData { height: number; spacing: number; glyphs: Record<string, [number, string]> }
 const fonts: Record<string, FontData> = (fontJson as { fonts: Record<string, FontData> }).fonts;
@@ -23,7 +24,7 @@ function glyph(font: string, code: number): { width: number; levels: Uint8Array 
 
 export function measure(text: string, font: Font = "text"): number {
   const f = fonts[font];
-  text = ascii(text);
+  text = ascii(tr(text));
   let w = 0;
   for (const ch of text) {
     const g = glyph(font, ch.codePointAt(0)!) ?? glyph(font, 32);
@@ -65,7 +66,7 @@ export function ascii(text: string): string {
 
 export function wrap(text: string, width: number, font: Font = "text"): string[] {
   const lines: string[] = [];
-  for (const para of ascii(text).split(/\n/)) {
+  for (const para of ascii(tr(text)).split(/\n/)) {
     let line = "";
     for (const word of para.split(/\s+/).filter(Boolean)) {
       const next = line ? `${line} ${word}` : word;
@@ -116,7 +117,7 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
         list,
         text(raw: string, x: Coord, y: Coord, o: TextOptions = {}) {
           const font = o.font ?? "text";
-          const text = ascii(raw);
+          const text = ascii(tr(raw));
           const w = measure(text, font);
           const shift = o.center ? -Math.round(w / 2) : o.right ? -w : 0;
           const at = { y: o.fixed ? y : Y(y), clip: o.clip ? (o.fixed ? o.clip : clipOf(o.clip)) : undefined };

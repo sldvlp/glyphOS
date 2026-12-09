@@ -82,6 +82,15 @@ Object.assign(IT, {
 for (const [d, words] of [[ES, ["Tus feeds", "Titulares", "Tu lista"]], [FR, ["Tes flux", "Titres", "Ta liste"]], [DE, ["Deine Feeds", "Schlagzeilen", "Deine Liste"]], [PT, ["Os teus feeds", "Manchetes", "A tua lista"]]] as const) {
   Object.assign(d, { "Your feeds": words[0], "Headlines": words[1], "Your list": words[2] });
 }
+// The apps' names: every tile, title and button in the language chosen.
+const APP_NAMES: Record<string, Record<string, string>> = {
+  it: { Assistant: "Assistente", Navigator: "Navigatore", Translate: "Traduttore", Transcribe: "Trascrivi", Notes: "Note", Notifications: "Notifiche", Timer: "Timer", Weather: "Meteo", News: "Notizie", Stocks: "Borsa", Music: "Musica", Dashboard: "Home" },
+  es: { Assistant: "Asistente", Navigator: "Navegador", Translate: "Traductor", Transcribe: "Transcribir", Notes: "Notas", Notifications: "Avisos", Timer: "Temporizador", Weather: "Tiempo", News: "Noticias", Stocks: "Bolsa", Music: "Música", Dashboard: "Inicio" },
+  fr: { Assistant: "Assistant", Navigator: "Navigation", Translate: "Traduction", Transcribe: "Transcrire", Notes: "Notes", Notifications: "Notifications", Timer: "Minuteur", Weather: "Météo", News: "Actualités", Stocks: "Bourse", Music: "Musique", Dashboard: "Accueil" },
+  de: { Assistant: "Assistent", Navigator: "Navigation", Translate: "Übersetzer", Transcribe: "Mitschrift", Notes: "Notizen", Notifications: "Mitteilungen", Timer: "Timer", Weather: "Wetter", News: "Nachrichten", Stocks: "Börse", Music: "Musik", Dashboard: "Start" },
+  pt: { Assistant: "Assistente", Navigator: "Navegador", Translate: "Tradutor", Transcribe: "Transcrever", Notes: "Notas", Notifications: "Notificações", Timer: "Temporizador", Weather: "Tempo", News: "Notícias", Stocks: "Bolsa", Music: "Música", Dashboard: "Início" },
+};
+for (const [code, d] of [["it", IT], ["es", ES], ["fr", FR], ["de", DE], ["pt", PT]] as const) Object.assign(d, APP_NAMES[code]);
 const DICTS: Record<string, Record<string, string>> = { it: IT, es: ES, fr: FR, de: DE, pt: PT };
 const original = new WeakMap<Node, string>();
 const originalAttr = new WeakMap<Element, Record<string, string>>();

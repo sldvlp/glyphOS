@@ -28,6 +28,8 @@
 #include "system.h"
 #include "link_v2.h"
 #include "touch.h"
+#include "lang.h"
+#include "cts.h"
 #include "version.h"
 
 LOG_MODULE_REGISTER(server, LOG_LEVEL_INF);
@@ -129,12 +131,16 @@ static atomic_t update_pm = ATOMIC_INIT(-1);
 static atomic_t update_at;
 void server_update_progress(int per_mille)
 {
-	atomic_set(&update_pm, per_mille < 0 ? 0 : per_mille > 1000 ? 1000 : per_mille);
+	int pm = per_mille < 0 ? 0 : per_mille > 1000 ? 1000 : per_mille;
+	int was = (int)atomic_set(&update_pm, pm);
 	atomic_set(&update_at, (atomic_val_t)k_uptime_get_32());
+	if (was / 10 != pm / 10 || was < 0) {
+		lens_set_own(255, (uint8_t)(1 + pm / 10)); /* the other lens shows it too, at once */
+	}
 }
 
-/* 5 x 7 letters, for the few words the update screen needs. */
-static const char glyph_chars[] = "0123456789%UPDATINGLYHOS. ";
+/* 5 x 7 letters, for the update screen's words (in any of glyphOS's languages: lang.h). */
+static const char glyph_chars[] = "0123456789%ABCDEFGHIJKLMNOPQRSTUVWXYZ.' ";
 static const uint8_t glyph_rows[][7] = {
 	{0x70, 0x88, 0x98, 0xa8, 0xc8, 0x88, 0x70}, {0x20, 0x60, 0x20, 0x20, 0x20, 0x20, 0x70},
 	{0x70, 0x88, 0x08, 0x10, 0x20, 0x40, 0xf8}, {0xf8, 0x10, 0x20, 0x10, 0x08, 0x88, 0x70},
@@ -142,13 +148,20 @@ static const uint8_t glyph_rows[][7] = {
 	{0x30, 0x40, 0x80, 0xf0, 0x88, 0x88, 0x70}, {0xf8, 0x08, 0x10, 0x20, 0x40, 0x40, 0x40},
 	{0x70, 0x88, 0x88, 0x70, 0x88, 0x88, 0x70}, {0x70, 0x88, 0x88, 0x78, 0x08, 0x10, 0x60},
 	{0xc0, 0xc8, 0x10, 0x20, 0x40, 0x98, 0x18}, /* % */
-	{0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70}, /* U */ {0xf0, 0x88, 0x88, 0xf0, 0x80, 0x80, 0x80}, /* P */
-	{0xe0, 0x90, 0x88, 0x88, 0x88, 0x90, 0xe0}, /* D */ {0x70, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88}, /* A */
-	{0xf8, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20}, /* T */ {0x70, 0x20, 0x20, 0x20, 0x20, 0x20, 0x70}, /* I */
-	{0x88, 0xc8, 0xa8, 0x98, 0x88, 0x88, 0x88}, /* N */ {0x70, 0x88, 0x80, 0xb8, 0x88, 0x88, 0x78}, /* G */
-	{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xf8}, /* L */ {0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20}, /* Y */
-	{0x88, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88}, /* H */ {0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70}, /* O */
-	{0x78, 0x80, 0x80, 0x70, 0x08, 0x08, 0xf0}, /* S */ {0, 0, 0, 0, 0, 0x60, 0x60}, /* . */ {0},
+	{0x70, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88}, /* A */ {0xf0, 0x88, 0x88, 0xf0, 0x88, 0x88, 0xf0}, /* B */
+	{0x70, 0x88, 0x80, 0x80, 0x80, 0x88, 0x70}, /* C */ {0xe0, 0x90, 0x88, 0x88, 0x88, 0x90, 0xe0}, /* D */
+	{0xf8, 0x80, 0x80, 0xf0, 0x80, 0x80, 0xf8}, /* E */ {0xf8, 0x80, 0x80, 0xf0, 0x80, 0x80, 0x80}, /* F */
+	{0x70, 0x88, 0x80, 0xb8, 0x88, 0x88, 0x78}, /* G */ {0x88, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88}, /* H */
+	{0x70, 0x20, 0x20, 0x20, 0x20, 0x20, 0x70}, /* I */ {0x38, 0x10, 0x10, 0x10, 0x10, 0x90, 0x60}, /* J */
+	{0x88, 0x90, 0xa0, 0xc0, 0xa0, 0x90, 0x88}, /* K */ {0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xf8}, /* L */
+	{0x88, 0xd8, 0xa8, 0xa8, 0x88, 0x88, 0x88}, /* M */ {0x88, 0xc8, 0xa8, 0x98, 0x88, 0x88, 0x88}, /* N */
+	{0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70}, /* O */ {0xf0, 0x88, 0x88, 0xf0, 0x80, 0x80, 0x80}, /* P */
+	{0x70, 0x88, 0x88, 0x88, 0xa8, 0x90, 0x68}, /* Q */ {0xf0, 0x88, 0x88, 0xf0, 0xa0, 0x90, 0x88}, /* R */
+	{0x78, 0x80, 0x80, 0x70, 0x08, 0x08, 0xf0}, /* S */ {0xf8, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20}, /* T */
+	{0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70}, /* U */ {0x88, 0x88, 0x88, 0x88, 0x88, 0x50, 0x20}, /* V */
+	{0x88, 0x88, 0x88, 0xa8, 0xa8, 0xa8, 0x50}, /* W */ {0x88, 0x88, 0x50, 0x20, 0x50, 0x88, 0x88}, /* X */
+	{0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20}, /* Y */ {0xf8, 0x08, 0x10, 0x20, 0x40, 0x80, 0xf8}, /* Z */
+	{0, 0, 0, 0, 0, 0x60, 0x60}, /* . */ {0x20, 0x20, 0x40, 0, 0, 0, 0}, /* ' */ {0},
 };
 static void fb_px(int x, int y, uint8_t level)
 {
@@ -180,15 +193,17 @@ static void fb_text(const char *t, int cx, int y, int scale, uint8_t level)
 		}
 	}
 }
-static void update_screen(int pm)
+/* `pm` per mille of `which` arm's update (true: the right one); at 1000 it restarts. */
+static void update_screen(int pm, bool right)
 {
 	memset(fb, 0, sizeof fb);
-	fb_text("UPDATING GLYPHOS", DISPLAY_W / 2, 52, 3, 15);
+	fb_text(tr(pm >= 1000 ? "RESTARTING" : "UPDATING GLYPHOS"), DISPLAY_W / 2, 40, 3, 15);
+	fb_text(tr(right ? "RIGHT ARM" : "LEFT ARM"), DISPLAY_W / 2, 74, 2, 8);
 	char pct[8];
-	snprintf(pct, sizeof pct, "%d%%", pm / 10);
-	fb_text(pct, DISPLAY_W / 2, 92, 3, 12);
+	snprintf(pct, sizeof pct, "%d%%", (pm > 1000 ? 1000 : pm) / 10);
+	fb_text(pct, DISPLAY_W / 2, 100, 3, 12);
 	/* The bar. */
-	const int x0 = 120, w = 400, y0 = 138;
+	const int x0 = 120, w = 400, y0 = 140;
 	for (int x = x0; x < x0 + w; x++) {
 		uint8_t lv = x < x0 + w * pm / 1000 ? 14 : 3;
 		for (int y = y0; y < y0 + 6; y++) {
@@ -238,6 +253,17 @@ static int sys_battery(void)
 	}
 	return board_battery_percent();
 }
+/* Each arm's battery: its own, and the other's over the arms' link. */
+static int sys_battery_of(bool right)
+{
+	if (board_is_right()) {
+		return right ? board_battery_percent() : lens_peer_battery();
+	}
+	if (right) {
+		return have_master_numbers && master_numbers.battery <= 100 ? master_numbers.battery : -1;
+	}
+	return board_battery_percent();
+}
 static bool sys_phone(void) { return from_master() ? master_numbers.link != 0 : radio_connected(); }
 static bool sys_right(void) { return board_is_right(); }
 static void sys_stats(struct glyphos_stats *st)
@@ -265,6 +291,7 @@ static void sys_stats(struct glyphos_stats *st)
 static const struct glyphos_sys sys = {
 	.now = sys_now,
 	.battery = sys_battery,
+	.battery_of = sys_battery_of,
 	.phone = sys_phone,
 	.is_right = sys_right,
 	.text = &glyphos_font_text,
@@ -298,6 +325,14 @@ static void set_time(void *user, uint32_t local_epoch)
 
 static void publish(void);
 
+/* The iPhone's clock (cts.c): as a host's L2_TIME. */
+void server_set_clock(uint32_t local_epoch)
+{
+	if (board_is_right()) {
+		clock_base = local_epoch - (uint32_t)(k_uptime_get() / 1000);
+	}
+}
+
 /*
  * Once a second, the master: in the case or not, and the brightness (the
  * light sensor's, when automatic). The left arm takes the level from the
@@ -312,6 +347,10 @@ static void power_tick(void)
 		return;
 	}
 	next = now + 1000;
+	{
+		int b = board_battery_percent(), u = (int)atomic_get(&update_pm);
+		lens_set_own(b < 0 ? 255 : (uint8_t)b, u < 0 ? 0 : (uint8_t)(1 + u / 10));
+	}
 	int vbus = board_vbus_present();
 	bool was = in_case;
 	in_case = vbus == 1;
@@ -370,6 +409,15 @@ static bool port_brightness(void *user, int step)
 		set_brightness(levels[step]);
 	}
 	return true;
+}
+
+static void port_set_lang(void *user, uint8_t lang)
+{
+	ARG_UNUSED(user);
+	if (prefs.lang != lang) {
+		prefs.lang = lang;
+		prefs_save(&prefs);
+	}
 }
 
 static void port_listen(void *user, bool on)
@@ -1001,9 +1049,10 @@ static void run(void *a, void *b, void *c)
 	if (board_is_right() && imu_err) {
 		LOG_WRN("no IMU: %d", imu_err);
 	}
+	prefs_load(&prefs); /* both arms: the language; the master: the brightness too */
+	shell_lang = prefs.lang;
 	if (board_is_right()) {
 		headcal_load();
-		prefs_load(&prefs);
 		static const uint8_t levels[8] = {PREFS_BRIGHTNESS_AUTO, 3, 6, 12, 19, 26, 34, 42};
 		for (uint8_t k = 0; k < 8; k++) {
 			if (levels[k] == prefs.brightness) {
@@ -1113,24 +1162,41 @@ static void run(void *a, void *b, void *c)
 		 * moment its frame will be seen, not the moment it starts: both lenses then show the
 		 * same instant of every transition, whichever arm is slower.
 		 */
-		/* An update coming in: its screen only, redrawn as it goes. */
+		/*
+		 * An update coming in, on this arm or on the other one (it says so over the arms' link): its
+		 * screen only on both lenses, redrawn as it goes, "restarting" once it is all there. Back to
+		 * normal if it stops (it failed, or ended and the glasses did not restart).
+		 */
 		static int update_drawn = -1;
+		static bool updating;
 		int pm = (int)atomic_get(&update_pm);
-		if (pm >= 0 && (uint32_t)now - (uint32_t)atomic_get(&update_at) > 15000) {
-			atomic_set(&update_pm, -1); /* stopped: the apps again, drawn afresh */
+		uint32_t quiet = (uint32_t)now - (uint32_t)atomic_get(&update_at);
+		if (pm >= 0 && quiet > (pm >= 1000 ? 60000u : 15000u)) {
+			atomic_set(&update_pm, -1);
 			pm = -1;
-			update_drawn = -1;
-			memset(sums, 0xff, sizeof sums);
-			gsys_screen(&gs, true, now);
+		}
+		bool right = board_is_right();
+		uint8_t peer = lens_peer_update();
+		if (pm < 0 && peer) {
+			pm = (peer - 1) * 10;
+			right = !right;
 		}
 		if (pm >= 0) {
-			if (pm / 10 != update_drawn) {
-				update_drawn = pm / 10;
-				update_screen(pm);
+			updating = true;
+			int key = pm / 10 + (right ? 1000 : 0);
+			if (key != update_drawn) {
+				update_drawn = key;
+				update_screen(pm, right);
 				push(c0);
 			}
 			k_mutex_unlock(&lock);
 			continue;
+		}
+		if (updating) { /* over: the apps again, drawn afresh */
+			updating = false;
+			update_drawn = -1;
+			memset(sums, 0xff, sizeof sums);
+			gsys_screen(&gs, true, now);
 		}
 		uint32_t lead_ms = MIN(drawn_us / 1000, 150u);
 		bool drew = gsys_frame(&gs, now + lead_ms, fb, &moving);
@@ -1205,6 +1271,7 @@ int server_start(void)
 		.calibrate = port_calibrate,
 		.brightness = port_brightness,
 		.listen = port_listen,
+		.set_lang = port_set_lang,
 		.report = board_is_right() ? NULL : port_report,
 		.paired = board_is_right(),
 	};

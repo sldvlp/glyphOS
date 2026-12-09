@@ -1013,11 +1013,12 @@ async function setup(): Promise<void> {
   let mode: Mode = "car";
   let chosen: Place | null = null;
   const navMap = new NavMap($("#nav-map"));
+  navMap.start = [config().weather.longitude, config().weather.latitude];
   (window as any).glyphNavMap = navMap;
   const input = $<HTMLInputElement>("#nav-to"), list = $("#nav-suggest");
   // Or a tap on the map: there.
+  // A tap on the map: that place, its ways; while going too (Go: the glasses go there instead).
   navMap.onPick = async (lat, lon) => {
-    if (navigation.state.active) return;
     const named = await placeAt(lat, lon).catch(() => null);
     chosen = { name: named?.name || named?.city || `${lat.toFixed(4)}, ${lon.toFixed(4)}`, at: [lon, lat] };
     input.value = chosen.name;
@@ -1041,6 +1042,7 @@ async function setup(): Promise<void> {
   };
   const preview = async () => {
     navMap.to(chosen?.at ?? null);
+    navState();
     options = [];
     pick = 0;
     $("#nav-routes").innerHTML = "";
@@ -1090,7 +1092,7 @@ async function setup(): Promise<void> {
           preview();
         };
       }
-    }, 220);
+    }, 260);
   };
   for (const b of document.querySelectorAll<HTMLButtonElement>(".seg.modes button")) {
     b.onclick = () => {
@@ -1103,7 +1105,7 @@ async function setup(): Promise<void> {
   const navState = () => {
     const n = navigation.state;
     if (n.position) navMap.here(n.position.latitude, n.position.longitude);
-    $("#nav-go").hidden = n.active;
+    $("#nav-go").hidden = n.active && !chosen;
     $("#nav-stop").hidden = !n.active;
     $("#nav-live").hidden = !n.active;
     $("#nav-routes").hidden = n.active;
@@ -1124,6 +1126,10 @@ async function setup(): Promise<void> {
     glasses.open("Navigator"); // "Preparing your route" there, at once
     const said = await navigation.go(to, mode, pick).catch(e => (e as Error).message);
     if (!navigation.state.active) { $("#nav-state").textContent = said; return; }
+    chosen = null;
+    options = [];
+    $("#nav-routes").innerHTML = "";
+    $("#nav-route").textContent = "";
     navMap.way(navigation.path);
     navState();
     glasses.open("Navigator");
@@ -1152,6 +1158,8 @@ async function setup(): Promise<void> {
     v("to").value = l;
     await saveSettings({ ai: { ...config().ai, me: l, translateTo: l } });
     setLanguage(l);
+    void glasses.languageChanged();
+    dashboard.refresh();
     toast(t("Saved"));
   };
   // The chat model on the phone: a preset, or any GGUF on Hugging Face by its name.

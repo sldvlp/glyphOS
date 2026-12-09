@@ -12,6 +12,6 @@ done
 "$CC" --target=wasm32-wasi ${SYSROOT:+--sysroot=$SYSROOT} -O2 -std=c11 -DSHELL_INSTANCES=1 \
   -nostartfiles -Wl,--no-entry -Wl,--export=malloc -Wl,--initial-memory=4194304 -Wl,--max-memory=33554432 \
   -o ../static/lens.wasm lens.c \
-  $ROOT/shell/system.c $ROOT/shell/shell.c $ROOT/shell/gx_text.c $ROOT/shell/buffers.c $ROOT/shell/fonts_inter.c \
+  $ROOT/shell/system.c $ROOT/shell/lang.c $ROOT/shell/shell.c $ROOT/shell/gx_text.c $ROOT/shell/buffers.c $ROOT/shell/fonts_inter.c \
   $ROOT/shell/gesture.c $ROOT/core/gx_expr.c $ROOT/core/gx_list.c $ROOT/core/gx_build.c -lm
 echo "lens.wasm: $(wc -c < ../static/lens.wasm) bytes"

@@ -56,6 +56,8 @@ struct gsys_port {
 	bool (*brightness)(void *user, int step);
 	/* Hold to talk: the microphone on (true) or off. May be NULL. */
 	void (*listen)(void *user, bool on);
+	/* The host chose a language for glyphOS's own screens (lang.h): keep it. May be NULL. */
+	void (*set_lang)(void *user, uint8_t lang);
 };
 
 /* What one lens shows, so that the other can show the same (the lenses' link). */

@@ -107,8 +107,10 @@ export interface Day { date: string; day: string; max: number; min: number; code
 export function dayColumn(s: Screen, ui: UI, d: Day, x: number, w: number, top = 46): void {
   s.text(d.day, x, top, { font: "small", level: 9 });
   icon(s, ui, d.code, x, top + 18, 30);
-  const words = ui.measure(short(d.code), "small") <= w - 22 - 36 ? short(d.code) : kindOf(d.code) === "partly" ? "Some sun" : short(d.code);
-  s.text(words, x + 36, top + 28, { font: "small", level: 11 });
+  // The words beside the icon if they fit (in any language): else a shorter way to say it, else none.
+  const room0 = w - 22 - 36;
+  const words = [short(d.code), kindOf(d.code) === "partly" ? "Some sun" : ""].find(t => t && ui.measure(t, "small") <= room0);
+  if (words) s.text(words, x + 36, top + 28, { font: "small", level: 11 });
   // Low on the left, high on the right, each with its label under it.
   const room = w - 22;
   temp(s, ui, d.min, x, top + 54, "text", 8);

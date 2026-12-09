@@ -9,6 +9,7 @@
 
 struct prefs {
 	uint8_t brightness; /* 0..42, or PREFS_BRIGHTNESS_AUTO */
+	uint8_t lang;       /* glyphOS's own screens' language (shell/lang.h), 0 English */
 };
 
 void prefs_load(struct prefs *p);

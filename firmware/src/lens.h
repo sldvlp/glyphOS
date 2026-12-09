@@ -61,4 +61,12 @@ bool lens_synced(void);
 /* The master's clock, on either arm (ms): frames on both fall on the same ticks. */
 int64_t lens_shared_now(void);
 
+/*
+ * Both arms: this arm's battery (%, 255 unknown) and its update (0 none, 1 + per cent while an
+ * update comes in), for the other arm; and the other arm's. The lens shows an update of either.
+ */
+void lens_set_own(uint8_t battery, uint8_t update);
+uint8_t lens_peer_update(void);
+int lens_peer_battery(void); /* on the master: the slave's, -1 unknown */
+
 #endif

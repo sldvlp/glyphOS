@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Link v2 (shell/link_v2.h): the messages, and how they are cut for Bluetooth (firmware/src/link.h). */
 
+import { langCode } from "./lang.ts";
+
 export const L2 = {
-  HELLO: 0x01, TABS: 0x02, TIME: 0x03, SELECT: 0x04, BEGIN: 0x06, BRIGHTNESS: 0x07, MIC: 0x08, ANCS: 0x09, MIRROR: 0x0a, BADGE: 0x0b,
+  HELLO: 0x01, TABS: 0x02, TIME: 0x03, SELECT: 0x04, BEGIN: 0x06, BRIGHTNESS: 0x07, MIC: 0x08, ANCS: 0x09, MIRROR: 0x0a, BADGE: 0x0b, LANG: 0x0c,
   HELLO_GLASSES: 0x81, TAB: 0x82, INPUT: 0x83, HEAD: 0x84, AUDIO: 0x85, NOTIFY: 0x86, FRAME: 0x87, VIEW: 0x88, NOTIFY_GONE: 0x89,
 } as const;
 
@@ -14,6 +16,11 @@ export interface Link {
 
 export function hello(): Uint8Array {
   return Uint8Array.from([L2.HELLO, 1]);
+}
+
+/** The glasses' own screens in the settings' language (lang.ts). */
+export function language(): Uint8Array {
+  return Uint8Array.from([L2.LANG, langCode()]);
 }
 
 export function tabs(names: string[]): Uint8Array {

@@ -117,10 +117,26 @@ const WORDS: Record<Lang, Set<string>> = {
 /** The language of `text`, when it is plain enough to tell; null for a few words or a mix. */
 export function languageOf(text: string): Lang | null {
   const toks = text.toLowerCase().replace(/[^\p{L}' ]+/gu, " ").split(/\s+/).filter(Boolean);
-  if (toks.length < 4) return null;
+  if (toks.length < 3) return null;
   const score = LANGS.map(l => [l, toks.filter(t => WORDS[l].has(t)).length] as const).sort((a, b) => b[1] - a[1]);
   const [best, second] = score;
   return best[1] >= 3 && best[1] >= second[1] * 1.5 + 1 ? best[0] : null;
+}
+
+/** Not in `l`: another language's words in it and none of `l`'s ("The weather is currently clear."). */
+export function notIn(text: string, l: Lang): boolean {
+  const got = languageOf(text);
+  if (got) return got !== l;
+  const toks = text.toLowerCase().replace(/[^\p{L}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+  const mine = toks.filter(t => WORDS[l].has(t)).length;
+  const other = Math.max(...LANGS.filter(x => x !== l).map(x => toks.filter(t => WORDS[x].has(t) && !WORDS[l].has(t)).length));
+  return mine === 0 && other >= 2;
+}
+
+const WEATHER_TALK = /\b(weather|meteo|tempo|sunny|cloudy|rain|clear sky|temperature|temperatura|pioggia|sereno|nuvol|tiempo|lluvia|météo|wetter|°)/i;
+/** An answer about something not asked (a small model gives the weather to anything). */
+export function offTopic(question: string, answer: string): boolean {
+  return WEATHER_TALK.test(answer) && !WEATHER_TALK.test(question) && !/\b(fa|caldo|freddo|piov|nev|sole|hot|cold|warm)\b/i.test(question);
 }
 
 // ── what is asked: glyphOS's own commands ─────────────────────────────────────────

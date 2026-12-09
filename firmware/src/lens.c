@@ -51,6 +51,9 @@ static int resends;
 static uint8_t got_no;               /* slave: the last state's number it got */
 static uint8_t app_tab, app_count;   /* slave: the app frames it has */
 static void (*peer_cb)(uint8_t tab, uint8_t count);
+static uint8_t own_battery = 255, own_update; /* this arm's, for the other one */
+static atomic_t peer_battery = ATOMIC_INIT(255);
+static atomic_t peer_update, peer_update_at;
 
 static void send(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(repeat, send);
@@ -85,6 +88,7 @@ static void send(struct k_work *w)
 		p[40] = state_no;
 		p[41] = v->app_seq;
 		p[42] = n->brightness;
+		p[43] = own_update;
 	} else {
 		p[2] = KIND_TAPS;
 		memcpy(p + 3, counts, 3);
@@ -93,6 +97,8 @@ static void send(struct k_work *w)
 		p[6] = got_no;
 		p[7] = app_tab;
 		p[8] = app_count;
+		p[11] = own_battery;
+		p[43] = own_update;
 	}
 	bool unacked = board_is_right() && acked_no != state_no && resends < RESEND_MAX;
 	if (unacked) {
@@ -160,6 +166,12 @@ static void received(const uint8_t *p, size_t len)
 {
 	if (len < PKT_LEN || p[0] != MAGIC || p[1] != VERSION) {
 		return;
+	}
+	/* The other arm being updated (0: not), and the slave's battery. */
+	atomic_set(&peer_update, p[43]);
+	atomic_set(&peer_update_at, (atomic_val_t)k_uptime_get_32());
+	if (p[2] == KIND_TAPS) {
+		atomic_set(&peer_battery, p[11]);
 	}
 	if (p[2] == KIND_STATE && follow_cb) {
 		static struct lens_state last;
@@ -265,4 +277,32 @@ void lens_gesture(enum gesture g)
 	counts[g - GESTURE_TAP]++;
 	k_mutex_unlock(&lock);
 	k_work_reschedule(&repeat, K_NO_WAIT);
+}
+
+void lens_set_own(uint8_t battery, uint8_t update)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	bool changed = update != own_update;
+	if (battery != 255) {
+		own_battery = battery;
+	}
+	own_update = update;
+	k_mutex_unlock(&lock);
+	if (changed) {
+		k_work_reschedule(&repeat, K_NO_WAIT);
+	}
+}
+
+uint8_t lens_peer_update(void)
+{
+	if ((uint32_t)k_uptime_get_32() - (uint32_t)atomic_get(&peer_update_at) > 3000) {
+		return 0; /* not heard lately: not updating (or gone to restart) */
+	}
+	return (uint8_t)atomic_get(&peer_update);
+}
+
+int lens_peer_battery(void)
+{
+	uint8_t b = (uint8_t)atomic_get(&peer_battery);
+	return b > 100 ? -1 : b;
 }

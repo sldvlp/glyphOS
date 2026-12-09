@@ -13,6 +13,7 @@
  * Nothing here needs an account or a key.
  */
 import { ascii } from "./ui.ts";
+import { tr, uiLang } from "./lang.ts";
 
 export const SECTION = { calendar: 0, notifications: 1, stocks: 2, news: 3, weather: 4, layout: 5, chart: 6, custom: 7, ticker: 8, info: 9 } as const;
 type Section = keyof typeof SECTION;
@@ -186,8 +187,8 @@ export class Dashboard {
     const next = this.events.filter(e => (e.allDay ? +e.start >= +today : +e.start >= +now - 5 * 60_000) && e.start < horizon);
     this.set("calendar", next.map(e => {
       const tomorrow = e.start >= new Date(+today + 86400_000);
-      const when = e.allDay ? "all day" : `${pad(e.start.getHours())}:${pad(e.start.getMinutes())}`;
-      return `${tomorrow ? "tomorrow " : ""}${when}|${e.title}`;
+      const when = e.allDay ? tr("all day") : `${pad(e.start.getHours())}:${pad(e.start.getMinutes())}`;
+      return `${tomorrow ? tr("tomorrow") + " " : ""}${when}|${e.title}`;
     }), next.length);
   }
 
@@ -275,7 +276,7 @@ export class Dashboard {
       else if (k === "notifications") for (const l of sec("notifications").slice(0, 2)) out.push(`${f(l, 0)}|${f(l, 1).slice(0, 70)}`);
       else if (k === "clock") {
         const d = new Date();
-        out.push(`|${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}`);
+        out.push(`|${d.toLocaleDateString(uiLang() === "en" ? "en-GB" : uiLang(), { weekday: "short", day: "numeric", month: "short" })}`);
       } else if (/^[A-H]$/.test(k)) {
         const l = sec("custom")[k.charCodeAt(0) - 65];
         if (l && f(l, 1)) out.push(l);

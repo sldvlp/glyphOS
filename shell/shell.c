@@ -8,6 +8,7 @@
  */
 #include "version.h"
 #include "shell.h"
+#include "lang.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -99,6 +100,23 @@ static void battery_icon(struct gx_dl *d, int x, int y, int pct, uint8_t level)
 	}
 }
 
+/* A phone crossed out (none connected), as a watch shows it: 10 x 15, top-left at x, y. */
+static void phone_off(struct gx_dl *d, int x, int y)
+{
+	struct gx_rr body = {.fill = 0, .border = 9, .radius = 2, .outside = -1};
+	gx_dl_round_rect(d, gx_px(x), gx_px(y), 10, 15, &body, NULL);
+	gx_dl_fill(d, gx_px(x + 4), gx_px(y + 12), gx_px(2), gx_px(1), 9);
+	gx_dl_line(d, gx_px(x - 3), gx_px(y - 1), gx_px(x + 12), gx_px(y + 16), 0, NULL);
+	gx_dl_line(d, gx_px(x - 2), gx_px(y - 1), gx_px(x + 13), gx_px(y + 16), 15, NULL);
+	gx_dl_line(d, gx_px(x - 1), gx_px(y - 1), gx_px(x + 14), gx_px(y + 16), 0, NULL);
+}
+
+/* The time is known once a phone (or the arm's own memory of it) set the clock: not 1970. */
+static bool clock_known(void)
+{
+	return sh.sys->now() > 1600000000u;
+}
+
 /* ── pages ─────────────────────────────────────────────────────────────── */
 
 static void clock_now(int *hh, int *mm)
@@ -142,7 +160,7 @@ static void page_status(struct gx_dl *d, const struct gx_move *m, uint32_t delay
 	snprintf(v[1], sizeof v[1], "%.20s", app[0] ? app : "-");
 	snprintf(v[2], sizeof v[2], "%uh %02um", (unsigned)(st.uptime_s / 3600), (unsigned)(st.uptime_s / 60 % 60));
 	bool on = sh.sys->phone();
-	snprintf(v[3], sizeof v[3], "%s", on ? "On" : "Off");
+	snprintf(v[3], sizeof v[3], "%s", tr(on ? "On" : "Off"));
 	if (st.frames) {
 		snprintf(v[4], sizeof v[4], "%u.%u ms", (unsigned)(st.frame_us / 1000), (unsigned)(st.frame_us % 1000 / 100));
 	} else {
@@ -161,17 +179,17 @@ static void page_status(struct gx_dl *d, const struct gx_move *m, uint32_t delay
 	for (int i = 0; i < 8; i++) {
 		int x = M + (i % 4) * 142, y = 44 + (i / 4) * 44;
 		if (i == 3) { /* the link: a dot, lit when on */
-			label(d, names[i], x, y, m, LABEL);
+			label(d, tr(names[i]), x, y, m, LABEL);
 			struct gx_rr dot = {.fill = on ? 15 : 0, .border = on ? 15 : 6, .radius = 4, .outside = -1};
 			gx_dl_round_rect(d, gx_mx(m, x), gx_my(m, y + 25), 8, 8, &dot, NULL);
 			gx_dl_text(d, &sh.glyphs, sh.sys->text, v[i], x + 16, y + 16, m, on ? VALUE : 7, NULL);
 			continue;
 		}
-		stat(d, names[i], v[i], x, y, m, VALUE);
+		stat(d, tr(names[i]), v[i], x, y, m, VALUE);
 	}
 	/* The phone's last log lines. */
 	gx_dl_fill(d, gx_mx(m, M), gx_my(m, 134), gx_px(W - 2 * M), gx_px(1), 3);
-	label(d, "LAST", M, 140, m, LABEL);
+	label(d, tr("LAST"), M, 140, m, LABEL);
 	for (int i = 1; dash && i < dash->count[DASH_INFO] && i < 3; i++) {
 		char out[DASH_TEXT + 4];
 		gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, dash->line[DASH_INFO][i], W - 2 * M - 50, out, sizeof out), M + 50, 140 + (i - 1) * 17, m,
@@ -374,8 +392,8 @@ static void ticker(struct gx_dl *d, const struct gx_move *m)
 		return;
 	}
 	if (n == 0) {
-		const char *none = sh.sys->phone() ? "STOCKS AND NEWS: SET THEM IN THE GLYPHOS APP"
-						   : "CONNECT A PHONE OR COMPUTER FOR CALENDAR, NEWS AND STOCKS";
+		const char *none = tr(sh.sys->phone() ? "STOCKS AND NEWS: SET THEM IN THE GLYPHOS APP"
+						      : "CONNECT A PHONE OR COMPUTER FOR CALENDAR, NEWS AND STOCKS");
 		label(d, none, M, TICKER_Y, m, 3);
 		return;
 	}
@@ -493,7 +511,7 @@ static void date_text(char *date, size_t cap)
 	uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
 	uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
 	int day = (int)(doy - (153 * mp + 2) / 5 + 1), mon = (int)(mp < 10 ? mp + 3 : mp - 9);
-	snprintf(date, cap, "%s  %d  %s", wd[days % 7], day, mn[(mon - 1) % 12]);
+	snprintf(date, cap, "%s  %d  %s", tr(wd[days % 7]), day, tr(mn[(mon - 1) % 12]));
 }
 
 /* Disc of radius r (px) at (cx, cy). */
@@ -603,6 +621,22 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 	case 'k': {
 		int hh, mm;
 		clock_now(&hh, &mm);
+		if (!clock_known()) { /* no 00:00: what is needed for the time */
+			bool big = h >= 90 && w >= 240;
+			gx_dl_text(d, &sh.glyphs, &glyphos_font_digits, "--:--", x - 2, y + (big ? 14 : 4), m, 9, NULL);
+			char out[DASH_TEXT + 4];
+			const char *why = tr("OPEN GLYPHOS ON THE PHONE FOR THE TIME");
+			if (big) {
+				char lines[3][DASH_TEXT + 4];
+				int n = wrap_lines(SMALL, why, w - 8, lines, 3);
+				for (int i = 0; i < n; i++) {
+					label(d, lines[i], x, y + 64 + i * 17, m, 8);
+				}
+			} else {
+				label(d, fit(SMALL, why, w - 4, out, sizeof out), x, y + 50, m, 8);
+			}
+			break;
+		}
 		char t[8], date[24];
 		snprintf(t, sizeof t, "%02d:%02d", hh, mm);
 		date_text(date, sizeof date);
@@ -624,10 +658,10 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 			field(dash->line[DASH_CALENDAR][0], 0, a, sizeof a);
 			field(dash->line[DASH_CALENDAR][0], 1, b, sizeof b);
 			upper(a);
-			snprintf(lab, sizeof lab, "NEXT  %s", a);
+			snprintf(lab, sizeof lab, "%s  %s", tr("NEXT"), a);
 			place_text(d, lab, b, x, y, w, h, m, VALUE, false);
 		} else {
-			place_text(d, "NEXT", "Nothing coming up", x, y, w, h, m, 6, false);
+			place_text(d, tr("NEXT"), tr("Nothing coming up"), x, y, w, h, m, 6, false);
 		}
 		break;
 	case 'n':
@@ -638,7 +672,7 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 			snprintf(lab, sizeof lab, "%s  %d", a, dash->total[DASH_NOTIFICATIONS]);
 			place_text(d, lab, b, x, y, w, h, m, VALUE, true);
 		} else {
-			place_text(d, "NOTIFICATIONS", "All clear", x, y, w, h, m, 6, false);
+			place_text(d, tr("NOTIFICATIONS"), tr("All clear"), x, y, w, h, m, 6, false);
 		}
 		break;
 	case 'w':
@@ -655,7 +689,7 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 			int code = cs[0] ? atoi(cs) : code_of(c);
 			upper(a);
 			label(d, a, x, y + 2, m, LABEL);
-			snprintf(lab, sizeof lab, "LOW %s  HIGH %s", lo, hi);
+			snprintf(lab, sizeof lab, tr("LOW %s  HIGH %s"), lo, hi);
 			int lw = gx_text_width(SMALL, lab);
 			bool tall = h >= 90, top = gx_text_width(SMALL, a) + 16 + lw <= w;
 			if (top) {
@@ -670,23 +704,23 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 			xx += degrees(d, tf, b, xx, ty + (tall ? 0 : 0), VALUE, m) + 12;
 			if (tall) {
 				char out[DASH_TEXT + 4];
-				gx_dl_text(d, &sh.glyphs, sh.sys->text, fit(sh.sys->text, c, w, out, sizeof out), x, ty + 46, m, 12, NULL);
+				gx_dl_text(d, &sh.glyphs, sh.sys->text, fit(sh.sys->text, tr(c), w, out, sizeof out), x, ty + 46, m, 12, NULL);
 				if (!top) {
 					label(d, lab, x, y + h - 14, m, 9);
 				}
 			} else if (x + w - xx > 50) {
 				char out[DASH_TEXT + 4];
-				gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, c, x + w - xx, out, sizeof out), xx, ty + 6, m, 11, NULL);
+				gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, tr(c), x + w - xx, out, sizeof out), xx, ty + 6, m, 11, NULL);
 			}
 		} else {
-			place_text(d, "WEATHER", "Not yet", x, y, w, h, m, 6, false);
+			place_text(d, tr("WEATHER"), tr("Not yet"), x, y, w, h, m, 6, false);
 		}
 		break;
 	case 's': {
-		label(d, "STOCKS", x, y + 2, m, LABEL);
+		label(d, tr("STOCKS"), x, y + 2, m, LABEL);
 		int count = dash ? dash->count[DASH_STOCKS] : 0;
 		if (!count) {
-			gx_dl_text(d, &sh.glyphs, sh.sys->text, "None yet", x, y + 18, m, 6, NULL);
+			gx_dl_text(d, &sh.glyphs, sh.sys->text, tr("None yet"), x, y + 18, m, 6, NULL);
 			break;
 		}
 		if (h >= 90) { /* tall: a row each, the price too */
@@ -746,7 +780,7 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 				py = gy;
 			}
 		} else {
-			place_text(d, "CHART", "Not yet", x, y, w, h, m, 6, false);
+			place_text(d, tr("CHART"), tr("Not yet"), x, y, w, h, m, 6, false);
 		}
 		break;
 	case 'e':
@@ -756,7 +790,7 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 			upper(a);
 			place_text(d, a, b, x, y, w, h, m, VALUE, false);
 		} else {
-			place_text(d, "NEWS", "Not yet", x, y, w, h, m, 6, false);
+			place_text(d, tr("NEWS"), tr("Not yet"), x, y, w, h, m, 6, false);
 		}
 		break;
 	default:
@@ -805,23 +839,44 @@ static void draw_chrome(struct gx_dl *d, int page, const struct gx_move *title_m
 {
 	struct gx_rr dot = {.fill = 15, .border = -1, .radius = 2, .outside = -1};
 	gx_dl_round_rect(d, gx_px(M), gx_px(BAR_Y + 4), 5, 5, &dot, NULL);
-	gx_dl_text(d, &sh.glyphs, SMALL, page_title[page], M + 14, BAR_Y, title_move, 8, NULL);
+	gx_dl_text(d, &sh.glyphs, SMALL, tr(page_title[page]), M + 14, BAR_Y, title_move, 8, NULL);
 
-	int x = W - M - 23;
-	int pct = sh.sys->battery();
-	battery_icon(d, x, BAR_Y + 1, pct, 7);
-	if (pct >= 0) {
+	/* Right to left: each arm's battery ("L 80 [] R 75 []"), a phone crossed out when none is
+	 * connected (the time, the calendar, the apps need it), the time on the other pages. */
+	int x = W - M;
+	for (int side = 1; side >= 0; side--) {
+		int pct = sh.sys->battery_of ? sh.sys->battery_of(side == 1) : (side == (sh.sys->is_right() ? 1 : 0) ? sh.sys->battery() : -2);
+		if (pct == -2) {
+			continue;
+		}
+		x -= 23;
+		battery_icon(d, x, BAR_Y + 1, pct, 7);
 		char b[8];
 		snprintf(b, sizeof b, "%d", pct > 100 ? 100 : pct);
-		x -= 8 + gx_text_width(SMALL, b);
-		gx_dl_text(d, &sh.glyphs, SMALL, b, x, BAR_Y, NULL, 6, NULL);
+		if (pct >= 0) {
+			x -= 6 + gx_text_width(SMALL, b);
+			gx_dl_text(d, &sh.glyphs, SMALL, b, x, BAR_Y, NULL, 6, NULL);
+		}
+		const char *arm = side ? "R" : "L";
+		x -= 5 + gx_text_width(SMALL, arm);
+		gx_dl_text(d, &sh.glyphs, SMALL, arm, x, BAR_Y, NULL, 4, NULL);
+		x -= 14;
+	}
+	if (!sh.sys->phone()) {
+		x -= 10;
+		phone_off(d, x, BAR_Y - 1);
+		x -= 14;
 	}
 	if (page != 0) { /* the Dashboard has it big */
 		int hh, mm;
 		char t[8];
 		clock_now(&hh, &mm);
-		snprintf(t, sizeof t, "%02d:%02d", hh, mm);
-		x -= 18 + gx_text_width(SMALL, t);
+		if (clock_known()) {
+			snprintf(t, sizeof t, "%02d:%02d", hh, mm);
+		} else {
+			snprintf(t, sizeof t, "--:--");
+		}
+		x -= 4 + gx_text_width(SMALL, t);
 		gx_dl_text(d, &sh.glyphs, SMALL, t, x, BAR_Y, NULL, 8, NULL);
 	}
 }

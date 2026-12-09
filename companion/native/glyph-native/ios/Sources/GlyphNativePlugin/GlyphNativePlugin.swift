@@ -8,6 +8,7 @@ import Foundation
 import Capacitor
 import Speech
 import UIKit
+import MapKit
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -23,7 +24,8 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "downloadModel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deleteModel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "notificationAccess", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "openNotificationSettings", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "openNotificationSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "searchPlaces", returnType: CAPPluginReturnPromise)
     ]
 
     private func appleAvailable() -> Bool {
@@ -205,5 +207,35 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func openNotificationSettings(_ call: CAPPluginCall) {
         call.resolve()
+    }
+
+    /// Apple Maps' search: what is typed (a shop, a station, "viale ranzoni 5"), near a point.
+    /// Answers places with a name, the street and number and the town, and where they are.
+    @objc func searchPlaces(_ call: CAPPluginCall) {
+        let query = call.getString("query") ?? ""
+        if query.trimmingCharacters(in: .whitespaces).count < 2 {
+            call.resolve(["places": []])
+            return
+        }
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.resultTypes = [.address, .pointOfInterest]
+        if let lat = call.getDouble("lat"), let lon = call.getDouble("lon") {
+            request.region = MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                                                latitudinalMeters: 40_000, longitudinalMeters: 40_000)
+        }
+        DispatchQueue.main.async {
+            MKLocalSearch(request: request).start { response, _ in
+                let places: [[String: Any]] = (response?.mapItems ?? []).prefix(8).map { item in
+                    let p = item.placemark
+                    let street = [p.thoroughfare, p.subThoroughfare].compactMap { $0 }.joined(separator: " ")
+                    let name = item.name ?? (street.isEmpty ? (p.locality ?? query) : street)
+                    let detail = [name == street ? nil : street, p.locality]
+                        .compactMap { $0 }.filter { !$0.isEmpty && $0 != name }.joined(separator: ", ")
+                    return ["name": name, "detail": detail, "lat": p.coordinate.latitude, "lon": p.coordinate.longitude]
+                }
+                call.resolve(["places": places])
+            }
+        }
     }
 }

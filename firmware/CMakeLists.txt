@@ -35,6 +35,7 @@ target_sources(app PRIVATE
   src/prefs.c
   src/mic.c
   src/ancs.c
+  src/cts.c
   src/radio.c
   src/netlink.c
   src/lens.c
@@ -52,6 +53,7 @@ target_sources(app PRIVATE
   ${GX}/shell/fonts_inter.c
   ${GX}/shell/gesture.c
   ${GX}/shell/system.c
+  ${GX}/shell/lang.c
 )
 target_include_directories(app PRIVATE src ${GX}/core ${GX}/shell)
 # The renderer is bit-exact with Glyph's TypeScript only without fused multiply-add.

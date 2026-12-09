@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "system.h"
+#include "lang.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -83,12 +84,12 @@ static uint8_t items(const struct gsys *s)
 static const char *item_name(const struct gsys *s, int i)
 {
 	if (i == 0) {
-		return "Home";
+		return tr("Home");
 	}
 	if (i <= s->apps) {
 		return s->names[i - 1];
 	}
-	return i == s->apps + 1 ? "Brightness" : i == s->apps + 2 ? "Head-up" : "Off";
+	return tr(i == s->apps + 1 ? "Brightness" : i == s->apps + 2 ? "Head-up" : "Off");
 }
 
 /* ── the shell (Home) ───────────────────────────────────────────────────── */
@@ -257,7 +258,7 @@ static void draw_menu(struct gsys *s, int64_t now, bool opening)
 	int n = items(s), hl = s->v.highlight, prev = opening ? hl : s->prev_highlight;
 	char count[12];
 	snprintf(count, sizeof count, "%d / %d", hl + 1, n);
-	bar(s, &d, "APPS", count);
+	bar(s, &d, tr("APPS"), count);
 
 	const int y = 50;
 	struct gx_timing slide = gx_progress(400, 0); /* ease-out quad: starts at twice the mean speed, not three */
@@ -287,12 +288,12 @@ static void draw_menu(struct gsys *s, int64_t now, bool opening)
 	static const char *const hint[6] = {"TAP", "NEXT", "DOUBLE", "BACK", "HOLD", "OPEN"};
 	int total = 0;
 	for (int k = 0; k < 6; k++) {
-		total += gx_text_width(sm, hint[k]) + (k % 2 ? 34 : 8);
+		total += gx_text_width(sm, tr(hint[k])) + (k % 2 ? 34 : 8);
 	}
 	int x = W / 2 - (total - 34) / 2;
 	struct gx_move still = gx_still();
 	for (int k = 0; k < 6; k++) {
-		x += gx_dl_text(&d, &m->glyphs, sm, hint[k], x, 176, &still, k % 2 ? 3 : 6, NULL) + (k % 2 ? 34 : 8);
+		x += gx_dl_text(&d, &m->glyphs, sm, tr(hint[k]), x, 176, &still, k % 2 ? 3 : 6, NULL) + (k % 2 ? 34 : 8);
 	}
 	if (upload_menu(s, &d)) {
 		present(s, s->menu, now);
@@ -312,11 +313,11 @@ static void draw_placeholder(struct gsys *s, int64_t now)
 	gx_dl_begin(&d, m->list, MENU_LIST_CAP);
 	gx_dl_clear(&d, 0, NULL);
 	const char *name = item_name(s, s->v.tab);
-	bar(s, &d, "APP", NULL);
+	bar(s, &d, tr("APP"), NULL);
 	struct gx_move rise = gx_slide(gx_progress(420, 0), GX_EASE_OUT_CUBIC, 0, 14, 0, 0);
 	tile(s, &d, s->v.tab, W / 2, 44, &rise, 15, true);
 	gx_dl_text(&d, &m->glyphs, f, name, W / 2 - gx_text_width(f, name) / 2, 122, &rise, 15, NULL);
-	const char *line = s->host ? "OPENING" : "NO PHONE OR COMPUTER CONNECTED";
+	const char *line = tr(s->host ? "OPENING" : "NO PHONE OR COMPUTER CONNECTED");
 	gx_dl_text(&d, &m->glyphs, sm, line, W / 2 - gx_text_width(sm, line) / 2, 160, &rise, 6, NULL);
 	if (s->host) {
 		/* Something is happening: a dot breathing after the word. */
@@ -356,18 +357,18 @@ static void draw_calibrate(struct gsys *s, int64_t now)
 	int step = s->v.highlight >= 16 ? CAL_UP : s->v.highlight;
 	int live = s->v.highlight >= 16 ? s->v.highlight - 46 : -999;
 	static const char *const counter[4] = {"1 / 2", "2 / 2", "", ""};
-	bar(s, &d, "HEAD-UP", counter[step & 3]);
+	bar(s, &d, tr("HEAD-UP"), counter[step & 3]);
 	static const char *const line1[4] = {"Look straight ahead", "Now look up", "Saved", "No motion sensor"};
 	static const char *const line2[4] = {"as you do when walking", "where the dashboard should open",
 					     "the dashboard opens from this angle", "nothing was changed"};
 	struct gx_move rise = gx_slide(gx_progress(360, 0), GX_EASE_OUT_CUBIC, 0, 14, 0, 0);
-	const char *a = line1[step & 3], *b = line2[step & 3];
+	const char *a = tr(line1[step & 3]), *b = tr(line2[step & 3]);
 	gx_dl_text(&d, &m->glyphs, f, a, W / 2 - gx_text_width(f, a) / 2, 70, &rise, 15, NULL);
 	gx_dl_text(&d, &m->glyphs, sm, b, W / 2 - gx_text_width(sm, b) / 2, 110, &rise, 6, NULL);
 	if (step == CAL_UP && live > -999) {
 		/* Live: how far up the head is now, from "ahead". */
 		char now_s[32];
-		snprintf(now_s, sizeof now_s, "NOW %d DEGREES UP", live);
+		snprintf(now_s, sizeof now_s, tr("NOW %d DEGREES UP"), live);
 		gx_dl_text(&d, &m->glyphs, sm, now_s, W / 2 - gx_text_width(sm, now_s) / 2, 142, &rise, 15, NULL);
 		int w = live < 0 ? 0 : live > 60 ? 360 : live * 6;
 		gx_dl_fill(&d, gx_px(W / 2 - 180), gx_px(162), gx_px(360), gx_px(3), 3);
@@ -377,12 +378,12 @@ static void draw_calibrate(struct gsys *s, int64_t now)
 		static const char *const hint[4] = {"TAP", "OK", "DOUBLE", "CANCEL"};
 		int total = 0;
 		for (int k = 0; k < 4; k++) {
-			total += gx_text_width(sm, hint[k]) + (k % 2 ? 34 : 8);
+			total += gx_text_width(sm, tr(hint[k])) + (k % 2 ? 34 : 8);
 		}
 		int x = W / 2 - (total - 34) / 2;
 		struct gx_move still = gx_still();
 		for (int k = 0; k < 4; k++) {
-			x += gx_dl_text(&d, &m->glyphs, sm, hint[k], x, 176, &still, k % 2 ? 3 : 6, NULL) +
+			x += gx_dl_text(&d, &m->glyphs, sm, tr(hint[k]), x, 176, &still, k % 2 ? 3 : 6, NULL) +
 			     (k % 2 ? 34 : 8);
 		}
 	}
@@ -470,9 +471,9 @@ static void draw_bright(struct gsys *s, int64_t now)
 	gx_dl_begin(&d, m->list, MENU_LIST_CAP);
 	gx_dl_clear(&d, 0, NULL);
 	int step = s->v.highlight % BRIGHT_STEPS;
-	bar(s, &d, "BRIGHTNESS", step == 0 ? "AUTO" : "MANUAL");
+	bar(s, &d, tr("BRIGHTNESS"), tr(step == 0 ? "AUTO" : "MANUAL"));
 	struct gx_move still = gx_still();
-	const char *big = step == 0 ? "Automatic" : "Level";
+	const char *big = tr(step == 0 ? "Automatic" : "Level");
 	gx_dl_text(&d, &m->glyphs, f, big, W / 2 - gx_text_width(f, big) / 2, 66, &still, 15, NULL);
 	/* Seven bars, rising; the ones up to the step lit; automatic: all dim. */
 	const int bw = 34, gap = 12, x0 = W / 2 - (7 * bw + 6 * gap) / 2;
@@ -484,11 +485,11 @@ static void draw_bright(struct gsys *s, int64_t now)
 	static const char *const hint[6] = {"TAP", "BRIGHTER", "DOUBLE", "DIMMER", "HOLD", "DONE"};
 	int total = 0;
 	for (int k = 0; k < 6; k++) {
-		total += gx_text_width(sm, hint[k]) + (k % 2 ? 30 : 8);
+		total += gx_text_width(sm, tr(hint[k])) + (k % 2 ? 30 : 8);
 	}
 	int x = W / 2 - (total - 30) / 2;
 	for (int k = 0; k < 6; k++) {
-		x += gx_dl_text(&d, &m->glyphs, sm, hint[k], x, 178, &still, k % 2 ? 3 : 6, NULL) + (k % 2 ? 30 : 8);
+		x += gx_dl_text(&d, &m->glyphs, sm, tr(hint[k]), x, 178, &still, k % 2 ? 3 : 6, NULL) + (k % 2 ? 30 : 8);
 	}
 	if (upload_menu(s, &d)) {
 		present(s, s->menu, now);
@@ -735,7 +736,7 @@ void gsys_assist(struct gsys *s, int64_t now)
 	}
 	int tab = 0;
 	for (int i = 0; i < s->apps; i++) {
-		if (!strcmp(s->names[i], "Assistant")) {
+		if (tr_any(s->names[i], "Assistant")) {
 			tab = i + 1;
 		}
 	}
@@ -911,6 +912,17 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		}
 		return true;
 	}
+	case L2_LANG:
+		/* [language]: glyphOS's own screens in it (lang.h); the firmware keeps it. */
+		if (len >= 2 && m[1] < LANG_COUNT && m[1] != shell_lang) {
+			shell_lang = m[1];
+			if (s->port.set_lang) {
+				s->port.set_lang(s->port.user, m[1]);
+			}
+			s->dash_dirty = true;
+			dash_refresh(s, now);
+		}
+		return true;
 	case L2_TIME:
 		if (len >= 5 && s->port.set_time) {
 			s->port.set_time(s->port.user, (uint32_t)m[1] | (uint32_t)m[2] << 8 | (uint32_t)m[3] << 16 |

@@ -4,11 +4,16 @@
 // Car, bike or on foot. Tap: car / bike / foot. Double tap: stop.
 import type { App, Screen, UI } from "../../runtime/src/api.ts";
 import { navigation, type LonLat, type Mode, type Step } from "../../runtime/src/nav.ts";
+import { tr } from "../../runtime/src/lang.ts";
 
 const MODES: Mode[] = ["car", "bike", "foot"];
 let view: UI | null = null;
 let off: (() => void) | null = null;
 let lastDraw = 0;
+let lastDest = "";
+let lastRouting = false;
+let headUp = false;
+let lastStep = "";
 
 const metres = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10_000 ? 0 : 1)} km` : `${Math.max(0, Math.round(m / 10) * 10)} m`);
 const minutes = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
@@ -62,9 +67,9 @@ function say(step: Step): string {
   const m = step.modifier;
   const turn = m === "straight" ? "Straight on" : m === "uturn" ? "U-turn" : `${m[0].toUpperCase()}${m.slice(1)}`;
   if (step.type === "arrive") return "Arrived";
-  if (step.type === "roundabout" || step.type === "rotary") return step.exit ? `Roundabout, exit ${step.exit}` : "Roundabout";
+  if (step.type === "roundabout" || step.type === "rotary") return step.exit ? `${tr("Roundabout")}, ${tr("exit")} ${step.exit}` : "Roundabout";
   if (step.type === "merge") return "Merge";
-  if (step.type === "fork") return `Keep ${m.includes("left") ? "left" : "right"}`;
+  if (step.type === "fork") return m.includes("left") ? "Keep left" : "Keep right";
   return turn;
 }
 
@@ -93,72 +98,133 @@ function compass(s: Screen, cx: number, cy: number, r: number, toward: number | 
   s.box(Math.round(tx) - 4, Math.round(ty) - 4, 8, 8, { fill: 15, radius: 4 });
 }
 
-/** Where things are on the map view: the route's box, fitted into x 40..420, y 46..170 (north up). */
-let frame: { lon0: number; lat0: number; k: number; kx: number; ox: number; oy: number } | null = null;
-let lastDot: [number, number] | null = null;
-let lastStep = "";
-let headUp = false;
-let fitted: LonLat[] | null = null;
+/*
+ * Looking up: the map around you, as a car's navigator draws it. The way ahead points up (the
+ * route's own direction, steadier than the GPS's); you a triangle low in the middle; the way ahead
+ * bright and thick, the way done dim; the streets around thin; the next turn a ring; the scale
+ * from how you go (on foot ~200 m up to the top, by car ~600 m). Right: the next turn, when you
+ * arrive, what is left.
+ */
+const MAP = { x0: 40, y0: 46, x1: 440, y1: 168 };
+let heading = 0; // the map's "up", degrees from north, kept steady (10 degree steps)
 
-function fit(line: LonLat[]): void {
-  if (!line.length) { frame = null; return; }
-  let lo0 = Infinity, lo1 = -Infinity, la0 = Infinity, la1 = -Infinity;
-  for (const [lo, la] of line) { lo0 = Math.min(lo0, lo); lo1 = Math.max(lo1, lo); la0 = Math.min(la0, la); la1 = Math.max(la1, la); }
-  const kx = Math.cos(((la0 + la1) / 2) * Math.PI / 180);
-  const w = Math.max(1e-6, (lo1 - lo0) * kx), h = Math.max(1e-6, la1 - la0);
-  const k = Math.min(360 / w, 112 / h);
-  frame = { lon0: lo0, lat0: la1, k, kx, ox: 50 + (360 - w * k) / 2, oy: 52 + (112 - h * k) / 2 };
+/** Liang-Barsky: the part of a-b inside the map's box, or null. */
+function clip(x0: number, y0: number, x1: number, y1: number): [number, number, number, number] | null {
+  let t0 = 0, t1 = 1;
+  const dx = x1 - x0, dy = y1 - y0;
+  for (const [p, q] of [[-dx, x0 - MAP.x0], [dx, MAP.x1 - x0], [-dy, y0 - MAP.y0], [dy, MAP.y1 - y0]]) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+  }
+  return [Math.round(x0 + t0 * dx), Math.round(y0 + t0 * dy), Math.round(x0 + t1 * dx), Math.round(y0 + t1 * dy)];
 }
-const at = ([lo, la]: LonLat): [number, number] =>
-  frame ? [Math.round(frame.ox + (lo - frame.lon0) * frame.kx * frame.k), Math.round(frame.oy + (frame.lat0 - la) * frame.k)] : [0, 0];
 
-/** Looking up: the whole way, where you are on it (moving there smoothly), the destination. */
+/** Where on the line you are: the nearest segment, and the line's direction a little ahead. */
+function onLine(line: LonLat[], here: LonLat): { seg: number; ahead: number } {
+  const k = Math.cos((here[1] * Math.PI) / 180);
+  let seg = 0, best = Infinity;
+  for (let i = 0; i + 1 < line.length; i++) {
+    const [ax, ay] = [line[i][0] * k, line[i][1]], [bx, by] = [line[i + 1][0] * k, line[i + 1][1]];
+    const px = here[0] * k, py = here[1], dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0;
+    const d = (ax + t * dx - px) ** 2 + (ay + t * dy - py) ** 2;
+    if (d < best) { best = d; seg = i; }
+  }
+  // The direction to a point ~40 m ahead on the line.
+  let j = seg + 1, m = 0;
+  while (j < line.length - 1 && m < 40) { m += Math.hypot((line[j + 1][0] - line[j][0]) * k * 111320, (line[j + 1][1] - line[j][1]) * 110540); j++; }
+  const from = line[seg], to = line[Math.min(j, line.length - 1)];
+  const e = (to[0] - from[0]) * k, n = to[1] - from[1];
+  return { seg, ahead: e || n ? ((Math.atan2(e, n) * 180) / Math.PI + 360) % 360 : heading };
+}
+
 function mapView(ui: UI, s: Screen): void {
   const n = navigation.state, line = navigation.path;
-  if (!frame || line !== fitted) { fit(line); fitted = line; }
-  // At most ~80 points (the glasses draw lines, not paths).
-  const step = Math.max(1, Math.ceil(line.length / 80));
-  const pts = line.filter((_, i) => i % step === 0 || i === line.length - 1).map(at);
-  // The streets around, dim, under the way (clipped to the map's part of the screen).
-  let budget = 360; // lines: the glasses' list has room for so many
+  const pos = n.position;
+  const here: LonLat = pos ? [pos.longitude, pos.latitude] : line[0];
+  const { seg, ahead } = onLine(line, here);
+  // Steady: a new "up" only when the way turns by more than 20 degrees, in 10 degree steps.
+  const diff = ((ahead - heading + 540) % 360) - 180;
+  if (Math.abs(diff) > 20) heading = Math.round(ahead / 10) * 10;
+  const span = n.mode === "foot" ? 220 : n.mode === "bike" ? 380 : 650; // metres to the top
+  const cx = 240, cy = 150, k = (cy - MAP.y0) / span; // px per metre
+  const kx = Math.cos((here[1] * Math.PI) / 180) * 111320, ky = 110540;
+  const h = (heading * Math.PI) / 180, sin = Math.sin(h), cos = Math.cos(h);
+  const xy = ([lo, la]: LonLat): [number, number] => {
+    const e = (lo - here[0]) * kx, no = (la - here[1]) * ky;
+    return [cx + (e * cos - no * sin) * k, cy - (e * sin + no * cos) * k];
+  };
+  const seg2 = (a: LonLat, b: LonLat, level: number, thick = false): boolean => {
+    const [x0, y0] = xy(a), [x1, y1] = xy(b);
+    const c = clip(x0, y0, x1, y1);
+    if (!c || (c[0] - c[2]) ** 2 + (c[1] - c[3]) ** 2 < 2) return false;
+    s.line(c[0], c[1], c[2], c[3], level);
+    if (thick) { s.line(c[0] + 1, c[1], c[2] + 1, c[3], level); s.line(c[0], c[1] + 1, c[2], c[3] + 1, level); }
+    return true;
+  };
+  // The streets around: thin and dim (the list has room for so many lines).
+  let budget = 170;
   for (const road of navigation.roads) {
+    for (let i = 1; i < road.length && budget > 0; i++) if (seg2(road[i - 1], road[i], 3)) budget--;
     if (budget <= 0) break;
-    const rp = road.map(at);
-    for (let i = 1; i < rp.length; i++) {
-      const [x0, y0] = rp[i - 1], [x1, y1] = rp[i];
-      if (Math.min(x0, x1) < 40 || Math.max(x0, x1) > 430 || Math.min(y0, y1) < 46 || Math.max(y0, y1) > 172) continue;
-      if ((x0 - x1) ** 2 + (y0 - y1) ** 2 < 4) continue; // too short to see
-      s.line(x0, y0, x1, y1, 3);
-      budget--;
+  }
+  // The way: done dim, ahead bright and thick.
+  let lines = 0;
+  for (let i = Math.max(1, seg - 40); i <= seg && i < line.length; i++) seg2(line[i - 1], line[i], 5);
+  for (let i = seg + 1; i < line.length && lines < 90; i++) if (seg2(line[i - 1], line[i], 15, true)) lines++;
+  // The next turn: a ring where it is (if it is on the map).
+  if (n.next && n.next.type !== "arrive") {
+    const [tx, ty] = xy(n.next.at);
+    if (tx > MAP.x0 + 8 && tx < MAP.x1 - 8 && ty > MAP.y0 + 8 && ty < MAP.y1 - 8) {
+      s.box(Math.round(tx) - 6, Math.round(ty) - 6, 12, 12, { fill: 0, border: 15, radius: 6 });
     }
   }
-  const doneUpTo = Math.round(pts.length * n.progress);
-  for (let i = 1; i < pts.length; i++) {
-    const lv = i <= doneUpTo ? 4 : 14;
-    s.line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], lv);
-    s.line(pts[i - 1][0], pts[i - 1][1] + 1, pts[i][0], pts[i][1] + 1, lv);
+  const end = line[line.length - 1];
+  if (end) {
+    const [ex, ey] = xy(end);
+    if (ex > MAP.x0 + 8 && ex < MAP.x1 - 8 && ey > MAP.y0 + 8 && ey < MAP.y1 - 8) {
+      s.box(Math.round(ex) - 7, Math.round(ey) - 7, 14, 14, { fill: 0, border: 15, radius: 7 });
+      s.box(Math.round(ex) - 3, Math.round(ey) - 3, 6, 6, { fill: 15, radius: 3 });
+    }
   }
-  if (pts.length) {
-    const [ex, ey] = pts[pts.length - 1];
-    s.box(ex - 7, ey - 7, 14, 14, { fill: 0, border: 15, radius: 7 });
-    s.box(ex - 2, ey - 2, 4, 4, { fill: 15, radius: 2 });
+  // You: a solid triangle pointing up (the way ahead), on a black disc so the lines stop at it.
+  s.box(cx - 13, cy - 13, 26, 26, { fill: 0, radius: 13 });
+  for (let r = 0; r < 18; r++) {
+    const w = Math.round((r / 17) * 8);
+    s.line(cx - w, cy - 10 + r, cx + w, cy - 10 + r, 15);
   }
-  if (n.position) {
-    const [x, y] = at([n.position.longitude, n.position.latitude]);
-    const [fx, fy] = lastDot ?? [x, y];
-    lastDot = [x, y];
-    // You: a dot that glides to where you are now, and a ring that breathes around it.
-    const mx = ui.move(fx, x, 900, { curve: "outCubic" }), my = ui.move(fy, y, 900, { curve: "outCubic" });
-    s.box(mx.sub(10), my.sub(10), 20, 20, { fill: 0, border: 6, radius: 10 });
-    s.box(mx.sub(5), my.sub(5), 10, 10, { fill: 15, radius: 5 });
+  s.line(cx - 8, cy + 7, cx, cy + 3, 0); s.line(cx + 8, cy + 7, cx, cy + 3, 0);
+  // North, small, at the top left (the map turns with the way).
+  const nx = MAP.x0 + 14, ny = MAP.y0 + 14;
+  s.box(nx - 11, ny - 11, 22, 22, { fill: 0, border: 4, radius: 11 });
+  s.line(nx, ny, Math.round(nx - Math.sin(h) * 8), Math.round(ny - Math.cos(h) * 8), 12);
+  // The right: the next turn, when you get there, what is left.
+  s.box(456, 50, 1, 116, { fill: 3 });
+  if (n.next) {
+    arrowSmall(s, n.next, 490, 74);
+    s.text(metres(n.toNext), 520, 62, { font: "small", level: 15 });
   }
-  // The right: when you get there, how far, how long.
-  s.box(440, 50, 1, 116, { fill: 3 });
-  s.text("ARRIVE", 460, 50, { font: "small", level: 6 });
-  s.text(clockAt(n.eta), 460, 66, { level: 15 });
-  s.text("LEFT", 460, 104, { font: "small", level: 6 });
-  s.text(metres(n.remaining), 460, 120, { font: "small", level: 12 });
-  s.text(minutes(n.eta).toUpperCase(), 460, 140, { font: "small", level: 12 });
+  s.text("ARRIVE", 472, 108, { font: "small", level: 6 });
+  s.text(clockAt(n.eta), 472, 122, { level: 15 });
+  s.text(`${metres(n.remaining)}  ${minutes(n.eta)}`.toUpperCase(), 472, 152, { font: "small", level: 9 });
+}
+
+/** The next turn as a small arrow (for the map's side). */
+function arrowSmall(s: Screen, step: Step, cx: number, cy: number): void {
+  const m = step.modifier, dir = m.includes("left") ? -1 : m.includes("right") ? 1 : 0;
+  const L = (x0: number, y0: number, x1: number, y1: number) => { s.line(x0, y0, x1, y1, 15); s.line(x0 + 1, y0, x1 + 1, y1, 15); };
+  if (step.type === "roundabout" || step.type === "rotary") {
+    s.box(cx - 8, cy - 6, 16, 16, { fill: 0, border: 15, radius: 8 });
+    L(cx, cy + 18, cx, cy + 10);
+    L(cx + dir * 8, cy - 2, cx + dir * 16, cy - 12);
+    return;
+  }
+  if (!dir || m === "uturn") { L(cx, cy + 16, cx, cy - 14); L(cx, cy - 14, cx - 6, cy - 8); L(cx, cy - 14, cx + 6, cy - 8); return; }
+  L(cx, cy + 16, cx, cy);
+  const ex = cx + dir * 16, ey = cy - (m.includes("slight") ? 12 : 0);
+  L(cx, cy, ex, ey);
+  L(ex, ey, ex - dir * 6, ey - 6); L(ex, ey, ex - dir * 6, ey + 6);
 }
 
 /** Looking ahead (head down): the next turn, big, sliding in when it changes; your speed or a compass. */
@@ -177,7 +243,7 @@ function turnView(ui: UI, s: Screen): void {
     s.text(unit.toUpperCase(), slide(150 + ui.measure(num, "digits") + 8), 70, { font: "small", level: 9 });
     s.text(say(n.next), slide(150, 60), 92, { level: 15 });
     if (n.next.name) s.text(n.next.name.slice(0, 26), slide(150, 110), 122, { font: "small", level: 9 });
-    if (n.then) s.text(`THEN ${say(n.then).toUpperCase()}`, 150, 146, { font: "small", level: 7 });
+    if (n.then) s.text(`${tr("THEN")} ${tr(say(n.then))}`.toUpperCase(), 150, 146, { font: "small", level: 7 });
   } else if (n.routing) {
     s.text("Finding the way", 40, 80, { level: 10 });
   }
@@ -211,7 +277,7 @@ function draw(ui: UI): void {
     ui.show(s);
     return;
   }
-  if (!n.active && n.routing) {
+  if (n.routing) {
     // Preparing: the destination, and a light running round a ring while the way is found.
     s.header("Navigator", n.mode === "foot" ? "WALK" : n.mode.toUpperCase());
     // "Preparing your route" and its dots after it; the destination; a road being drawn under them.
@@ -234,7 +300,7 @@ function draw(ui: UI): void {
       s.box(x, 96, 100, 34, { fill: on ? 14 : 0, border: on ? 14 : 4, radius: 17 });
       s.text(names[m], x + 50, 106, { font: "small", center: true, level: on ? 0 : 8 });
     });
-    s.text("say \"take me to ...\" to the assistant, or choose on the phone", 320, 146, { center: true, font: "small", level: 6 });
+    s.text("choose on the phone, or ask the assistant", 320, 146, { center: true, font: "small", level: 6 });
     s.hints(["tap", "car / bike / walk"], ["hold", "carousel"]);
     ui.show(s);
     return;
@@ -259,8 +325,6 @@ export default {
   name: "Navigator",
   start(ui) {
     view = ui;
-    frame = null;
-    lastDot = null;
     lastStep = "";
     headUp = false;
     draw(ui);
@@ -270,7 +334,8 @@ export default {
       const n = navigation.state;
       // Navigation over (stopped here, on the phone or by the assistant): back to the Dashboard.
       if (wasActive && !n.active) { wasActive = false; view?.open("Dashboard"); return; }
-      if (n.active && !wasActive) { frame = null; lastDot = null; }
+      // A new destination (from the phone's map, a search, the assistant): drawn at once.
+      if (n.destination !== lastDest || n.routing !== lastRouting) { lastDest = n.destination; lastRouting = n.routing; lastStep = ""; if (view) { draw(view); return; } }
       wasActive = n.active;
       if (view && Date.now() - lastDraw > 900) draw(view);
     });
