@@ -850,7 +850,7 @@ static void outline(struct gx_dl *d, const int (*pt)[2], int n, uint8_t level, c
 static bool app_icon(struct gx_dl *d, const char *nm, int cx, int cy, const struct gx_move *m)
 {
 	const uint8_t L = 15;
-	if (tr_any(nm, "Assistant")) { /* a four-pointed star and a small one */
+	if (tr_any(nm, "Assistant") || !strcmp(nm, "Juno")) { /* a four-pointed star and a small one */
 		const int p[8][2] = {{cx - 4, cy - 24}, {cx + 2, cy - 6}, {cx + 20, cy}, {cx + 2, cy + 6},
 				     {cx - 4, cy + 24}, {cx - 10, cy + 6}, {cx - 28, cy}, {cx - 10, cy - 6}};
 		outline(d, p, 8, L, m);
@@ -943,7 +943,8 @@ static void page_app(struct gx_dl *d, int i, const struct gx_move *m)
 	const char *nm = app_name(i);
 	char a[DASH_TEXT + 1], b[DASH_TEXT + 1], c[DASH_TEXT + 1], out[DASH_TEXT + 4];
 	const int tx = M, ty = 50, ts = 84, x = M + ts + 26, w = W - M - x;
-	struct gx_rr tile = {.fill = 1, .border = 12, .radius = 22, .outside = -1};
+	/* Only its outline: a filled tile is drawn pixel by pixel at every frame of a page turn. */
+	struct gx_rr tile = {.fill = 0, .border = 12, .radius = 22, .outside = -1};
 	gx_dl_round_rect(d, gx_mx(m, tx), gx_my(m, ty), ts, ts, &tile, NULL);
 	bool weather = tr_any(nm, "Weather") && dash && dash->count[DASH_WEATHER];
 	if (weather) {
@@ -1004,8 +1005,8 @@ static void page_app(struct gx_dl *d, int i, const struct gx_move *m)
 		} else {
 			gx_dl_text(d, &sh.glyphs, SMALL, tr("All clear"), x, y, m, 8, NULL);
 		}
-	} else if (tr_any(nm, "Assistant")) {
-		gx_dl_text(d, &sh.glyphs, SMALL, tr("Hold the right bar: Juno"), x, y, m, 9, NULL);
+	} else if (tr_any(nm, "Assistant") || !strcmp(nm, "Juno")) {
+		gx_dl_text(d, &sh.glyphs, SMALL, tr("Tap and speak, or hold the right bar anywhere"), x, y, m, 9, NULL);
 	} else if (tr_any(nm, "Navigator")) {
 		gx_dl_text(d, &sh.glyphs, SMALL, tr("Where to?"), x, y, m, 9, NULL);
 	}

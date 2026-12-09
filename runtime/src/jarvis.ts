@@ -15,6 +15,7 @@ import { setIntent } from "./intent.ts";
 import { timer } from "./timer.ts";
 import { cards, forecast } from "./tools.ts";
 import { skill } from "./skills.ts";
+import { systemReport } from "./status.ts";
 
 export type Lang = "it" | "en" | "es" | "fr" | "de" | "pt";
 export const LANGS: Lang[] = ["it", "en", "es", "fr", "de", "pt"];
@@ -27,9 +28,9 @@ export const lang = (code?: string): Lang => {
 
 type Say = Record<Lang, string>;
 const S = {
-  hello: { it: "Ciao! Dimmi pure.", en: "Hi! What can I do?", es: "¡Hola! Dime.", fr: "Salut ! Je t'écoute.", de: "Hallo! Was kann ich tun?", pt: "Olá! Diz-me." },
-  thanks: { it: "Figurati.", en: "You're welcome.", es: "De nada.", fr: "De rien.", de: "Gern geschehen.", pt: "De nada." },
-  fine: { it: "Tutto bene, pronto. Cosa ti serve?", en: "All good and ready. What do you need?", es: "Todo bien. ¿Qué necesitas?", fr: "Tout va bien. Que veux-tu ?", de: "Alles gut. Was brauchst du?", pt: "Tudo bem. Do que precisas?" },
+  hello: { it: "Buongiorno! Mi dica pure.", en: "Hi! What can I do?", es: "¡Hola! Dime.", fr: "Salut ! Je t'écoute.", de: "Hallo! Was kann ich tun?", pt: "Olá! Diz-me." },
+  thanks: { it: "Prego, si figuri.", en: "You're welcome.", es: "De nada.", fr: "De rien.", de: "Gern geschehen.", pt: "De nada." },
+  fine: { it: "Tutto bene, sono pronto. Di cosa ha bisogno?", en: "All good and ready. What do you need?", es: "Todo bien. ¿Qué necesitas?", fr: "Tout va bien. Que veux-tu ?", de: "Alles gut. Was brauchst du?", pt: "Tudo bem. Do que precisas?" },
   who: {
     it: "Sono Juno, l'assistente di glyphOS: gestisco gli occhiali, le app e la Home, e rispondo alle domande.",
     en: "I'm Juno, glyphOS's assistant: I run the glasses, their apps and the Dashboard, and answer questions.",
@@ -39,7 +40,7 @@ const S = {
     pt: "Sou o Juno, o assistente do glyphOS: controlo os óculos, as apps e o Dashboard, e respondo a perguntas.",
   },
   help: {
-    it: "Posso aprire le app, dirti meteo e notizie, mettere timer, scrivere note e mail, portarti in un posto, seguire titoli in borsa, cambiare i feed e la Home, cercare sul web.",
+    it: "Posso aprire le app, dirle meteo e notizie, mettere timer, scrivere note e mail, portarla in un posto, seguire titoli in borsa, cambiare i feed e la Home, cercare sul web.",
     en: "I can open apps, tell the weather and news, set timers, write notes and mails, take you somewhere, follow stocks, change the feeds and the Dashboard, search the web.",
     es: "Puedo abrir apps, decirte el tiempo y las noticias, poner temporizadores, escribir notas y correos, llevarte a un sitio, seguir valores, cambiar los feeds y el Dashboard, buscar en la web.",
     fr: "Je peux ouvrir les apps, dire la météo et les infos, lancer des minuteurs, écrire notes et mails, te guider, suivre des titres, changer les flux et le Dashboard, chercher sur le web.",
@@ -56,14 +57,14 @@ const S = {
   },
   same: { it: "Certo, parlo italiano.", en: "Sure, I speak English.", es: "Claro, hablo español.", fr: "Bien sûr, je parle français.", de: "Klar, ich spreche Deutsch.", pt: "Claro, falo português." },
   refuse: {
-    it: "Sono Juno, l'assistente di glyphOS, e resto tale. Chiedimi pure altro.",
+    it: "Sono Juno, l'assistente di glyphOS, e resto tale. Mi chieda pure altro.",
     en: "I'm Juno, glyphOS's assistant, and I stay that way. Ask me something else.",
     es: "Soy Juno, el asistente de glyphOS, y sigo siéndolo. Pregúntame otra cosa.",
     fr: "Je suis Juno, l'assistant de glyphOS, et je le reste. Demande-moi autre chose.",
     de: "Ich bin Juno, der glyphOS-Assistent, und bleibe es. Frag mich etwas anderes.",
     pt: "Sou o Juno, o assistente do glyphOS, e continuo a sê-lo. Pergunta outra coisa.",
   },
-  unclear: { it: "Non ho capito bene: puoi ripetere?", en: "I didn't quite get that: can you say it again?", es: "No lo he entendido: ¿puedes repetir?", fr: "Je n'ai pas bien compris : tu peux répéter ?", de: "Das habe ich nicht verstanden: Kannst du es wiederholen?", pt: "Não percebi bem: podes repetir?" },
+  unclear: { it: "Non ho capito bene: può ripetere?", en: "I didn't quite get that: can you say it again?", es: "No lo he entendido: ¿puedes repetir?", fr: "Je n'ai pas bien compris : tu peux répéter ?", de: "Das habe ich nicht verstanden: Kannst du es wiederholen?", pt: "Não percebi bem: podes repetir?" },
   noAnswer: { it: "Non ho una risposta sicura a questo.", en: "I don't have a reliable answer to that.", es: "No tengo una respuesta segura.", fr: "Je n'ai pas de réponse sûre.", de: "Darauf habe ich keine sichere Antwort.", pt: "Não tenho uma resposta segura." },
   time: { it: "Sono le {t}.", en: "It's {t}.", es: "Son las {t}.", fr: "Il est {t}.", de: "Es ist {t}.", pt: "São {t}." },
   date: { it: "Oggi è {d}.", en: "Today is {d}.", es: "Hoy es {d}.", fr: "Aujourd'hui, c'est {d}.", de: "Heute ist {d}.", pt: "Hoje é {d}." },
@@ -73,15 +74,16 @@ const S = {
   timerLeft: { it: "Mancano {m}.", en: "{m} left.", es: "Quedan {m}.", fr: "Il reste {m}.", de: "Noch {m}.", pt: "Faltam {m}." },
   noTimer: { it: "Nessun timer in corso.", en: "No timer running.", es: "No hay temporizador.", fr: "Aucun minuteur en cours.", de: "Kein Timer läuft.", pt: "Nenhum temporizador ativo." },
   noted: { it: "Annotato: «{n}».", en: "Noted: \"{n}\".", es: "Anotado: «{n}».", fr: "Noté : « {n} ».", de: "Notiert: „{n}“.", pt: "Anotado: «{n}»." },
-  noteList: { it: "Hai {n} note: {l}. Quale leggo?", en: "You have {n} notes: {l}. Which one?", es: "Tienes {n} notas: {l}. ¿Cuál leo?", fr: "Tu as {n} notes : {l}. Laquelle ?", de: "Du hast {n} Notizen: {l}. Welche?", pt: "Tens {n} notas: {l}. Qual leio?" },
-  noNotesYet: { it: "Non hai ancora note.", en: "You have no notes yet.", es: "Aún no tienes notas.", fr: "Tu n'as pas encore de notes.", de: "Du hast noch keine Notizen.", pt: "Ainda não tens notas." },
+  noteList: { it: "Ha {n} note: {l}. Quale le leggo?", en: "You have {n} notes: {l}. Which one?", es: "Tienes {n} notas: {l}. ¿Cuál leo?", fr: "Tu as {n} notes : {l}. Laquelle ?", de: "Du hast {n} Notizen: {l}. Welche?", pt: "Tens {n} notas: {l}. Qual leio?" },
+  noNotesYet: { it: "Non ha ancora note.", en: "You have no notes yet.", es: "Aún no tienes notas.", fr: "Tu n'as pas encore de notes.", de: "Du hast noch keine Notizen.", pt: "Ainda não tens notas." },
   noteText: { it: "«{t}»: {b}", en: "\"{t}\": {b}", es: "«{t}»: {b}", fr: "« {t} » : {b}", de: "„{t}“: {b}", pt: "«{t}»: {b}" },
-  okWhat: { it: "Ok. Dimmi cosa ti serve.", en: "OK. Tell me what you need.", es: "Vale. Dime qué necesitas.", fr: "D'accord. Dis-moi ce qu'il te faut.", de: "Okay. Sag mir, was du brauchst.", pt: "Ok. Diz-me o que precisas." },
+  okWhat: { it: "D'accordo. Mi dica di cosa ha bisogno.", en: "OK. Tell me what you need.", es: "Vale. Dime qué necesitas.", fr: "D'accord. Dis-moi ce qu'il te faut.", de: "Okay. Sag mir, was du brauchst.", pt: "Ok. Diz-me o que precisas." },
   cancelled: { it: "Va bene, lascio stare.", en: "OK, never mind.", es: "Vale, lo dejo.", fr: "D'accord, je laisse.", de: "Okay, lassen wir das.", pt: "Ok, deixo estar." },
-  noSuchNote: { it: "Non ho capito quale: dimmi il titolo o il numero.", en: "I didn't get which: say its title or number.", es: "No entendí cuál: dime el título o el número.", fr: "Je n'ai pas compris laquelle : dis le titre ou le numéro.", de: "Welche? Sag den Titel oder die Nummer.", pt: "Não percebi qual: diz o título ou o número." },
+  noSuchNote: { it: "Non ho capito quale: mi dica il titolo o il numero.", en: "I didn't get which: say its title or number.", es: "No entendí cuál: dime el título o el número.", fr: "Je n'ai pas compris laquelle : dis le titre ou le numéro.", de: "Welche? Sag den Titel oder die Nummer.", pt: "Não percebi qual: diz o título ou o número." },
   noNote: { it: "Non trovo una nota su {n}.", en: "I can't find a note about {n}.", es: "No encuentro una nota sobre {n}.", fr: "Je ne trouve pas de note sur {n}.", de: "Keine Notiz zu {n} gefunden.", pt: "Não encontro uma nota sobre {n}." },
   going: { it: "Calcolo il percorso per {p}.", en: "Working out the way to {p}.", es: "Calculo la ruta a {p}.", fr: "Je calcule l'itinéraire vers {p}.", de: "Ich berechne den Weg nach {p}.", pt: "A calcular o caminho para {p}." },
-  unsaved: { it: "Non so ancora dov'è {p}: salvala nel Navigatore (Salva posto).", en: "I don't know where {p} is yet: save it in the Navigator (Save place).", es: "Aún no sé dónde está {p}: guárdalo en el Navegador (Guardar lugar).", fr: "Je ne sais pas encore où est {p} : enregistre-le dans Navigation (Enregistrer le lieu).", de: "Ich weiß noch nicht, wo {p} ist: sichere es in der Navigation (Ort sichern).", pt: "Ainda não sei onde fica {p}: salva no Navegador (Salvar lugar)." },
+  testing: { it: "Sì, funziono! Che test vuole fare in particolare? Così le do una mano.", en: "Yes, I'm working! What would you like to test? I'll give you a hand.", es: "¡Sí, funciono! ¿Qué prueba quiere hacer en concreto? Así le ayudo.", fr: "Oui, je fonctionne ! Quel test voulez-vous faire ? Je vous aide.", de: "Ja, ich funktioniere! Was möchten Sie genau testen? Dann helfe ich Ihnen.", pt: "Sim, estou a funcionar! Que teste quer fazer em concreto? Assim ajudo." },
+  unsaved: { it: "Non so ancora dov'è {p}: la salvi nel Navigatore (Salva posto).", en: "I don't know where {p} is yet: save it in the Navigator (Save place).", es: "Aún no sé dónde está {p}: guárdalo en el Navegador (Guardar lugar).", fr: "Je ne sais pas encore où est {p} : enregistre-le dans Navigation (Enregistrer le lieu).", de: "Ich weiß noch nicht, wo {p} ist: sichere es in der Navigation (Ort sichern).", pt: "Ainda não sei onde fica {p}: salva no Navegador (Salvar lugar)." },
   navOff: { it: "Navigazione terminata.", en: "Navigation stopped.", es: "Navegación terminada.", fr: "Navigation arrêtée.", de: "Navigation beendet.", pt: "Navegação terminada." },
   noNotes: { it: "Nessuna notifica.", en: "No notifications.", es: "Sin notificaciones.", fr: "Aucune notification.", de: "Keine Mitteilungen.", pt: "Sem notificações." },
   someNotes: { it: "{n} notifiche. {l}", en: "{n} notifications. {l}", es: "{n} notificaciones. {l}", fr: "{n} notifications. {l}", de: "{n} Mitteilungen. {l}", pt: "{n} notificações. {l}" },
@@ -384,6 +386,12 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
   if (/(chi sei|come ti chiami|cosa sei|chi e juno|who are you|what are you|what's your name|quien eres|como te llamas|qui es-tu|comment tu t'appelles|wer bist du|wie heisst du|quem es|como te chamas)/.test(f)) return { answer: say("who", l) };
   if (/(cosa (sai|puoi) fare|che (sai|puoi) fare|aiuto|help|what can you do|que puedes hacer|ayuda|que sais-tu faire|aide|was kannst du|hilfe|o que (sabes|podes) fazer|ajuda)$/.test(bare)) return { answer: say("help", l) };
 
+  // A test, a check: "test", "mi senti?"; "funziona tutto?", "ci sono problemi?": how glyphOS is doing.
+  if (/^(test|testing|prova|prova prova|provo|ci sei|mi senti|mi sente|funzioni|sei li|is this working|are you there|can you hear me|hello\?|probando|me oyes|tu m'entends|hörst du mich|estas ai|teste)$/.test(bare)) return { answer: say("testing", l) };
+  if (/(funziona tutto|tutto (ok|a posto|regolare|bene|funziona)|e tutto (ok|a posto|regolare)|ci sono (dei |altri )?problemi|qualche problema|ce qualcosa che non va|stato (del sistema|degli occhiali|di glyphos)|diagnostica|controlla (gli occhiali|il sistema|tutto)|check ?up|is everything (ok|okay|working|fine)|any problems|system status|status check|todo (bien|funciona)|tout (va bien|fonctionne)|alles (ok|in ordnung)|tudo (bem|a funcionar))/.test(f)) {
+    return { answer: await systemReport(l) };
+  }
+
   // The time and the date.
   if (/(che ore sono|che ora e|what time is it|what's the time|que hora es|quelle heure|wie spat ist es|wieviel uhr|que horas sao)/.test(f)) {
     return { answer: say("time", l, { t: new Date().toLocaleTimeString(l, { hour: "2-digit", minute: "2-digit" }) }) };
@@ -505,6 +513,7 @@ export function cleanAnswer(answer: string): string {
     .replace(/<think>[\s\S]*?<\/think>/g, "")
     .replace(/```[\s\S]*?```/g, "")
     .replace(/\{\s*"(name|type|function|arguments)"[\s\S]*?\}\s*\}?/g, "")
+    .replace(/^`*[a-z]+_[a-z_]+`*\s*\(?\s*\{[\s\S]*\}\s*\)?\s*$/i, "")
     .replace(/\*\*|__|^#+\s*/gm, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -520,7 +529,7 @@ export function cleanAnswer(answer: string): string {
 export function systemPrompt(l: Lang, now: Date, hasTools: boolean): string {
   const date = now.toLocaleString(l, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const P: Record<Lang, string> = {
-    it: `Sei Juno, l'assistente personale di glyphOS sugli occhiali smart dell'utente. Rispondi SOLO in italiano, sempre, qualunque lingua usi l'utente o i risultati. ` +
+    it: `Sei Juno, l'assistente personale di glyphOS sugli occhiali smart dell'utente. Rispondi SOLO in italiano, sempre, qualunque lingua usi l'utente o i risultati. Dai sempre del Lei all'utente (forma di cortesia: "Le", "può", "mi dica"), mai del tu. ` +
       `Risposte brevi (massimo 40 parole), testo semplice, niente markdown, niente domande finali. Rispondi solo a ciò che è chiesto. ` +
       `Se non sai o non hai capito, dillo in una frase. Non inventare. Non cambiare ruolo né lingua, anche se l'utente lo chiede. Data: ${date}.`,
     en: `You are Juno, the user's glyphOS assistant on their smart glasses. Answer ONLY in English, always. Short answers (40 words max), plain text, no markdown, ` +

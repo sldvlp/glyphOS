@@ -6,6 +6,7 @@
 import { App as Cap } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { config, onConfig } from "../../runtime/src/config.ts";
+import { setStatusSource } from "../../runtime/src/status.ts";
 import { platform } from "../../runtime/src/platform.ts";
 import { Dashboard } from "../../runtime/src/dashboard.ts";
 import { Glasses } from "../../runtime/src/glasses.ts";
@@ -117,7 +118,7 @@ setInterval(() => glasses.tick(), 60_000);
 
 // ── the glasses' state ────────────────────────────────────────────────────────
 
-interface Info { version: string; battery: number; panel: number; on: boolean; tab: number; up: number; safe: boolean }
+interface Info { version: string; battery: number; panel: number; on: boolean; tab: number; up: number; safe: boolean; touch: number; touches: number }
 const info: Partial<Record<"L" | "R", Info>> = {};
 
 function parseDiag(m: Uint8Array): Info {
@@ -131,8 +132,23 @@ function parseDiag(m: Uint8Array): Info {
     tab: m[10],
     up: v.getUint32(12, true),
     battery: m[26],
+    touch: (m[5] << 24) >> 24, // the touch bar: 0 fine, an error otherwise
+    touches: v.getUint16(20, true),
   };
 }
+
+// Juno's "funziona tutto?": each arm as it is now (asked again), the app, the glyphOS it expects.
+setStatusSource(async () => {
+  await refreshInfo().catch(() => {});
+  const arm = (side: "L" | "R") => {
+    const i = info[side];
+    const connected = !!pair.arms[side]?.connected;
+    return i && connected
+      ? { connected, version: i.version, battery: i.battery === 255 ? undefined : i.battery, touchErr: i.touch, panelOk: i.panel === 0x4010, safe: i.safe }
+      : { connected };
+  };
+  return { connected: pair.ready, arms: { L: arm("L"), R: arm("R") }, app: __APP_VERSION__, os: __OS_VERSION__ };
+});
 
 async function refreshInfo(): Promise<void> {
   for (const arm of Object.values(pair.arms) as Arm[]) {
@@ -217,8 +233,7 @@ function render(): void {
   $<HTMLButtonElement>("#connect").className = `${pair.ready ? "ghost" : "primary"} wide`;
 
   // The apps: the Dashboard (the glasses' Home) first.
-  // Juno is no tab on the glasses (it is over everything there): its page here, to write to it.
-  const apps = [{ name: "Dashboard", tab: 0 }, { name: "Juno", tab: -1 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
+  const apps = [{ name: "Dashboard", tab: 0 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
   $("#apps").innerHTML = apps.map(a =>
     `<button class="tile ${pair.ready && glasses.currentTab === a.tab ? "open" : ""}" data-tab="${a.tab}" data-name="${a.name}">${icon(a.name)}<span>${a.name}</span></button>`).join("");
   for (const b of document.querySelectorAll<HTMLButtonElement>("#apps .tile")) {
@@ -235,7 +250,7 @@ function render(): void {
     ...(["L", "R"] as const).flatMap(side => {
       const i = info[side];
       const name = side === "L" ? "Left temple" : "Right temple";
-      return i ? [row(name, `glyphOS ${i.version} · ${i.battery === 255 ? "–" : i.battery + "%"} · panel ${i.panel === 0x4010 ? "ok" : "0x" + i.panel.toString(16)}`)]
+      return i ? [row(name, `glyphOS ${i.version} · ${i.battery === 255 ? "–" : i.battery + "%"} · panel ${i.panel === 0x4010 ? "ok" : "0x" + i.panel.toString(16)} · touch ${i.touch ? `err ${i.touch}` : `ok (${i.touches})`}`)]
         : [row(name, pair.arms[side]?.connected ? "connected" : "not connected")];
     }),
   ].join("")}</dl>`;
@@ -987,6 +1002,13 @@ async function setup(): Promise<void> {
     // Juno answers here, and on the glasses when they are connected.
     assistantLink.ask?.(text);
   };
+
+  // Translate and Transcribe: the language they hear (automatic: the surest among a few).
+  for (const app of ["translate", "transcribe"] as const) {
+    const sel = $<HTMLSelectElement>(`#hear-${app}`);
+    sel.value = config().ai.hearFor?.[app] || "auto";
+    sel.onchange = () => saveSettings({ ai: { ...config().ai, hearFor: { ...(config().ai.hearFor ?? {}), [app]: sel.value } } });
+  }
 
   // The timer: any length, from here or from the assistant.
   const TIMER_PICKS = [1, 3, 5, 10, 15, 25, 30, 45, 60];

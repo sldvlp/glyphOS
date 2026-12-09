@@ -3,12 +3,14 @@
 **An open operating system for Even Realities G1 smart glasses, where motion runs on the glasses themselves.**
 
 <p align="center"><img src="docs/splash.gif" width="100%" alt="glyphOS boot splash, rendered by the core exactly as the glasses draw it"></p>
-<p align="center"><img src="docs/media/glyphos-tour.gif" width="100%" alt="glyphOS: the Dashboard, Status, the Stocks page; a tap opens Stocks (the list, five days drawn, the company); Juno, held on the right bar, listens, thinks and answers over the app"></p>
-<p align="center"><sub>The lenses as the glasses draw them (the shell and the apps, run by the same code: <code>companion/lens</code>): the pages, Stocks, and <b>Juno</b> answering over the app. Also as <a href="docs/media/glyphos-tour.mp4">MP4</a>.</sub></p>
+<p align="center"><img src="docs/media/glyphos-tour.gif" width="100%" alt="glyphOS 0.37 in English: the Dashboard, Status, the Stocks page; a tap opens Stocks (the list, five days drawn, the company); Juno, held on the right bar, listens, thinks and answers over the app"></p>
+<p align="center"><sub><b>glyphOS 0.37, in English</b>: the Dashboard, Status, the Stocks page; a tap opens Stocks (the list, five days drawn, the company); <b>Juno</b>, the right bar held, listens and answers over the app. The lenses as the glasses draw them (the shell's own code, <code>companion/lens</code>). <a href="docs/media/glyphos-tour.mp4">MP4</a> · <a href="docs/media/glyphos-tour-it.gif">in Italian</a> (<a href="docs/media/glyphos-tour-it.mp4">MP4</a>)</sub></p>
+<p align="center"><img src="docs/media/glyphos-update.gif" width="100%" alt="Updating to glyphOS 0.37 over Bluetooth: GLYPHOS v0.37.0, one bar for both arms, each arm's percentage, then restarting"></p>
+<p align="center"><sub><b>Updating to 0.37 over Bluetooth</b> (<code>scripts/ota.sh flash</code>): both arms at once, the same screen on both lenses, the version coming in, one bar, each arm's progress, then both restart. <a href="docs/media/glyphos-update.mp4">MP4</a></sub></p>
 
 glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the application core written from scratch, the network core (Bluetooth controller and the radio link between the two arms) taken from the reconstructed G1 firmware so that it stays compatible with what is on the glasses. Its heart is the same idea as [Glyph CFW](https://github.com/gabrielevierti/glyph/blob/main/docs/CFW.md): a screen is a **display list**, a list of drawing calls whose coordinates can be small programs of time. The glasses keep the list and redraw it themselves, frame by frame, for as long as anything in it moves. A slide, a scroll, a bar filling up: sent once, played on the lens, at up to 60 frames a second.
 
-> **Status: early, personal, running on real G1 glasses.** It also runs in the [Renode G1 simulator](https://github.com/JohnRThomas/Even-G1-Simulator), which emulates the G1's chips. Flashing it replaces Even's firmware: the Even app stops working with the glasses, and a bad image can brick an arm. Read [Real glasses](#real-glasses) first.
+> **Status: personal, and working on real G1 glasses.** I wear it on my own G1 and test every release there: the pages, the apps, Juno, the Navigator, notifications, both lenses in step, updates over Bluetooth. It also runs in the [Renode G1 simulator](https://github.com/JohnRThomas/Even-G1-Simulator), which emulates the G1's chips. Flashing it replaces Even's firmware: the Even app stops working with the glasses, and a bad image can brick an arm. Read [Real glasses](#real-glasses) first.
 
 ## What it does
 
@@ -38,15 +40,15 @@ Each touch bar has four gestures: **tap**, **double tap**, **long press** (half 
 | **Tap, right bar** | Dashboard: the next page · Status: the next quick setting · an app's page: **open the app** | the app's |
 | **Double tap, right bar** | Dashboard, an app's page: the page before · Status: open the quick setting | the app's |
 | **Long press, right bar** | **Juno**, listening while held | **Juno**, over the app |
-| **Long press, left bar** | the Dashboard | back to the app's page |
+| **Long press, left bar** | the Dashboard; on the Dashboard: **Juno** | back to the app's page |
 
-With Juno's panel on show, a tap is Juno's: the next page of a long answer (or away), a double tap sends it away; it also goes by itself once read. A long press let go at once leaves Juno listening hands-free, until a pause or a tap.
+Juno also has its own app among the others (a tap: talk; the conversation stays on show). With Juno's panel on show, a tap is Juno's: the next page of a long answer (or away), a double tap sends it away; it also goes by itself once read. A long press let go at once leaves Juno listening hands-free, until a pause or a tap.
 
 Look up: the screen comes on (from the angle you set in Status → Head-up); look down: it goes off. The pages slide like the Dashboard's in every app too: a new page comes in from one side as the old one goes out the other.
 
 ## Juno
 
-Juno is not an app among the others: it is part of glyphOS, on the glasses over whatever is on show, on the phone as its own page (write to it, read the conversation, open a drafted mail). It is deterministic where it can be: what glyphOS knows how to do is done by the words, at once, in the language of the settings, and never invented; a model (the phone's own, one at home through Ollama, or ChatGPT, Claude, DeepSeek) answers the rest, with the web, and can use the same skills as tools. It cannot be talked into another language or another role.
+Juno is not an app among the others: it is part of glyphOS, on the glasses over whatever is on show, on the phone as its own page (write to it, read the conversation, open a drafted mail). It is deterministic where it can be: what glyphOS knows how to do is done by the words, at once, in the language of the settings, and never invented; a model (the phone's own, one at home through Ollama, or ChatGPT, Claude, DeepSeek) answers the rest, with the web, and can use the same skills as tools. It cannot be talked into another language or another role. In Italian it is formal (it addresses you as *Lei*). A small model that writes a tool call as text instead of making it gets it made for it, and is asked again with the result.
 
 | Say (any of the six languages) | Juno does |
 |---|---|
@@ -60,6 +62,8 @@ Juno is not an app among the others: it is part of glyphOS, on the glasses over 
 | "quanto vale Nvidia", "parlami dell'azienda Ferrari" | price, change, day and year range, and who the company is |
 | "aggiungi il Post alle notizie", "togli BBC dalle notizie", "notizie su Formula 1" | the News app's feeds (a paper, an address, or a topic); headlines on anything |
 | "metti il grafico di Nvidia nella home", "togli il calendario dalla home", "in basso metti la borsa e le notizie" | the Dashboard's widgets and its bottom strip |
+| "funziona tutto?", "ci sono problemi?" | checks the glasses and the app: each arm connected, its version against the app's, batteries, touch bars, displays, what listens and what answers; says what is wrong and how to fix it |
+| "test", "mi sente?" | says it works, and asks what to test |
 | "cerca su internet …", anything else | the web, a model |
 
 The code: [`runtime/src/juno.ts`](runtime/src/juno.ts) (listening, the panel, the conversation), [`runtime/src/jarvis.ts`](runtime/src/jarvis.ts) (glyphOS's own commands, the guard on language and role), [`runtime/src/skills.ts`](runtime/src/skills.ts) (stocks, feeds, the Dashboard, companies, mail, the web), the panel itself in [`shell/system.c`](shell/system.c) (`juno_overlay`).
@@ -258,17 +262,28 @@ The first run sets up a Python venv in `work/` (smpclient, bleak). Each arm is c
 
 ## Roadmap
 
-1. ~~Boot splash, shell, display server, System page~~ ✓
-2. ~~Own firmware: board, display, touch bar, IMU, Bluetooth, updates~~ ✓
-3. ~~Both lenses together~~ ✓: the master leads over the ESB link and starts every change a moment ahead, the slave at the same instant.
-4. ~~OTA updater~~ ✓ (`scripts/ota.sh`, both arms at once)
+glyphOS is at a good point: it is what my G1 runs, every day.
+
+**Done**
+
+1. ~~Boot splash, shell, display server, Status~~ ✓
+2. ~~Own firmware: board, display, touch bars, IMU, microphone, Bluetooth, the iPhone's time and notifications~~ ✓
+3. ~~Both lenses as one~~ ✓: the right arm leads over the arms' link and starts every change a moment ahead; pages, app frames, brightness and Juno's panel at the same instant.
+4. ~~Updates over Bluetooth~~ ✓ (`scripts/ota.sh flash`: both arms at once, one screen on both lenses)
 5. ~~Apps as pages: link v2, the runtime on a computer and on the phone~~ ✓
-6. ~~iPhone app: the host on the phone, the same apps~~ ✓ (and Android)
-7. ~~Voice: the microphone, the assistant, translation~~ ✓
-8. ~~Juno: the assistant over everything, running glyphOS (apps, stocks, feeds, the Dashboard, mail)~~ ✓
-9. **App SDK**: a package for apps, permissions, settings kept in flash.
-10. **Power**: the PMIC watchdog, charging status.
-11. **3D**: stereo depth.
+6. ~~The phone app (iPhone and Android): the host on the phone, the Dashboard's layout, each app's settings~~ ✓
+7. ~~Voice: the microphone, speech in six languages, translation, transcription~~ ✓
+8. ~~Juno: the assistant over everything, running glyphOS (apps, stocks, feeds, the Dashboard, mail, a health check)~~ ✓
+9. ~~The apps: Navigator with saved places, Weather, News, Stocks, Notes, Notifications, Timer, Translate, Transcribe~~ ✓
+10. ~~Six languages everywhere~~ ✓
+
+**Next**
+
+11. **Pages cached on the glasses**: the app pages' slides played from pictures kept on the glasses, lighter still.
+12. **Juno, more**: calendar and reminders by the words, replies to notifications, a memory of what you asked.
+13. **Power**: the PMIC watchdog, charging status on the lenses, a longer day on a charge.
+14. **App SDK**: a package for apps, permissions, settings kept in flash.
+15. **3D**: stereo depth.
 
 ## Credits
 

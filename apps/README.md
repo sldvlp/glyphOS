@@ -18,6 +18,7 @@ the runtime reloads the app on the glasses at once.
 
 | App | What it shows |
 |---|---|
+| `juno` | Juno as an app: tap to talk, the conversation on show (Juno itself is `runtime/src/juno.ts`) |
 | `navigator` | Turn by turn from the phone's GPS, a head-up map that zooms with the speed, saved places |
 | `news` | Your feeds' headlines, translated; double tap opens the article |
 | `stocks` | Your watchlist; double tap: five days drawn, then the company (ranges, volume, who it is) |

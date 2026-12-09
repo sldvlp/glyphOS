@@ -118,6 +118,7 @@ static const char *const words[][LANG_COUNT] = {
 	{"LISTENING", "TI ASCOLTO", "TE ESCUCHO", "J'ECOUTE", "ICH HORE", "A OUVIR"},
 	{"THINKING", "CI PENSO", "PENSANDO", "JE REFLECHIS", "ICH DENKE", "A PENSAR"},
 	{"ERROR", "ERRORE", "ERROR", "ERREUR", "FEHLER", "ERRO"},
+	{"Tap and speak, or hold the right bar anywhere", "Tocca e parla, o tieni la barra destra ovunque", "Toca y habla, o manten la barra derecha", "Touche et parle, ou maintiens la barre droite", "Tippen und sprechen, oder rechte Leiste halten", "Toca e fala, ou segura a barra direita"},
 	{"Hold the right bar: Juno", "Tieni la barra destra: Juno", "Manten la barra derecha: Juno", "Maintiens la barre droite : Juno", "Rechte Leiste halten: Juno", "Segura a barra direita: Juno"},
 	{"UPDATING", "AGGIORNAMENTO", "ACTUALIZANDO", "MISE A JOUR", "UPDATE", "A ATUALIZAR"},
 	{"RESTARTING", "RIAVVIO", "REINICIANDO", "REDEMARRAGE", "NEUSTART", "A REINICIAR"},

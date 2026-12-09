@@ -16,6 +16,7 @@ import notes from "../../apps/notes/app.ts";
 import notifications from "../../apps/notifications/app.ts";
 import timer from "../../apps/timer/app.ts";
 import transcribe from "../../apps/transcribe/app.ts";
+import juno from "../../apps/juno/app.ts";
 import translate from "../../apps/translate/app.ts";
 import weather from "../../apps/weather/app.ts";
 
@@ -23,6 +24,7 @@ const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>("Backg
 
 /** The apps that run on a phone (the others need a computer: `desktop: true`). */
 const APPS: { dir: string; app: App }[] = [
+  { dir: "juno", app: juno },
   { dir: "navigator", app: navigator },
   { dir: "translate", app: translate },
   { dir: "transcribe", app: transcribe },
@@ -165,8 +167,12 @@ function heard(code: string): void {
   recent = [code, ...recent.filter(c => c !== code)].slice(0, 3);
 }
 function likelyLocales(): string[] {
-  const codes = [...recent, config().ai.translateTo, navigator.language.slice(0, 2), "en"];
-  return [...new Set(codes.map(c => LOCALE[c] ?? (c.includes("-") ? c : `${c}-${c.toUpperCase()}`)))].slice(0, 3);
+  // The last heard first (a conversation stays in its language), then the user's, then the others
+  // it may hear (settings): French heard is no longer read as English.
+  const me = config().ai.me || navigator.language.slice(0, 2);
+  const among = config().ai.hearAmong ?? ["en", "fr", "es", "de"];
+  const codes = [...recent, me, ...among, config().ai.translateTo];
+  return [...new Set(codes.map(c => LOCALE[c] ?? (c.includes("-") ? c : `${c}-${c.toUpperCase()}`)))].slice(0, 5);
 }
 
 export async function loadSettings(): Promise<void> {

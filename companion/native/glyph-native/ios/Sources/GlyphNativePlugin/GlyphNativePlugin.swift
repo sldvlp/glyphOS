@@ -146,26 +146,46 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             Task {
                 // Every candidate language at once (not one after the other: the words come sooner).
-                var best: (text: String, language: String, confidence: Float)? = nil
+                // Several ("auto"): one quick try each (the phone's model, else Apple's servers), the
+                // surest kept, the first (the likeliest: the last heard, the user's own) a little
+                // favoured; if that one heard nothing, every way for it before giving up on it.
+                let list = candidates.isEmpty ? ["en-US"] : candidates
+                let quick = list.count > 1
+                var found: [(text: String, language: String, confidence: Float, index: Int)] = []
                 var why: [String] = []
-                await withTaskGroup(of: (String, String, Float, String)?.self) { group in
-                    for locale in candidates.isEmpty ? ["en-US"] : candidates {
+                await withTaskGroup(of: (String, String, Float, String, Int).self) { group in
+                    for (i, locale) in list.enumerated() {
                         group.addTask {
-                            let (text, conf, failures) = await Self.recognizeAny(url: url, locale: locale)
-                            return (text, locale, conf, failures)
+                            let (text, conf, failures) = quick
+                                ? await Self.recognizeQuick(url: url, locale: locale)
+                                : await Self.recognizeAny(url: url, locale: locale)
+                            return (text, locale, conf, failures, i)
                         }
                     }
                     for await r in group {
-                        guard let r = r else { continue }
                         if r.0.isEmpty { if !r.3.isEmpty { why.append(r.3) }; continue }
-                        if best == nil || r.2 > best!.confidence { best = (r.0, r.1, r.2) }
+                        found.append((r.0, r.1, r.2, r.4))
                     }
                 }
+                if quick, !found.contains(where: { $0.index == 0 }) {
+                    let (text, conf, failures) = await Self.recognizeAny(url: url, locale: list[0])
+                    if !text.isEmpty { found.append((text, list[0], conf, 0)) } else if !failures.isEmpty { why.append(failures) }
+                }
+                let best = found.max { ($0.confidence + ($0.index == 0 ? 0.08 : 0)) < ($1.confidence + ($1.index == 0 ? 0.08 : 0)) }
                 try? FileManager.default.removeItem(at: url)
                 var out: [String: Any] = ["text": best?.text ?? "", "language": best.map { String($0.language.prefix(2)) } ?? ""]
                 if best == nil, !why.isEmpty { out["error"] = why.joined(separator: "; ") }
                 call.resolve(out)
             }
+        }
+    }
+
+    /// One language, one try: the phone's own model when it has the language, Apple's servers otherwise.
+    private static func recognizeQuick(url: URL, locale: String) async -> (String, Float, String) {
+        let onDevice = SFSpeechRecognizer(locale: Locale(identifier: locale))?.supportsOnDeviceRecognition ?? false
+        switch await recognize(url: url, locale: locale, onDevice: onDevice, plain: false) {
+        case .success(let r): return (r.text, r.confidence, "")
+        case .failure(let e): return ("", 0, e.text)
         }
     }
 

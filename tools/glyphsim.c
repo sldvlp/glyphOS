@@ -673,6 +673,29 @@ static int check_home(void)
 	press(3300);
 	EXPECT("right bar held on the Dashboard: Juno listened, the Dashboard stayed", g->v.tab == 0 && g->v.page == 0 &&
 	       !g->juno_hold);
+	/* The left bar held on the Dashboard: Juno too (nowhere to go back to); let go, done. */
+	act(GESTURE_LONG_PRESS, SLAVE);
+	EXPECT("left hold on the Dashboard: Juno listens", g->juno_hold && g->v.tab == 0);
+	act(GESTURE_RELEASE, MASTER);
+	EXPECT("the right bar let go: still listening (the left holds)", g->juno_hold);
+	act(GESTURE_RELEASE, SLAVE);
+	EXPECT("the left let go: done", !g->juno_hold && !g->holding);
+	/* A let-go lost: the next tap ends the listening, nothing stuck. */
+	act(GESTURE_LONG_PRESS, MASTER);
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("a tap after a lost let-go: not listening any more", !g->juno_hold && !g->holding);
+	/* An app put on show from the phone: the left bar held leaves it. */
+	static const uint8_t select[] = {0x04, 2, 0};
+	gsys_host_message(g, select, sizeof select, now_ms());
+	gsys_host_message(l, select, sizeof select, now_ms());
+	EXPECT("opened from the phone: the app", g->v.tab == 2);
+	act(GESTURE_LONG_PRESS, SLAVE);
+	act(GESTURE_HOME, SLAVE);
+	act(GESTURE_RELEASE, SLAVE);
+	EXPECT("left held: out of it, to its page", g->v.tab == 0 && g->v.page == 3);
+	act(GESTURE_LONG_PRESS, SLAVE);
+	act(GESTURE_RELEASE, SLAVE);
+	EXPECT("left held again: the Dashboard", g->v.tab == 0 && g->v.page == 0);
 	return bad ? 1 : 0;
 }
 

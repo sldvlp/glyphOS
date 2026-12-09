@@ -1,6 +1,6 @@
 {
   "name": "glyphos-companion",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "private": true,
   "description": "glyphOS on the phone (iPhone, Android) and on Apple-silicon Macs: the glasses' apps, dashboard and settings, over Bluetooth.",
   "type": "module",

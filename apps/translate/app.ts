@@ -4,7 +4,7 @@
 // both ways. It listens as soon as it opens: what is said above, in its language; below, the
 // translation. Tap: pause / listen. Hold: listen while you hold. (The left bar held 3 s: back to its page.)
 import type { App, UI } from "../../runtime/src/api.ts";
-import { languageName, missing, transcribe, translate } from "../../runtime/src/ai.ts";
+import { languageName, missing, transcribe, translate, hearing } from "../../runtime/src/ai.ts";
 import { Segmenter, whenQuiet } from "../../runtime/src/audio.ts";
 import { config } from "../../runtime/src/config.ts";
 
@@ -23,7 +23,7 @@ const segmenter = new Segmenter(async speech => {
   busy++;
   if (view) draw(view);
   try {
-    const heard = await transcribe(speech);
+    const heard = await transcribe(speech, hearing("translate"));
     if (heard.text) {
       const { translateTo } = config().ai;
       const other = theirs || (translateTo === "en" ? "it" : "en");

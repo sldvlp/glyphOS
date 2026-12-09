@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.37.0 + companion 0.31.0 (2026-12-09)
+
+- Juno is also an app again on the glasses (a tap: talk; the conversation stays on show; the panel
+  keeps away while it is open), and the left bar held on the Dashboard calls it too.
+- Juno, in Italian, uses "Lei". "test" → "Sì, funziono! Che test vuole fare…". "Funziona tutto?",
+  "ci sono problemi?": a check of the glasses and the app (each arm, its version against the app's,
+  batteries, touch bars, displays, speech and the model), what is wrong and how to fix it.
+- A tool call a small model writes as text ("web_search {"query": …}") is made, and the model
+  asked again with the result; never shown as the answer.
+- Translate and Transcribe: what they hear, set in their page (a language, or automatic); automatic
+  chooses among Italian, English, French, Spanish and German (French was heard as English). On the
+  iPhone one quick try per language, the likeliest favoured, every way for it if it heard nothing.
+- Status: the quick setting lit on both lenses alike (the right one kept the last one chosen).
+- Leaving an app put on show from the phone: the left bar held, always; a let-go lost on the way
+  no longer leaves Juno listening (the next tap ends it).
+- The touch bar, not there at boot, is asked again every 15 s; the phone shows each arm's touch bar
+  (Settings → Glasses).
+- Lighter app pages (the tile only outlined); the Dashboard's strip without the English "NEXT".
+- README: the OS in English and in Italian, the update to 0.37, "working on my G1", the roadmap.
+
 ## 0.36.0 + companion 0.30.0 (2026-12-09)
 
 - **Juno**, glyphOS's assistant, is no longer an app: the right bar held anywhere (the Dashboard,

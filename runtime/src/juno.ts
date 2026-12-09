@@ -53,6 +53,28 @@ function toolsFor(question: string, all: Tool[]): Tool[] {
   return all.filter(t => want.has(t.name));
 }
 
+/** A tool call written as text: `name {json}`, `{"name": …, "arguments": …}`, or in <tool_call> tags. */
+export function textToolCall(text: string, tools: Tool[]): { tool: Tool; args: Record<string, any> } | null {
+  const t = text.replace(/<\/?tool_call>/g, "").trim();
+  const byName = /^`*([a-z_]+)`*\s*[:(]?\s*(\{[\s\S]*\})\s*\)?\s*$/i.exec(t);
+  try {
+    if (byName) {
+      const tool = tools.find(x => x.name === byName[1]);
+      if (tool) return { tool, args: JSON.parse(byName[2]) };
+    }
+    const json = /\{[\s\S]*\}/.exec(t)?.[0];
+    if (json && /"name"\s*:/.test(json)) {
+      const j = JSON.parse(json);
+      const tool = tools.find(x => x.name === (j.name ?? j.function?.name));
+      if (tool) {
+        const a = j.arguments ?? j.parameters ?? j.function?.arguments ?? {};
+        return { tool, args: typeof a === "string" ? JSON.parse(a) : a };
+      }
+    }
+  } catch { /* not a call after all */ }
+  return null;
+}
+
 class Juno {
   state: State = "idle";
   /** What it is doing, as the phone shows it ("Searching the web"). */
@@ -75,6 +97,21 @@ class Juno {
   private quietTimer: ReturnType<typeof setInterval> | null = null;
   private history: Turn[] = [];
   private asking = 0; // the newest question: an older answer coming late is not shown
+  /** The microphone kept on after the bar was let go (hands free): who turns it off. */
+  private mic: ((on: boolean) => void) | null = null;
+  /** The Juno app on show on the glasses: it draws Juno itself, the panel stays away. */
+  appOnShow = false;
+  /** The last question and its answer (the Juno app shows them). */
+  question = "";
+  reply = "";
+  private changed = new Set<() => void>();
+  /** Told whenever what Juno shows changes (the Juno app redraws). */
+  onChange(fn: () => void): () => void { this.changed.add(fn); return () => this.changed.delete(fn); }
+  /** The voice now, 0-1 (the app's bars). */
+  get level(): number { return this.voice; }
+  /** The answer's lines, as the panel pages them. */
+  get answerPages(): string[][] { return this.pages; }
+  get pageOnShow(): number { return this.page; }
 
   constructor() {
     // Typed on the phone: answered as if said.
@@ -101,12 +138,7 @@ class Juno {
       if (this.state !== "listening") return;
       if (Date.now() - this.heldAt < 700) {
         // Let go at once: it keeps listening, hands free, until a tap or a pause after speaking.
-        this.handsFree = true;
-        g.send(Uint8Array.of(L2.MIC, 1));
-        this.quietTimer = setInterval(() => {
-          const now = Date.now();
-          if ((this.spoke && now - this.loudAt > 1400) || now - this.heldAt > 20_000) this.finish();
-        }, 200);
+        this.freeHands(on => g.send(Uint8Array.of(L2.MIC, on ? 1 : 0)));
       } else this.finish();
     } else if (code === 8) {
       if (this.state === "listening" && this.handsFree) this.finish();
@@ -116,6 +148,50 @@ class Juno {
       if (this.state === "listening" && this.handsFree) { this.stopListening(); this.hide(); }
       else if (this.state !== "thinking" && this.state !== "sending") this.hide();
     }
+  }
+
+  /** Listening with no bar held (the Juno app's tap): until a pause after speaking, or a tap. */
+  listen(mic: (on: boolean) => void, g?: JunoGlasses): void {
+    if (g) this.from = g;
+    this.stopTimers();
+    this.parts = [];
+    this.voice = 0;
+    this.sentVoice = -1;
+    this.spoke = false;
+    this.heldAt = Date.now();
+    this.state = "listening";
+    this.freeHands(mic);
+    this.show();
+  }
+
+  /** Done listening, now (a tap): what was said, to be answered. */
+  send(): void { if (this.state === "listening") this.finish(); }
+
+  /** Stopped listening, nothing sent (a double tap). */
+  cancel(): void {
+    if (this.state !== "listening") return;
+    this.stopListening();
+    this.state = this.reply ? "answer" : "idle";
+    this.show();
+  }
+
+  /** The next page of the answer: false when there is none. */
+  nextPage(): boolean {
+    if (this.state !== "answer" || this.page + 1 >= this.pages.length) return false;
+    this.page++;
+    this.show();
+    this.hideLater();
+    return true;
+  }
+
+  private freeHands(mic: (on: boolean) => void): void {
+    this.handsFree = true;
+    this.mic = mic;
+    mic(true);
+    this.quietTimer = setInterval(() => {
+      const now = Date.now();
+      if ((this.spoke && now - this.loudAt > 1400) || now - this.heldAt > 20_000) this.finish();
+    }, 200);
   }
 
   /** The microphone, while it listens (L2_AUDIO). */
@@ -142,7 +218,8 @@ class Juno {
   private stopListening(): void {
     if (this.quietTimer) clearInterval(this.quietTimer);
     this.quietTimer = null;
-    if (this.handsFree) this.from?.send(Uint8Array.of(L2.MIC, 0));
+    if (this.handsFree) this.mic?.(false);
+    this.mic = null;
     this.handsFree = false;
   }
 
@@ -210,7 +287,16 @@ class Juno {
         const open = (name: string) => { toOpen = name; };
         const tools = toolsFor(question, [...assistantTools(apps, open), ...skillTools(l)]);
         const progress = (tool: string) => { this.doing = tool; };
-        answer = cleanAnswer(await chat(systemPrompt(l, new Date(), tools.length > 0), turns, tools, progress));
+        const raw = await chat(systemPrompt(l, new Date(), tools.length > 0), turns, tools, progress);
+        // A small model that writes the tool call as text ("web_search {"query": ...}") instead of
+        // calling it: called here, and the model asked again with what it returned.
+        const asked = textToolCall(raw, tools);
+        if (asked) {
+          this.doing = asked.tool.name;
+          const result = await asked.tool.run(asked.args).catch(e => `Error: ${(e as Error).message}`);
+          const facts: Turn = { role: "user", content: `${userTurn(question, l)}\n\n${String(result).slice(0, 3000)}` };
+          answer = cleanAnswer(await chat(systemPrompt(l, new Date(), false), [...this.history.slice(-6), facts]));
+        } else answer = cleanAnswer(raw);
         // Nothing worth showing (a scrap of a tool call): once more, without tools.
         if (!answer) answer = cleanAnswer(await chat(systemPrompt(l, new Date(), false), turns));
         // About something else (the weather to "why is the sky blue"): not shown.
@@ -225,6 +311,8 @@ class Juno {
         link = drafted.link ?? undefined;
       }
       if (mine !== this.asking) return;
+      this.question = question;
+      this.reply = answer;
       this.history.push({ role: "user", content: question }, { role: "assistant", content: answer });
       this.history = this.history.slice(-12);
       this.answer(answer);
@@ -265,6 +353,7 @@ class Juno {
   /** Away after a while: long enough to read the page; the next page comes by itself. */
   private hideLater(ms?: number): void {
     if (this.hideTimer) clearTimeout(this.hideTimer);
+    if (this.appOnShow) return; // in the Juno app the answer stays
     const chars = (this.pages[this.page] ?? []).join(" ").length;
     this.hideTimer = setTimeout(() => {
       if (this.state === "answer" && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(); }
@@ -276,6 +365,14 @@ class Juno {
     if (this.hideTimer) clearTimeout(this.hideTimer);
     this.hideTimer = null;
     this.stopListening();
+  }
+
+  private panelGone = true;
+
+  /** Its panel, gone from the lenses (the Juno app opened: it shows it all). */
+  quiet(): void {
+    this.panelGone = false;
+    this.show();
   }
 
   hide(): void {
@@ -292,12 +389,16 @@ class Juno {
 
   /** The panel on the lenses: its state, the voice, the page on show. */
   private show(): void {
-    const code = STATE_CODE[this.state];
+    for (const f of this.changed) { try { f(); } catch (e) { console.error(e); } }
+    // The Juno app on show draws it all: no panel over it.
+    const code = this.appOnShow ? 0 : STATE_CODE[this.state];
     const lines = code >= 3 ? (this.pages[this.page] ?? []) : [];
     const text = new TextEncoder().encode(lines.map(x => ascii(x).slice(0, 63)).join("\n"));
     const msg = new Uint8Array(5 + text.length);
     msg.set([L2.JUNO, code, Math.round(this.voice * 255), this.page, code >= 3 ? this.pages.length : 0]);
     msg.set(text, 5);
+    if (code === 0 && this.panelGone) return; // already gone: not again at every change
+    this.panelGone = code === 0;
     for (const g of this.target()) g.send(msg);
   }
 }

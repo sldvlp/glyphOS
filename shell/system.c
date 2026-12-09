@@ -103,6 +103,8 @@ static void use_shell(struct gsys *s)
 	shell_use(s->port.instance);
 	shell_set_dash(&s->dash);
 	shell_set_apps(s->apps, &s->names[0][0], GSYS_NAME_MAX + 1);
+	/* Status's quick setting, from the view (both lenses alike: the leader's was left as it was). */
+	shell_set_choice(s->v.tab == 0 && s->v.page == 1 && !s->v.switcher ? s->v.highlight : 0);
 	glyphos_list_buf = s->home_list;
 }
 
@@ -669,7 +671,7 @@ static void show_tab(struct gsys *s, int64_t now)
 }
 
 static void hold(struct gsys *s, bool on);
-static void juno_listen(struct gsys *s, bool on);
+static void juno_listen(struct gsys *s, bool on, bool left);
 static int juno_height(const struct gsys *s);
 static void go_back(struct gsys *s, int64_t now);
 
@@ -778,14 +780,16 @@ static void hold(struct gsys *s, bool on)
  * Juno, listening while the right bar is held (from anywhere: an app, a page, the Dashboard): the
  * microphone on, and the host told (6; 7 when let go). Juno answers over what is on show.
  */
-static void juno_listen(struct gsys *s, bool on)
+static void juno_listen(struct gsys *s, bool on, bool left)
 {
 	if (s->juno_hold == on) {
 		return;
 	}
 	s->juno_hold = on;
 	s->holding = on;
-	s->hold_left = false;
+	if (on) {
+		s->hold_left = left; /* the bar that holds: its letting go ends it */
+	}
 	if (s->port.listen) {
 		s->port.listen(s->port.user, on);
 	}
@@ -815,7 +819,7 @@ void gsys_assist(struct gsys *s, int64_t now)
 	if (!s->v.on) {
 		screen_on(s, now);
 	}
-	juno_listen(s, true);
+	juno_listen(s, true, false);
 }
 
 /*
@@ -914,8 +918,8 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 		s->home_block = false;
 		s->menu_let_go = true;
 		if (s->juno_hold) {
-			if (!left) {
-				juno_listen(s, false); /* Juno: what was said, to the host */
+			if (left == s->hold_left) {
+				juno_listen(s, false, left); /* Juno: what was said, to the host */
 			}
 			return;
 		}
@@ -952,6 +956,13 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 		return;
 	}
 	/*
+	 * Juno held to listen, and a tap or a new long press: the finger was lifted (its letting go was
+	 * lost on the way): that listening ends first, nothing stays stuck.
+	 */
+	if (s->juno_hold && g != GESTURE_RELEASE) {
+		juno_listen(s, false, s->hold_left);
+	}
+	/*
 	 * Juno on show (thinking, its answer, listening hands-free): a tap is Juno's (the next page of
 	 * the answer, or away), whatever is under it.
 	 */
@@ -962,12 +973,14 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 		return;
 	}
 	if (g == GESTURE_LONG_PRESS) {
-		if (!left) {
-			juno_listen(s, true); /* the right bar held, anywhere: Juno, until it is let go */
+		if (!left || (s->v.tab == 0 && s->v.page == 0)) {
+			/* The right bar held, anywhere; the left one on the Dashboard (nowhere to go back to):
+			 * Juno, listening until that bar is let go. */
+			juno_listen(s, true, left);
 		} else {
 			go_back(s, now); /* the left one: back (an app to its page, the pages to the Dashboard) */
-			s->home_block = true; /* held on to 3 s: not back again */
 		}
+		s->home_block = true; /* held on to 3 s: nothing more */
 		return;
 	}
 	if (s->v.tab == 0) {

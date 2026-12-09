@@ -49,10 +49,10 @@ Setting a reminder|Imposto un promemoria|Creando un recordatorio|Je cree un rapp
 Finding the way|Cerco la strada|Buscando la ruta|Je cherche l'itineraire|Suche den Weg|A procurar o caminho
 Looking at the weather|Guardo il meteo|Mirando el tiempo|Je regarde la meteo|Schaue nach dem Wetter|A ver o tempo
 Opening it|Lo apro|Abriendolo|J'ouvre|Offne es|A abrir
-Too short: hold the bar while you speak|Troppo breve: tieni la barra mentre parli|Muy corto: manten la barra mientras hablas|Trop court : maintiens la barre en parlant|Zu kurz: halte die Leiste, wahrend du sprichst|Muito curto: segura a barra enquanto falas
+Too short: hold the bar while you speak|Troppo breve: tenga premuta la barra mentre parla|Muy corto: manten la barra mientras hablas|Trop court : maintiens la barre en parlant|Zu kurz: halte die Leiste, wahrend du sprichst|Muito curto: segura a barra enquanto falas
 No sound from the glasses' microphone|Nessun suono dal microfono|Sin sonido del microfono|Aucun son du micro|Kein Ton vom Mikrofon|Sem som do microfone
 Speech not recognized|Voce non riconosciuta|Voz no reconocida|Voix non reconnue|Sprache nicht erkannt|Voz nao reconhecida
-I heard nothing: hold the bar and speak|Non ho sentito nulla: tieni la barra e parla|No oi nada: manten la barra y habla|Je n'ai rien entendu : maintiens la barre et parle|Nichts gehort: halte die Leiste und sprich|Nao ouvi nada: segura a barra e fala
+I heard nothing: hold the bar and speak|Non ho sentito nulla: tenga premuta la barra e parli|No oi nada: manten la barra y habla|Je n'ai rien entendu : maintiens la barre et parle|Nichts gehort: halte die Leiste und sprich|Nao ouvi nada: segura a barra e fala
 All clear|Niente di nuovo|Nada nuevo|Rien de nouveau|Nichts Neues|Nada de novo
 the phone's notifications come here as they arrive|le notifiche del telefono arrivano qui|las notificaciones del telefono llegan aqui|les notifications du telephone arrivent ici|die Mitteilungen des Telefons kommen hierher|as notificacoes do telefone chegam aqui
 No notes yet|Nessuna nota|Sin notas|Pas de notes|Keine Notizen|Sem notas
@@ -133,6 +133,8 @@ close|chiudi|cerrar|fermer|schliessen|fechar
 back|indietro|atras|retour|zuruck|voltar
 chart|grafico|grafico|graphique|Diagramm|grafico
 company|azienda|empresa|entreprise|Firma|empresa
+Tap and speak|Tocchi e parli|Toca y habla|Touche et parle|Tippen und sprechen|Toca e fala
+or hold the right bar, anywhere|o tenga premuta la barra destra, ovunque|o manten la barra derecha, donde sea|ou maintiens la barre droite, n'importe ou|oder halte die rechte Leiste, uberall|ou segura a barra direita, em qualquer lado
 list|lista|lista|liste|Liste|lista
 add them in the phone app, or ask Juno|aggiungili nell'app o chiedi a Juno|anadelos en la app o pideselo a Juno|ajoute-les dans l'app ou demande a Juno|fuge sie in der App hinzu oder frag Juno|adiciona-as na app ou pede ao Juno
 the feed is empty|il feed e vuoto|la fuente esta vacia|le flux est vide|der Feed ist leer|o feed esta vazio

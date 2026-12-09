@@ -40,6 +40,12 @@ export function missing(kind: "chat" | "speech"): string | null {
 /** error: why nothing was heard, when the recognizer failed (not when nothing was said). */
 export interface Transcript { text: string; language?: string; error?: string }
 
+/** The language an app hears (Translate, Transcribe): the one set for it, or undefined for any. */
+export function hearing(app: "translate" | "transcribe"): string | undefined {
+  const l = config().ai.hearFor?.[app];
+  return l && l !== "auto" ? l : undefined;
+}
+
 export async function transcribe(pcm: Int16Array, language?: string): Promise<Transcript> {
   const s = ai().speech;
   if (s.provider === "device") {

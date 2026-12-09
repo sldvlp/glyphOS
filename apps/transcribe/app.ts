@@ -3,7 +3,7 @@
 // Tap: start / stop listening. Hold: listen while you hold. (The left bar held 3 s: back to its page.)
 // The text is cut at each pause and sent to the speech service of the settings.
 import type { App, UI } from "../../runtime/src/api.ts";
-import { missing, transcribe } from "../../runtime/src/ai.ts";
+import { missing, transcribe, hearing } from "../../runtime/src/ai.ts";
 import { Segmenter, whenQuiet } from "../../runtime/src/audio.ts";
 
 const WIDTH = 560, LINES = 4;
@@ -20,7 +20,7 @@ const segmenter = new Segmenter(async speech => {
   busy++;
   if (view) draw(view);
   try {
-    const t = await transcribe(speech);
+    const t = await transcribe(speech, hearing("transcribe"));
     if (t.text) {
       for (const l of (view?.wrap(t.text, WIDTH) ?? [t.text])) lines.push({ text: l, lang: t.language });
       lines = lines.slice(-40);

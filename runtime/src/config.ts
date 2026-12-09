@@ -90,6 +90,13 @@ export interface AiConfig {
   search?: "duckduckgo";
   /** The assistant says its answers out loud too (the phone's or the computer's voice). */
   speak?: boolean;
+  /**
+   * What Translate and Transcribe hear: a language ("fr"), or unset / "auto" for any of `hearAmong`
+   * (the phone's recognizer needs a list to choose from; Whisper finds it by itself).
+   */
+  hearFor?: { translate?: string; transcribe?: string };
+  /** The languages "auto" chooses among (default: the user's, English, French, Spanish, German). */
+  hearAmong?: string[];
 }
 
 export const DEFAULT_CONFIG: Required<Config> = {

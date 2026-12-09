@@ -607,6 +607,22 @@ static void touch_irq(void)
 
 static struct gesture_state bar;
 
+/* The touch bar that did not answer at boot: asked again every 15 s, for a few minutes. */
+static struct k_work_delayable touch_retry;
+static int touch_tries;
+static void touch_retry_run(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	int err = touch_init(touch_irq);
+	touch_tries++;
+	if (!err) {
+		LOG_INF("touch bar: there on try %d", touch_tries + 1);
+		touch_err = 0;
+	} else if (touch_tries < 20) {
+		k_work_schedule(&touch_retry, K_SECONDS(15));
+	}
+}
+
 static void handle_touch(void)
 {
 	enum touch_event e = touch_read();
@@ -1094,7 +1110,10 @@ static void run(void *a, void *b, void *c)
 	k_msleep(5);
 	touch_err = touch_init(touch_irq);
 	if (touch_err) {
-		LOG_WRN("no touch bar: %d", touch_err);
+		/* Not there at boot (the controller still starting, the rail late): tried again, quietly. */
+		LOG_WRN("no touch bar: %d, trying again in a moment", touch_err);
+		k_work_init_delayable(&touch_retry, touch_retry_run);
+		k_work_schedule(&touch_retry, K_SECONDS(5));
 	}
 	imu_err = board_is_right() ? imu_init() : -ENOTSUP;
 	if (board_is_right() && imu_err) {
