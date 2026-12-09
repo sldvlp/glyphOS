@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.39.0 + companion 0.34.0 (2026-12-09)
+
+- Two pages on the glasses, the Dashboard and Status: the apps open by Juno ("apri il meteo",
+  "trascrivi", "aprimi il meteo di Roma per sabato") or from the phone; out of an app (the left bar
+  held), the Dashboard.
+- Juno draws its answers: ordered lists (never a row of commas), tables, bars, a line, rings with
+  their values (runtime/src/visual.ts). On the glasses the Juno app shows them (it comes on show
+  for an answer that has one), on the phone the chat and the memory. The weather's next days as a
+  table, the news and the notifications as lists, a company's five days as a line, the glasses'
+  batteries as rings, the problems found as a list, "come va la borsa?" as a table; a model's
+  numbered lines or Markdown table become a list or a table.
+- Juno's memory: every question and answer (and what it drew), with the time and tags, kept 30
+  days and then forgotten by itself; searchable on the phone (words, tags) and by Juno ("cosa le
+  avevo chiesto su Nvidia?").
+- Apps add what Juno can do (api.ts `juno`: what it does, how to ask, its own commands): "cosa sai
+  fare?" lists Juno's own and every app's; an app's `handle` answers before Juno (Stocks: "come va
+  la borsa"). A new app with `juno` extends Juno as soon as it is loaded.
+
+## 0.38.0 + companion 0.33.0 (2026-12-09)
+
+- One bar does it all: the left bar held does what the page is for (the Dashboard: Juno; an app's
+  page: the app; Status: the quick setting chosen); in an app, back. The app pages say "hold to
+  open". (A tap on the left bar turned to the next page, and holding went home: no app opened.)
+- Juno opens everything: "aprimi il meteo di Roma per sabato" opens Weather on that city and that
+  day (the Weather app keeps another city until it is opened again without one); "trascrivi",
+  "traduci", "settami un timer di 7 minuti", "portami a…".
+
+## companion 0.32.0 (2026-12-09; glasses unchanged, 0.37.0)
+
+- Juno does nothing that leaves the glasses without a yes: a mail is drafted and then asked
+  ("La apro in Mail?"), opened only on "sì". The model can no longer change anything by itself:
+  its tools only read (the web, a page, the weather, the notes, a company, the news); the
+  watchlist, the feeds, the Dashboard, a mail are Juno's own commands, said in words. A reminder,
+  an event, an app opened only when the words ask for exactly that.
+- Questions are answered from the web first: a search and the first two pages read, given to the
+  model as the facts (a small model on the phone rarely calls its tools). A place ("cosa fanno da
+  mangiare da AJY a Milano"): found on the phone's maps first, then its name searched (with "menu"
+  when the food is asked), then answered from what was read.
+- An Italian answer with names in it ("Da AJY Ramen a Milano…") is no longer taken for
+  Portuguese and dropped.
+
 ## 0.37.0 + companion 0.31.0 (2026-12-09)
 
 - Juno is also an app again on the glasses (a tap: talk; the conversation stays on show; the panel

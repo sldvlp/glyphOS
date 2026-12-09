@@ -144,6 +144,27 @@ function info(s: ReturnType<UI["screen"]>, ui: UI, q: Quote, sym: string): void 
 
 export default {
   name: "Stocks",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["Your watchlist as a table; a company's price, ranges and chart, and who it is", "Adds and removes stocks"], "it": ["I suoi titoli in tabella; prezzo, andamento, grafico e chi è un'azienda", "Aggiunge e toglie titoli"]},
+    say: {"en": ["how are my stocks doing", "how much is Nvidia worth", "add Apple to stocks"], "it": ["come va la borsa", "quanto vale Nvidia", "aggiungi Apple alla borsa"]},
+    // "Come va la borsa?", "i miei titoli": the watchlist as a table (price, today).
+    async handle(question, lang) {
+      const q = question.toLowerCase();
+      if (!/\b(come (va|sta andando|vanno|stanno andando) (la borsa|il mercato|i (miei )?titoli|le (mie )?azioni|il (mio )?portafoglio)|(i miei|miei) titoli|il mio portafoglio|la mia watchlist|how (are|is) (my )?(stocks|portfolio|watchlist|the market)|my (stocks|portfolio|watchlist))\b/.test(q)) return null;
+      const syms = list();
+      const it = lang === "it";
+      if (!syms.length) return { answer: it ? "Non segue ancora nessun titolo: dica «aggiungi Apple alla borsa»." : "You follow no stocks yet: say \"add Apple to stocks\"." };
+      const got = await Promise.all(syms.map(s => quote(s).catch(() => null)));
+      const rows = syms.map((s, i) => { const v = got[i]; return [shortName(s), v ? money(v) : "—", v ? pct(v.change) : "—"]; });
+      const up = got.filter(v => v && v.change >= 0).length;
+      return {
+        answer: it ? `${up} su ${syms.length} in rialzo oggi.` : `${up} of ${syms.length} up today.`,
+        visual: { kind: "table", columns: it ? ["Titolo", "Prezzo", "Oggi"] : ["Stock", "Price", "Today"], rows },
+        tags: ["borsa"],
+      };
+    },
+  },
   async start(ui) {
     view = ui;
     page = "list";

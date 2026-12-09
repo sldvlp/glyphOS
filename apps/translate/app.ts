@@ -78,6 +78,11 @@ function listen(ui: UI, yes: boolean): void {
 
 export default {
   name: "Translate",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["Translates what is said around you, in front of your eyes"], "it": ["Traduce quello che dicono intorno a lei, davanti agli occhi"]},
+    say: {"en": ["translate"], "it": ["traduci"]},
+  },
   talks: true,
   start(ui) {
     view = ui;

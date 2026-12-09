@@ -72,6 +72,11 @@ let pending: ReturnType<typeof setTimeout> | null = null;
 
 export default {
   name: "Notes",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["Writes and reads your notes, lists them"], "it": ["Scrive e legge le sue note, le elenca"]},
+    say: {"en": ["take a note that…", "read me my note about shopping"], "it": ["prendi nota che…", "leggimi la nota sulla spesa"]},
+  },
   async start(ui) {
     view = ui;
     notes = await loadNotes();

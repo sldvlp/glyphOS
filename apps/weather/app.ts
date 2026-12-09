@@ -14,9 +14,12 @@ let turn: -1 | 0 | 1 = 0; // the next draw is a new page: it slides in (ui.scree
 const page_ = (ui: UI) => { const t = turn; turn = 0; return ui.screen(t); };
 
 const pages = () => 1 + Math.ceil((data?.days.length ?? 0) / 4);
+/** Another city, asked of Juno ("aprimi il meteo di Roma"): until the app is opened again without one. */
+let elsewhere: { place: string; latitude: number; longitude: number } | null = null;
+const where = () => elsewhere ?? config().weather;
 
 function draw(ui: UI) {
-  const place = config().weather.place;
+  const place = where().place;
   const s = page_(ui).header("Weather", data ? `${page + 1} / ${pages()}` : "");
   if (!data) {
     s.text(place, 40, 50, { level: 9 });
@@ -68,7 +71,7 @@ function draw(ui: UI) {
 
 async function refresh(ui: UI) {
   try {
-    const { latitude, longitude } = config().weather;
+    const { latitude, longitude } = where();
     data = await forecast(latitude, longitude, 16);
     error = "";
   } catch (e) {
@@ -79,10 +82,18 @@ async function refresh(ui: UI) {
 
 export default {
   name: "Weather",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["The weather now and for 16 days, in any city, as a table", "Opens on a city and a day"], "it": ["Il meteo di adesso e dei prossimi 16 giorni, in qualsiasi città, in tabella", "Si apre su una città e un giorno"]},
+    say: {"en": ["what's the weather in Rome tomorrow", "open the weather in Turin for Saturday"], "it": ["che tempo fa a Roma domani", "aprimi il meteo di Torino per sabato"]},
+  },
   async start(ui) {
     // Opened by the assistant: "days" (from today), or a date (its page).
     const intent = takeIntent("Weather");
-    if (!data || Date.now() - data.at > 10 * 60_000) await refresh(ui);
+    const asked = intent?.place && typeof intent.latitude === "number" ? { place: String(intent.place), latitude: Number(intent.latitude), longitude: Number(intent.longitude) } : null;
+    const moved = JSON.stringify(asked) !== JSON.stringify(elsewhere);
+    elsewhere = asked;
+    if (!data || moved || Date.now() - data.at > 10 * 60_000) { data = null; await refresh(ui); }
     if (intent?.view === "days") page = 1;
     else if (intent?.view === "hours") page = 0;
     if (typeof intent?.date === "string" && data) {

@@ -42,6 +42,11 @@ function draw(ui: UI, first: boolean) {
 
 export default {
   name: "Mac",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["The Mac's CPU, memory and battery"], "it": ["CPU, memoria e batteria del Mac"]},
+    say: {"en": ["open mac"], "it": ["apri il mac"]},
+  },
   desktop: true,
   start(ui) {
     readBattery();

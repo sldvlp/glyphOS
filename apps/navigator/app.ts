@@ -328,6 +328,11 @@ function draw(ui: UI): void {
 
 export default {
   name: "Navigator",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["Turn by turn to a place or a saved one (home, work…), by car, bike or on foot"], "it": ["Navigazione passo passo verso un posto o uno salvato (casa, lavoro…), in auto, bici o a piedi"]},
+    say: {"en": ["take me home", "walk me to the Duomo"], "it": ["portami a casa", "portami in Duomo a piedi"]},
+  },
   start(ui) {
     view = ui;
     lastStep = "";

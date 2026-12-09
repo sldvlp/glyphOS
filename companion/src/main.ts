@@ -7,6 +7,8 @@ import { App as Cap } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { config, onConfig } from "../../runtime/src/config.ts";
 import { setStatusSource } from "../../runtime/src/status.ts";
+import { visualHtml } from "../../runtime/src/visual.ts";
+import { onMemory, recall } from "../../runtime/src/memory.ts";
 import { platform } from "../../runtime/src/platform.ts";
 import { Dashboard } from "../../runtime/src/dashboard.ts";
 import { Glasses } from "../../runtime/src/glasses.ts";
@@ -983,6 +985,8 @@ async function setup(): Promise<void> {
     if (waiting) { waiting.remove(); waiting = null; }
     if (!chatEl.lastElementChild || chatEl.lastElementChild.textContent !== turn.question) bubble("q", turn.question);
     const a = bubble(turn.error ? "a err" : "a", turn.answer);
+    // What Juno drew (a list, a table, a chart, rings): drawn here too.
+    if (turn.visual) a.insertAdjacentHTML("beforeend", visualHtml(turn.visual));
     // A mail drafted: its button (Mail opens with it, to check and send).
     if (turn.link) {
       const btn = document.createElement("a");
@@ -992,6 +996,22 @@ async function setup(): Promise<void> {
       a.append(document.createElement("br"), btn);
     }
   });
+  // Juno's memory: the last 30 days, searchable (words, tags); a tag tapped searches it.
+  const memList = $("#mem-list"), memQ = $<HTMLInputElement>("#mem-q");
+  const escM = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const drawMemory = async () => {
+    const found = await recall(memQ.value);
+    memList.innerHTML = found.length ? found.slice(0, 60).map(x => `<div class="mem">
+      <small>${new Date(x.at).toLocaleString(config().ai.me || "it", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small>
+      <div class="tags">${x.tags.map(t => `<button class="tag" data-t="${escM(t)}">#${escM(t)}</button>`).join("")}</div>
+      <b>${escM(x.question)}</b><p>${escM(x.answer)}</p>${x.visual ? visualHtml(x.visual) : ""}</div>`).join("")
+      : `<p class="dim">${t("Nothing yet.")}</p>`;
+    for (const b of memList.querySelectorAll<HTMLButtonElement>(".tag")) b.onclick = () => { memQ.value = b.dataset.t!; void drawMemory(); };
+  };
+  memQ.oninput = () => void drawMemory();
+  onMemory(() => void drawMemory());
+  void drawMemory();
+
   $<HTMLFormElement>("#ask-form").onsubmit = e => {
     e.preventDefault();
     const input = $<HTMLInputElement>("#ask-text"), text = input.value.trim();

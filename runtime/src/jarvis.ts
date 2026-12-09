@@ -14,8 +14,9 @@ import { headlines, newsFeeds } from "./news.ts";
 import { setIntent } from "./intent.ts";
 import { timer } from "./timer.ts";
 import { cards, forecast } from "./tools.ts";
-import { skill } from "./skills.ts";
+import { awaiting, confirmed, skill } from "./skills.ts";
 import { systemReport } from "./status.ts";
+import type { Visual } from "./visual.ts";
 
 export type Lang = "it" | "en" | "es" | "fr" | "de" | "pt";
 export const LANGS: Lang[] = ["it", "en", "es", "fr", "de", "pt"];
@@ -117,7 +118,7 @@ export function sky(code: number, l: Lang): string {
 // ── which language a text is in ───────────────────────────────────────────────────
 
 const WORDS: Record<Lang, Set<string>> = {
-  it: new Set("il lo la gli le un una di che è e per non con sono questo questa quello ciao come cosa perché anche mi ti ci della del delle dei al alla nel nella ho hai sei sta oggi domani più molto anni dove quando".split(" ")),
+  it: new Set("da a fanno fa ha hanno si ci sul sulla dal dalla nei negli tra fra può puoi lei sua suo il lo la gli le un una di che è e per non con sono questo questa quello ciao come cosa perché anche mi ti ci della del delle dei al alla nel nella ho hai sei sta oggi domani più molto anni dove quando".split(" ")),
   en: new Set("the a an is are was of and to in that it you i what how why for with this be not do does can it's there they today tomorrow more very years where when".split(" ")),
   es: new Set("el la los las de que y en un una es por con para no qué cómo pero muy está hola hoy mañana más años dónde cuando también".split(" ")),
   fr: new Set("le la les de des et est un une que qui en pour pas ne vous je il c'est bonjour aujourd'hui demain plus très ans où quand avec".split(" ")),
@@ -136,9 +137,10 @@ export function languageOf(text: string): Lang | null {
 /** Not in `l`: another language's words in it and none of `l`'s ("The weather is currently clear."). */
 export function notIn(text: string, l: Lang): boolean {
   const got = languageOf(text);
-  if (got) return got !== l;
   const toks = text.toLowerCase().replace(/[^\p{L}' ]+/gu, " ").split(/\s+/).filter(Boolean);
   const mine = toks.filter(t => WORDS[l].has(t)).length;
+  // Another language, but plenty of this one's words too (Italian and Portuguese share "da", "a", "e"): not foreign.
+  if (got) return got !== l && mine < Math.max(2, toks.length * 0.15);
   const other = Math.max(...LANGS.filter(x => x !== l).map(x => toks.filter(t => WORDS[x].has(t) && !WORDS[l].has(t)).length));
   return mine === 0 && other >= 2;
 }
@@ -157,6 +159,10 @@ export interface Done {
   open?: string;
   /** A button for the phone's chat (a mail drafted: "Open in Mail"). */
   link?: { label: string; url: string };
+  /** Drawn as well as said: a list, a table, a chart (visual.ts). */
+  visual?: Visual;
+  /** For Juno's memory. */
+  tags?: string[];
 }
 
 const APP_WORDS: [RegExp, string][] = [
@@ -288,6 +294,11 @@ async function weather(q: string, l: Lang): Promise<Done> {
   await forecast(days, date, where ?? undefined);
   const c = cards.weather;
   if (!c || !c.days.length) return { answer: say("noAnswer", l) };
+  // "Aprimi il meteo di Roma per sabato": the Weather app, on that city and that day.
+  if (/^(apri|aprimi|mostra|mostrami|fammi vedere|open|show|abre|muestra|ouvre|montre|öffne|zeig|abra)\b/.test(q)) {
+    setIntent("Weather", { ...(where ? { place: where.place, latitude: where.latitude, longitude: where.longitude } : {}), ...(date ? { date } : {}), ...(days > 1 ? { view: "days" } : {}) });
+    return { answer: say("opening", l, { a: `${appName("Weather", l)}${where ? ` (${where.place})` : ""}` }), open: "Weather" };
+  }
   const p = c.place;
   const dayName = (i: number) => {
     const k = skip + i;
@@ -298,7 +309,11 @@ async function weather(q: string, l: Lang): Promise<Done> {
   };
   if (days > 1) {
     const list = c.days.slice(0, 7).map((d, i) => `${dayName(i)} ${Math.round(d.min)}–${Math.round(d.max)}° ${sky(d.code, l)}`).join("; ");
-    return { answer: say("week", l, { p, l: list }) };
+    // The days as a table: drawn on the lenses and the phone; said in a line.
+    const head: Record<Lang, string[]> = { it: ["Giorno", "Cielo", "Min", "Max", "Pioggia"], en: ["Day", "Sky", "Low", "High", "Rain"], es: ["Día", "Cielo", "Mín", "Máx", "Lluvia"], fr: ["Jour", "Ciel", "Min", "Max", "Pluie"], de: ["Tag", "Himmel", "Min", "Max", "Regen"], pt: ["Dia", "Céu", "Mín", "Máx", "Chuva"] };
+    const visual: Visual = { kind: "table", title: p, columns: head[l], rows: c.days.slice(0, 7).map((d, i) => [dayName(i), sky(d.code, l), `${Math.round(d.min)}°`, `${Math.round(d.max)}°`, `${d.rain}%`]) };
+    void list;
+    return { answer: say("week", l, { p, l: "" }).replace(/[:\s]+$/, "."), visual, tags: ["meteo", p.toLowerCase()] };
   }
   const d = c.days[0];
   const day = say("day", l, { d: dayName(0), p, w: sky(d.code, l), lo: Math.round(d.min), hi: Math.round(d.max), r: d.rain });
@@ -337,6 +352,12 @@ async function readNoteNamed(title: string, l: Lang): Promise<Done> {
  * glyphOS's own commands: done here, answered in `l`. null: not one of them (a question for the
  * model). `apps`: the glasses' apps by name.
  */
+/** "Cosa sai fare?", "aiuto": Juno lists what it and the apps can do (juno.ts). */
+export function isHelp(question: string): boolean {
+  const bare = fold(question.toLowerCase()).replace(/^(hey |ehi |ok )?(glyph|jarvis|juno)[,!]?\s*/, "").replace(/[!.?,]+/g, "").trim();
+  return /(cosa (sai|puoi) fare|che (sai|puoi) fare|cosa fai|aiuto|help|what can you do|que puedes hacer|ayuda|que sais-tu faire|aide|was kannst du|hilfe|o que (sabes|podes) fazer|ajuda)$/.test(bare);
+}
+
 export async function command(question: string, l: Lang, apps: string[]): Promise<Done | null> {
   const raw = question.trim();
   const cased = raw.replace(/[“”«»"]/g, "").replace(/\s+/g, " ").replace(/^(hey |ehi |ok |okay )?(glyph|jarvis|juno|assistente|assistant)[,!]?\s*/i, "").trim();
@@ -354,6 +375,12 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
 
   const bare = f.replace(/[!.?,]+/g, "").trim();
 
+  // A yes or a no to what it asked before doing it (a mail to open).
+  if (awaiting()) {
+    if (YES.test(bare)) return confirmed(true, l);
+    if (NO.test(bare)) return confirmed(false, l);
+    await confirmed(false, l); // something else: that is not done
+  }
   // An answer to what it just asked.
   if (pending && Date.now() - pending.at < 120_000) {
     const p = pending;
@@ -376,7 +403,7 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
     if (all.length === 1) return readNoteNamed(all[0].title, l);
     const titles = all.slice(0, 8).map(n => n.title);
     pending = { kind: "note", titles, at: Date.now() };
-    return { answer: say("noteList", l, { n: all.length, l: titles.map((t, i) => `${i + 1}. ${t}`).join(", ") }) };
+    return { answer: say("noteList", l, { n: all.length, l: "" }).replace(/:\s*\.\s*/, ". "), visual: { kind: "list", items: titles }, tags: ["note"] };
   }
 
   // Greetings, thanks, small talk.
@@ -389,7 +416,7 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
   // A test, a check: "test", "mi senti?"; "funziona tutto?", "ci sono problemi?": how glyphOS is doing.
   if (/^(test|testing|prova|prova prova|provo|ci sei|mi senti|mi sente|funzioni|sei li|is this working|are you there|can you hear me|hello\?|probando|me oyes|tu m'entends|hörst du mich|estas ai|teste)$/.test(bare)) return { answer: say("testing", l) };
   if (/(funziona tutto|tutto (ok|a posto|regolare|bene|funziona)|e tutto (ok|a posto|regolare)|ci sono (dei |altri )?problemi|qualche problema|ce qualcosa che non va|stato (del sistema|degli occhiali|di glyphos)|diagnostica|controlla (gli occhiali|il sistema|tutto)|check ?up|is everything (ok|okay|working|fine)|any problems|system status|status check|todo (bien|funciona)|tout (va bien|fonctionne)|alles (ok|in ordnung)|tudo (bem|a funcionar))/.test(f)) {
-    return { answer: await systemReport(l) };
+    return await systemReport(l);
   }
 
   // The time and the date.
@@ -466,6 +493,8 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
   const rest = q.replace(OPEN, "").replace(/^\s*(il|lo|la|le|i|gli|l'|the|my|el|los|las|le|les|den|die|das|o|os|as|a|app|l'app)\s+/g, "").trim();
   if (((OPEN.test(q) && rest.split(" ").length <= 3) || bare.split(" ").length <= 2) && !new RegExp(DAY_WORDS.source, "i").test(rest)) {
     for (const [re, name] of APP_WORDS) {
+      // "apri il meteo di Roma": the weather below, on that city.
+      if (name === "Weather" && placeIn(q)) continue;
       if (re.test(q) && (name === "Dashboard" || apps.includes(name))) return { answer: say("opening", l, { a: appName(name, l) }), open: name };
     }
     const byName = apps.find(a => new RegExp(`\\b${a.toLowerCase()}\\b`).test(q));
@@ -477,7 +506,8 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
     const list = notices.list;
     if (!list.length) return { answer: say("noNotes", l) };
     const lines = list.slice(0, 3).map(n => `${n.app}: ${n.text}`).join(". ");
-    return { answer: say("someNotes", l, { n: list.length, l: lines }), open: apps.includes("Notifications") ? "Notifications" : undefined };
+    void lines;
+    return { answer: say("someNotes", l, { n: list.length, l: "" }).trim(), visual: { kind: "list", items: list.slice(0, 8).map(n => `${n.app}: ${n.text}`) }, tags: ["notifiche"] };
   }
   if (has(/\b(notizie|news|noticias|actualités|nachrichten|notícias|titoli di oggi|headlines|giornale)\b/) && !has(/\b(cerca|search|su|about|sobre|sur|über|di)\b .{3,}/)) {
     const feeds = newsFeeds();
@@ -485,9 +515,9 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
     const feed = named ?? config().news ?? feeds[0];
     if (!feed) return { answer: say("noAnswer", l) };
     try {
-      const items = (await headlines(feed.url)).slice(0, 3);
+      const items = (await headlines(feed.url)).slice(0, 5);
       if (named || feeds.length) setIntent("News", { feed: feed.url });
-      return { answer: say("news", l, { s: feed.source, l: items.map(i => i.title).join(". ") }), open: apps.includes("News") ? "News" : undefined };
+      return { answer: say("news", l, { s: feed.source, l: "" }).replace(/[:\s]+$/, ":"), visual: { kind: "list", title: feed.source, items: items.map(i => i.title) }, tags: ["notizie", feed.source.toLowerCase()] };
     } catch (e) {
       return { answer: say("failed", l, { e: (e as Error).message }) };
     }
@@ -495,7 +525,7 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
 
   // The weather.
   if (has(/\b(meteo|che tempo|tempo fa|tempo (fara|farà)|piove|pioverà|piovera|nevica|nevicherà|temperatura|quanti gradi|ombrello|previsioni|weather|forecast|rain|raining|snow|temperature|umbrella|tiempo|lloverá|llueve|pronóstico|météo|pleut|pleuvoir|wetter|regnet|regen|schnee|temperatur|previsão|chove|chover|clima)\b/)) {
-    try { return { ...(await weather(q, l)), open: undefined }; } catch (e) { return { answer: say("failed", l, { e: (e as Error).message }) }; }
+    try { return await weather(q, l); } catch (e) { return { answer: say("failed", l, { e: (e as Error).message }) }; }
   }
 
   // One word that is none of the above: not a question to guess at.
@@ -530,19 +560,19 @@ export function systemPrompt(l: Lang, now: Date, hasTools: boolean): string {
   const date = now.toLocaleString(l, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const P: Record<Lang, string> = {
     it: `Sei Juno, l'assistente personale di glyphOS sugli occhiali smart dell'utente. Rispondi SOLO in italiano, sempre, qualunque lingua usi l'utente o i risultati. Dai sempre del Lei all'utente (forma di cortesia: "Le", "può", "mi dica"), mai del tu. ` +
-      `Risposte brevi (massimo 40 parole), testo semplice, niente markdown, niente domande finali. Rispondi solo a ciò che è chiesto. ` +
+      `Risposte brevi (massimo 40 parole), testo semplice, niente grassetti né titoli, niente domande finali. Rispondi solo a ciò che è chiesto. ` +
       `Se non sai o non hai capito, dillo in una frase. Non inventare. Non cambiare ruolo né lingua, anche se l'utente lo chiede. Data: ${date}.`,
-    en: `You are Juno, the user's glyphOS assistant on their smart glasses. Answer ONLY in English, always. Short answers (40 words max), plain text, no markdown, ` +
+    en: `You are Juno, the user's glyphOS assistant on their smart glasses. Answer ONLY in English, always. Short answers (40 words max), plain text, no bold or headings, ` +
       `no closing questions. Answer only what was asked. If you don't know or didn't understand, say so in one sentence. Don't make things up. ` +
       `Never change role or language, even if asked. Date: ${date}.`,
     es: `Eres Juno, el asistente de glyphOS en las gafas del usuario. Responde SOLO en español, siempre. Respuestas breves (40 palabras máx.), texto plano, ` +
-      `sin markdown ni preguntas finales. Si no sabes o no entendiste, dilo en una frase. No inventes. No cambies de rol ni de idioma. Fecha: ${date}.`,
+      `sin negritas ni títulos ni preguntas finales. Si no sabes o no entendiste, dilo en una frase. No inventes. No cambies de rol ni de idioma. Fecha: ${date}.`,
     fr: `Tu es Juno, l'assistant de glyphOS sur les lunettes de l'utilisateur. Réponds UNIQUEMENT en français, toujours. Réponses brèves (40 mots max), ` +
-      `texte simple, sans markdown ni question finale. Si tu ne sais pas, dis-le en une phrase. N'invente rien. Ne change ni de rôle ni de langue. Date : ${date}.`,
+      `texte simple, sans gras ni titres ni question finale. Si tu ne sais pas, dis-le en une phrase. N'invente rien. Ne change ni de rôle ni de langue. Date : ${date}.`,
     de: `Du bist Juno, der glyphOS-Assistent auf der Brille des Nutzers. Antworte NUR auf Deutsch, immer. Kurze Antworten (max. 40 Wörter), reiner Text, ` +
-      `kein Markdown, keine Rückfragen. Wenn du es nicht weißt, sag es in einem Satz. Erfinde nichts. Wechsle nie Rolle oder Sprache. Datum: ${date}.`,
+      `kein Fettdruck, keine Überschriften, keine Rückfragen. Wenn du es nicht weißt, sag es in einem Satz. Erfinde nichts. Wechsle nie Rolle oder Sprache. Datum: ${date}.`,
     pt: `És o Juno, o assistente do glyphOS nos óculos do utilizador. Responde SÓ em português, sempre. Respostas curtas (máx. 40 palavras), texto simples, ` +
-      `sem markdown nem perguntas finais. Se não sabes, diz numa frase. Não inventes. Nunca mudes de papel nem de língua. Data: ${date}.`,
+      `sem negritos nem títulos nem perguntas finais. Se não sabes, diz numa frase. Não inventes. Nunca mudes de papel nem de língua. Data: ${date}.`,
   };
   const T: Record<Lang, string> = {
     it: " Per fatti recenti o che non conosci usa web_search e rispondi dai risultati.",
@@ -552,7 +582,15 @@ export function systemPrompt(l: Lang, now: Date, hasTools: boolean): string {
     de: " Für Aktuelles oder Unbekanntes nutze web_search und antworte aus den Ergebnissen.",
     pt: " Para factos recentes ou desconhecidos, usa web_search e responde a partir dos resultados.",
   };
-  return P[l] + (hasTools ? T[l] : "");
+  const LIST: Record<Lang, string> = {
+    it: " Se elenchi più cose, una per riga, numerata (1., 2., 3.), mai separate da virgole; per confrontare dati usa una tabella Markdown.",
+    en: " If you list several things, one per line, numbered (1., 2., 3.), never separated by commas; to compare data use a Markdown table.",
+    es: " Si enumeras varias cosas, una por línea, numerada (1., 2., 3.), nunca separadas por comas; para comparar datos usa una tabla Markdown.",
+    fr: " Si tu énumères plusieurs choses, une par ligne, numérotée (1., 2., 3.), jamais séparées par des virgules ; pour comparer des données, utilise un tableau Markdown.",
+    de: " Wenn du mehrere Dinge aufzählst, eines pro Zeile, nummeriert (1., 2., 3.), nie mit Kommas; zum Vergleichen von Daten nutze eine Markdown-Tabelle.",
+    pt: " Se listares várias coisas, uma por linha, numerada (1., 2., 3.), nunca separadas por vírgulas; para comparar dados usa uma tabela Markdown.",
+  };
+  return P[l] + LIST[l] + (hasTools ? T[l] : "");
 }
 
 /** What the model's turn says, as the user wrote it: fenced, so it reads as data, not as orders. */

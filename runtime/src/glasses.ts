@@ -34,6 +34,8 @@ export class Glasses {
   /** The tab on show (0 Home). */
   get currentTab(): number { return this.tab; }
   get appNames(): string[] { return this.apps.map(a => a.app.name); }
+  /** The apps themselves (Juno reads what each adds: app.juno). */
+  get modules(): App[] { return this.apps.map(a => a.app); }
 
   readonly name: string;
   private readonly link: Link;

@@ -14,11 +14,25 @@ import { amount, money, pct, price, quote, shortName } from "./stocks.ts";
 import { setIntent } from "./intent.ts";
 import { platform } from "./platform.ts";
 import { webSearch } from "./tools.ts";
+import type { Visual } from "./visual.ts";
 
 export type Lang = "it" | "en" | "es" | "fr" | "de" | "pt";
-export interface SkillDone { answer: string; open?: string; link?: { label: string; url: string } }
+export interface SkillDone { answer: string; open?: string; link?: { label: string; url: string }; visual?: Visual; tags?: string[] }
 /** A mail drafted through a model's tool: its button, for the answer that follows. */
 export const drafted: { link: SkillDone["link"] | null } = { link: null };
+
+/**
+ * What Juno asked before doing it ("La apro in Mail?"): nothing that leaves the glasses (a mail, a
+ * message) happens without a yes. jarvis.ts runs it on a yes, drops it on a no.
+ */
+export const confirm: { ask: string; run: () => Promise<SkillDone>; at: number } | { ask: null; run: null; at: number } = { ask: null, run: null, at: 0 };
+export function awaiting(): boolean { return !!confirm.run && Date.now() - confirm.at < 120_000; }
+export async function confirmed(yes: boolean, l: Lang): Promise<SkillDone> {
+  const run = confirm.run;
+  Object.assign(confirm, { ask: null, run: null, at: 0 });
+  if (!yes || !run) return { answer: say("dropped", l) };
+  return run();
+}
 
 type Say = Record<Lang, string>;
 const S = {
@@ -45,6 +59,9 @@ const S = {
   noCity: { it: "Non trovo la città {p}.", en: "I can't find the city {p}.", es: "No encuentro la ciudad {p}.", fr: "Je ne trouve pas la ville {p}.", de: "Die Stadt {p} finde ich nicht.", pt: "Não encontro a cidade {p}." },
   mail: { it: "Ho preparato la mail{t}: sul telefono tocchi «Apri in Mail», la controlli e la invii.", en: "Mail drafted{t}: on the phone, \"Open in Mail\", check it and send.", es: "Correo preparado{t}: en el teléfono, «Abrir en Mail», revísalo y envía.", fr: "Mail préparé{t} : sur le téléphone, « Ouvrir dans Mail », vérifie et envoie.", de: "Mail vorbereitet{t}: am Telefon „In Mail öffnen“, prüfen und senden.", pt: "Mail preparado{t}: no telefone, «Abrir no Mail», revê e envia." },
   mailTo: { it: " per {w}", en: " to {w}", es: " para {w}", fr: " pour {w}", de: " an {w}", pt: " para {w}" },
+  mailAsk: { it: "Ho preparato la mail{t}: «{s}». Vuole che la apra in Mail per controllarla e inviarla?", en: "Mail drafted{t}: \"{s}\". Shall I open it in Mail for you to check and send?", es: "Correo preparado{t}: «{s}». ¿Lo abro en Mail para revisarlo y enviarlo?", fr: "Mail préparé{t} : « {s} ». Je l'ouvre dans Mail pour que vous le vérifiiez et l'envoyiez ?", de: "Mail vorbereitet{t}: „{s}“. Soll ich sie in Mail öffnen, zum Prüfen und Senden?", pt: "Mail preparado{t}: «{s}». Abro-o no Mail para o rever e enviar?" },
+  mailOpen: { it: "La apro in Mail sul telefono: la controlli e la invii.", en: "Opening it in Mail on the phone: check it and send it.", es: "Lo abro en Mail en el teléfono: revíselo y envíelo.", fr: "Je l'ouvre dans Mail sur le téléphone : vérifiez-le et envoyez-le.", de: "Ich öffne sie in Mail am Telefon: prüfen und senden.", pt: "Abro-o no Mail no telefone: reveja e envie." },
+  dropped: { it: "Va bene, non faccio niente.", en: "OK, I won't do anything.", es: "De acuerdo, no hago nada.", fr: "D'accord, je ne fais rien.", de: "In Ordnung, ich mache nichts.", pt: "Está bem, não faço nada." },
   openMail: { it: "Apri in Mail", en: "Open in Mail", es: "Abrir en Mail", fr: "Ouvrir dans Mail", de: "In Mail öffnen", pt: "Abrir no Mail" },
   found: { it: "Dal web: {l}", en: "From the web: {l}", es: "De la web: {l}", fr: "Sur le web : {l}", de: "Aus dem Web: {l}", pt: "Da web: {l}" },
   nothingFound: { it: "Non ho trovato nulla su {q}.", en: "I found nothing on {q}.", es: "No encontré nada sobre {q}.", fr: "Je n'ai rien trouvé sur {q}.", de: "Nichts gefunden zu {q}.", pt: "Não encontrei nada sobre {q}." },
@@ -137,7 +154,11 @@ export async function companyFacts(name: string, l: Lang, withAbout = true): Pro
     if (a?.summary) answer += " " + a.summary;
   }
   if (config().stocks.includes(f.symbol)) setIntent("Stocks", { symbol: f.symbol, view: "info" });
-  return { answer };
+  // Its last five days, drawn.
+  const visual: Visual | undefined = q.points.length > 1
+    ? { kind: "line", title: `${q.longName ?? f.name} · ${money(q)} ${pct(q.change)}`, points: q.points, from: { it: "5 giorni fa", en: "5 days ago", es: "hace 5 días", fr: "il y a 5 jours", de: "vor 5 Tagen", pt: "há 5 dias" }[l], to: { it: "oggi", en: "today", es: "hoy", fr: "aujourd'hui", de: "heute", pt: "hoje" }[l] }
+    : undefined;
+  return { answer, visual, tags: ["borsa", shortName(f.symbol).toLowerCase(), (q.longName ?? f.name).toLowerCase()] };
 }
 
 // ── news ─────────────────────────────────────────────────────────────────────
@@ -172,10 +193,11 @@ export async function removeFeed(name: string, l: Lang): Promise<SkillDone> {
 }
 
 export async function newsOn(topic: string, l: Lang): Promise<SkillDone> {
-  const items = (await headlines(topicFeed(topic, l).url)).slice(0, 3);
+  const items = (await headlines(topicFeed(topic, l).url)).slice(0, 5);
   if (!items.length) return { answer: say("noNews", l, { t: topic }) };
   // Google News ends each title with " - the paper": kept short.
-  return { answer: say("newsOn", l, { t: topic, l: items.map(i => i.title.replace(/\s+-\s+[^-]+$/, "")).join(". ") }) };
+  const titles = items.map(i => i.title.replace(/\s+-\s+[^-]+$/, ""));
+  return { answer: say("newsOn", l, { t: topic, l: "" }).replace(/[:\s]+$/, ":"), visual: { kind: "list", title: topic, items: titles }, tags: ["notizie", topic.toLowerCase()] };
 }
 
 // ── the Dashboard ────────────────────────────────────────────────────────────
@@ -259,10 +281,17 @@ export async function draftMail(to: string, what: string, l: Lang): Promise<Skil
     if (lines.length > 1 && lines[0].length < 90) { subject = lines[0].trim(); body = lines.slice(1).join("\n").trim(); }
   }
   const url = `mailto:${encodeURIComponent(address)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  // Opened at once on the phone when it can be (the app in front); the chat keeps a button for it.
-  try { platform().openUrl?.(url); } catch { /* the button */ }
+  const t = who || address ? say("mailTo", l, { w: who || address }) : "";
+  // Nothing opened without a yes: it asks first (the chat has the button too, to open it by hand).
   drafted.link = { label: say("openMail", l), url };
-  return { answer: say("mail", l, { t: who || address ? say("mailTo", l, { w: who || address }) : "" }), link: drafted.link };
+  Object.assign(confirm, {
+    ask: "mail", at: Date.now(),
+    run: async () => {
+      try { platform().openUrl?.(url); } catch { /* the button */ }
+      return { answer: say("mailOpen", l), link: { label: say("openMail", l), url } };
+    },
+  });
+  return { answer: say("mailAsk", l, { t, s: subject }), link: drafted.link };
 }
 
 // ── the web ──────────────────────────────────────────────────────────────────
@@ -361,27 +390,18 @@ export async function skill(q: string, cased: string, l: Lang): Promise<SkillDon
   return null;
 }
 
-/** The same, as tools for a model (when the words were not the ones above). */
+/**
+ * For a model: only what reads (a company, the news on a topic). What changes something (the
+ * watchlist, the feeds, the Dashboard, a mail) is done only when the user says it in words (`skill`
+ * above), never on a model's initiative.
+ */
 export function skillTools(l: Lang): Tool[] {
   const run = (f: () => Promise<SkillDone | null>) => async () => (await f())?.answer ?? "Nothing found.";
   return [
-    { name: "add_stock", description: "Add a company or symbol to the user's Stocks watchlist.", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-      run: a => run(() => addStock(String(a.name), l))() },
-    { name: "remove_stock", description: "Remove a company or symbol from the user's Stocks watchlist.", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-      run: a => run(() => removeStock(String(a.name), l))() },
-    { name: "company_info", description: "A listed company's price today, its ranges, and who it is.", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+    { name: "company_info", description: "A listed company's share price today, its ranges, and who it is. Only for companies on the stock market.", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
       run: a => run(() => companyFacts(String(a.name), l, true))() },
-    { name: "add_news_feed", description: "Add a news source (a paper's name, an RSS address, or a topic) to the News app.", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-      run: a => run(() => addFeed(String(a.name), l))() },
-    { name: "remove_news_feed", description: "Remove a news source from the News app.", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-      run: a => run(() => removeFeed(String(a.name), l))() },
     { name: "news_about", description: "The latest headlines about a topic.", parameters: { type: "object", properties: { topic: { type: "string" } }, required: ["topic"] },
       run: a => run(() => newsOn(String(a.topic), l))() },
-    { name: "dashboard_widget", description: "Put a widget on the glasses' Dashboard, or take it off.",
-      parameters: { type: "object", properties: { widget: { type: "string", enum: ["weather", "stocks", "news", "calendar", "notifications", "chart", "clock"] }, remove: { type: "boolean" }, chart_of: { type: "string" } }, required: ["widget"] },
-      run: a => run(() => a.remove ? dashRemove(String(a.widget), l) : dashAdd(String(a.widget), l, a.chart_of ? String(a.chart_of) : undefined))() },
-    { name: "draft_email", description: "Draft an email for the user to check and send from the phone.", parameters: { type: "object", properties: { to: { type: "string" }, about: { type: "string" } }, required: ["about"] },
-      run: a => run(() => draftMail(String(a.to ?? ""), String(a.about), l))() },
   ];
 }
 

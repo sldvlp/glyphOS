@@ -10,7 +10,7 @@ import { platform } from "./platform.ts";
 
 const UA = { "User-Agent": "Mozilla/5.0 (glyphOS assistant)" };
 
-function textOf(html: string): string {
+export function textOf(html: string): string {
   return html
     .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<[^>]+>/g, " ")

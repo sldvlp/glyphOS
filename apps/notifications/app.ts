@@ -51,6 +51,11 @@ function draw(ui: UI, dir = 0): void {
 
 export default {
   name: "Notifications",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["Reads your notifications, as a list"], "it": ["Legge le sue notifiche, in elenco"]},
+    say: {"en": ["read my notifications"], "it": ["leggimi le notifiche"]},
+  },
   start(ui) {
     view = ui;
     reading = null;

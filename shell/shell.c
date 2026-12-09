@@ -203,7 +203,7 @@ static void page_status(struct gx_dl *d, const struct gx_move *m, uint32_t delay
 		gx_dl_text(d, &sh.glyphs, SMALL, t, x + 14, 147, m, on ? 0 : 9, NULL);
 		x += w + 12;
 	}
-	const char *hint = tr("DOUBLE TAP TO OPEN");
+	const char *hint = tr("HOLD TO OPEN");
 	label(d, hint, W - M - gx_text_width(SMALL, hint), 148, m, 5);
 }
 
@@ -1010,7 +1010,7 @@ static void page_app(struct gx_dl *d, int i, const struct gx_move *m)
 	} else if (tr_any(nm, "Navigator")) {
 		gx_dl_text(d, &sh.glyphs, SMALL, tr("Where to?"), x, y, m, 9, NULL);
 	}
-	const char *hint = tr("TAP TO OPEN");
+	const char *hint = tr("HOLD TO OPEN");
 	label(d, hint, W - M - gx_text_width(SMALL, hint), 156, m, 6);
 }
 

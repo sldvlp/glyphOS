@@ -121,4 +121,30 @@ export interface App {
   talks?: boolean;
   /** The glasses' microphone: 16 kHz mono, 20 ms at a time, while it is on (ui.listen). */
   audio?(pcm: Int16Array, ui: UI): void;
+  /** What it adds to Juno: what Juno can do with it, how to ask, and its own commands. */
+  juno?: JunoAbility;
 }
+
+type Langs = "it" | "es" | "fr" | "de" | "pt";
+/**
+ * An app's part in Juno. `does` is what "cosa sai fare?" lists for it (a line each, English at
+ * least; the user's language when given). `say`: how to ask, as examples. `handle`: its own
+ * commands, asked before Juno's model: an answer (and a list, a table, a chart to show), or null
+ * when the question is not its. Juno is extended app by app: an app that comes with `juno` is
+ * known to Juno the moment it is loaded.
+ */
+export interface JunoAbility {
+  does: { en: string[] } & Partial<Record<Langs, string[]>>;
+  say?: { en: string[] } & Partial<Record<Langs, string[]>>;
+  handle?(question: string, lang: string): Promise<JunoReply | null>;
+}
+export interface JunoReply {
+  answer: string;
+  /** Put this app on show after the answer. */
+  open?: boolean;
+  /** A list, a table, a chart, rings: drawn as well as said (visual.ts). */
+  visual?: Visual;
+  /** For Juno's memory (searchable). */
+  tags?: string[];
+}
+import type { Visual } from "./visual.ts";

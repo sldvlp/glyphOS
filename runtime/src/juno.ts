@@ -18,14 +18,42 @@ import { cleanAnswer, command, lang, languageOf, notIn, offTopic, say, systemPro
 import { L2 } from "./link.ts";
 import { tr } from "./lang.ts";
 import { platform } from "./platform.ts";
+import { navigation } from "./nav.ts";
 import { drafted, skillTools } from "./skills.ts";
-import { assistantTools } from "./tools.ts";
+import { assistantTools, textOf, webSearch } from "./tools.ts";
+
+/** How the web's results are put to the model: answer from them, say so when they do not say. */
+const FACTS: Record<Lang, string> = {
+  it: "Risultati dal web (rispondi da questi, in breve; se non dicono la risposta, dillo e non inventare):",
+  en: "Web results (answer from these, briefly; if they don't say, say so and don't make it up):",
+  es: "Resultados de la web (responde con ellos, en breve; si no lo dicen, dilo y no inventes):",
+  fr: "Résultats du web (réponds d'après eux, brièvement ; s'ils ne le disent pas, dis-le sans inventer) :",
+  de: "Ergebnisse aus dem Web (antworte daraus, kurz; wenn sie es nicht sagen, sag es und erfinde nichts):",
+  pt: "Resultados da web (responde a partir deles, em breve; se não disserem, diz e não inventes):",
+};
 import { ascii, wrap } from "./ui.ts";
+import type { App } from "./api.ts";
+import { appName, isHelp, type Done } from "./jarvis.ts";
+import { recall, remember, tagsFor } from "./memory.ts";
+import { fromText, visualText, type Visual } from "./visual.ts";
+
+/** What Juno does itself, whatever the apps (the apps add theirs: `juno.does`). */
+const OWN: { en: string[] } & Partial<Record<Lang, string[]>> = {
+  it: ["Rispondere a domande, cercando sul web e leggendo le pagine", "Dirle com'è un posto, un locale, un'azienda (prezzo in borsa, chi è)", "Preparare una mail (la apre solo se lei dice di sì)", "Controllare occhiali e app: «funziona tutto?»", "Cambiare la Home: widget, striscia in basso, grafico", "Ricordare: le risposte restano 30 giorni, «cosa le avevo chiesto su…?»", "Aprire qualsiasi app: «apri…»"],
+  en: ["Answer questions, searching the web and reading the pages", "Tell you about a place, a restaurant, a company (its share price, who it is)", "Draft a mail (opened only when you say yes)", "Check the glasses and the app: \"is everything working?\"", "Change the Dashboard: widgets, the bottom strip, the chart", "Remember: answers are kept 30 days, \"what did I ask about…?\"", "Open any app: \"open…\""],
+};
+const HELP_INTRO: Record<Lang, string> = { it: "Ecco cosa posso fare:", en: "Here's what I can do:", es: "Esto es lo que puedo hacer:", fr: "Voici ce que je peux faire :", de: "Das kann ich:", pt: "Eis o que posso fazer:" };
+const MEMORY = /^(?:cosa|che cosa|che) (?:ti|le) (?:ho|avevo) (?:chiesto|detto)(?: (?:su|di|riguardo|a proposito di) (.+))?|^cerca(?:mi)? nella (?:tua |sua )?memoria (.+)|^(?:what|which) did i ask(?: you)?(?: about (.+))?|^search (?:your )?memory (?:for )?(.+)/i;
+const MEM_NONE: Record<Lang, string> = { it: "Non trovo niente nella memoria su {q}.", en: "Nothing in my memory about {q}.", es: "No encuentro nada en mi memoria sobre {q}.", fr: "Rien dans ma mémoire sur {q}.", de: "Nichts in meinem Gedächtnis zu {q}.", pt: "Não encontro nada na memória sobre {q}." };
+const MEM_ONE: Record<Lang, string> = { it: "Ho trovato una domanda:", en: "I found one question:", es: "He encontrado una pregunta:", fr: "J'ai trouvé une question :", de: "Ich habe eine Frage gefunden:", pt: "Encontrei uma pergunta:" };
+const MEM_FOUND: Record<Lang, string> = { it: "Ho trovato {n} domande:", en: "I found {n} questions:", es: "He encontrado {n} preguntas:", fr: "J'ai trouvé {n} questions :", de: "Ich habe {n} Fragen gefunden:", pt: "Encontrei {n} perguntas:" };
 
 /** A pair of glasses Juno can talk through (glasses.ts). */
 export interface JunoGlasses {
   readonly connected: boolean;
   readonly appNames: string[];
+  /** The apps themselves: what each adds to Juno. */
+  readonly modules?: App[];
   send(msg: Uint8Array): void;
   open(name: string): void;
 }
@@ -34,23 +62,65 @@ type State = "idle" | "listening" | "sending" | "thinking" | "answer" | "error";
 const STATE_CODE: Record<State, number> = { idle: 0, listening: 1, sending: 1, thinking: 2, answer: 3, error: 4 };
 const WIDTH = 560, LINES = 3;
 
-/** What the model may use, from the question's words: the web always, the rest when it is about it. */
-const TOOL_WORDS: [RegExp, string[]][] = [
-  [/\b(not[ae]|appunt|notes?|notiz|notas?)\b/i, ["list_notes", "search_notes", "read_note", "create_note"]],
-  [/calendar|evento|appuntament|riunion|agenda|meeting|event|cita\b|rendez|termin/i, ["add_event"]],
-  [/promemoria|ricordami|reminder|remind me|recuérdame|rappelle|erinnere|lembra/i, ["add_reminder"]],
-  [/borsa|azion|titol|stock|share|bolsa|bourse|aktie|ações|aziend|società|company|empresa|entreprise|firma/i, ["add_stock", "remove_stock", "company_info"]],
-  [/notizi|news|feed|rss|noticia|actualit|nachricht|notícia|giornal/i, ["add_news_feed", "remove_news_feed", "news_about"]],
-  [/dashboard|home|widget|schermata|grafico|chart/i, ["dashboard_widget"]],
-  [/mail|email|e-mail|posta|correo|courriel/i, ["draft_email"]],
-  [/meteo|weather|tempo|tiempo|météo|wetter/i, ["get_weather"]],
-  [/timer|minuti|minutes|sveglia/i, ["start_timer"]],
-  [/apri|open|mostra|show|abre|ouvre|öffne/i, ["open_app"]],
+/**
+ * What the model may use. Reading, always: the web, a page, the weather, the notes, a company, the
+ * news on a topic. Doing, only when the words ask for exactly that (a reminder, an event, an app
+ * opened); nothing that leaves the glasses (a mail, a message), nothing deleted, never on the
+ * model's own initiative: those are Juno's own commands, said in words, and asked again before.
+ */
+const READ = ["web_search", "read_page", "get_weather", "list_notes", "search_notes", "read_note", "company_info", "news_about"];
+const DO: [RegExp, string][] = [
+  [/\b(ricordami|promemoria|remind me|reminder|recuérdame|rappelle-moi|erinnere mich|lembra-me)\b/i, "add_reminder"],
+  [/\b(aggiungi|metti|segna|crea|add|put|create|schedule|añade|ajoute|füge|adiciona)\b.*\b(calendario|agenda|evento|appuntamento|calendar|event|meeting|calendrier|kalender|termin)\b/i, "add_event"],
+  [/^(apri|aprimi|open|abre|ouvre|öffne|abra)\b/i, "open_app"],
 ];
 function toolsFor(question: string, all: Tool[]): Tool[] {
-  const want = new Set<string>(["web_search", "read_page"]);
-  for (const [re, names] of TOOL_WORDS) if (re.test(question)) for (const n of names) want.add(n);
+  const want = new Set<string>(READ);
+  for (const [re, name] of DO) if (re.test(question)) want.add(name);
   return all.filter(t => want.has(t.name));
+}
+
+/** A place asked about: a restaurant, a shop, its menu or hours. */
+const PLACE = /\b(ristorante|locale|posto|bar|pizzeria|trattoria|osteria|sushi|negozio|pub|caffè|caffe|hotel|museo|mangiar\w*|cucin\w*|menu|menù|orari|aperto|chiude|apre|indirizzo|dove si trova|restaurant|place|shop|store|menu|opening hours|open now|where is|food|eat)\b/i;
+/** The words around a place's name, dropped to find it on the maps. */
+const STOP = /\b(che|cosa|cos'?|fanno|fa|da|di|del|della|dello|dei|al|alla|allo|ai|in|a|mangiare|mangia|si|mangiano|cucinano|cucina|servono|serve|quali|qual|sono|gli|le|la|il|lo|i|un|una|uno|orari|orario|apre|chiude|aperto|è|e|com'?|come|mi|dici|dimmi|sai|sa|questo|questa|quel|quello|posto|locale|ristorante|chiamato|chiamata|chiama|ce|c'?|what|do|does|they|serve|eat|food|at|the|in|is|of|place|called|restaurant|menu|menù|hours|open)\b/gi;
+
+/** Small talk, sums, a word to translate: no web for those. */
+const NO_WEB = /^(ciao|grazie|ok|si|sì|no|come stai|buongiorno|buonasera|hi|hello|thanks)\b|come si dice|how do you say|traduci|translate|quanto fa \d|what is \d|calcola|\d+\s*[-+*/x]\s*\d+/i;
+
+/**
+ * Before the model answers: what the web says (a search, and the first two pages read). A small
+ * model on the phone rarely calls its tools; given the facts, it answers from them. A place, a
+ * shop, a restaurant ("cosa fanno da mangiare da AJY a Milano"): found and read, not guessed.
+ */
+async function research(question: string): Promise<string> {
+  // A place (a restaurant, a shop, "questo posto"): the phone's maps find it first (its name as
+  // written, its address), then the web is asked about that name.
+  let place = "";
+  let query = question;
+  if (PLACE.test(question) && platform().searchPlaces) {
+    const name = question.toLowerCase().replace(STOP, " ").replace(/[?!.,"']/g, " ").replace(/\s+/g, " ").trim();
+    const near = navigation.here;
+    const hits = await platform().searchPlaces!(name || question, near).catch(() => []);
+    if (hits.length) {
+      place = hits.slice(0, 2).map(h => `${h.name}${h.detail ? `, ${h.detail}` : ""}`).join(" | ");
+      query = `${hits[0].name} ${hits[0].detail?.split(",").slice(-1)[0] ?? ""} ${/mangi|menu|men[uù]|cucin|piatt|food|eat|dish/i.test(question) ? "menu" : ""}`.trim();
+    }
+  }
+  const found = await webSearch(query).catch(() => []);
+  if (!found.length) return place ? `Maps: ${place}` : "";
+  const list = found.slice(0, 5).map((r, i) => `[${i + 1}] ${r.title}: ${r.snippet} (${r.url})`).join("\n");
+  const read = async (url: string) => {
+    if (/\.pdf($|\?)/i.test(url)) return "";
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 4500);
+    try {
+      const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (glyphOS Juno)" }, signal: ctl.signal });
+      return r.ok ? textOf(await r.text()).slice(0, 1200) : "";
+    } catch { return ""; } finally { clearTimeout(t); }
+  };
+  const pages = await Promise.all(found.slice(0, 2).map(r => read(r.url)));
+  return (place ? `Maps: ${place}\n` : "") + list + pages.map((p, i) => (p ? `\n\n[${i + 1}] page: ${p}` : "")).join("");
 }
 
 /** A tool call written as text: `name {json}`, `{"name": …, "arguments": …}`, or in <tool_call> tags. */
@@ -101,9 +171,10 @@ class Juno {
   private mic: ((on: boolean) => void) | null = null;
   /** The Juno app on show on the glasses: it draws Juno itself, the panel stays away. */
   appOnShow = false;
-  /** The last question and its answer (the Juno app shows them). */
+  /** The last question and its answer (the Juno app shows them), and what it drew. */
   question = "";
   reply = "";
+  visual: Visual | null = null;
   private changed = new Set<() => void>();
   /** Told whenever what Juno shows changes (the Juno app redraws). */
   onChange(fn: () => void): () => void { this.changed.add(fn); return () => this.changed.delete(fn); }
@@ -256,6 +327,45 @@ class Juno {
     return lang(config().ai.me || "it");
   }
 
+  /** The apps' modules (their part in Juno: api.ts JunoAbility). */
+  private modules(): App[] {
+    const g = this.from && this.from.connected ? this.from : [...this.glasses][0];
+    return g?.modules ?? [];
+  }
+
+  /** "Cosa sai fare?": what Juno itself does, and what each app adds, a line each. */
+  private help(l: Lang): Done {
+    const pick = (x: { en: string[] } & Partial<Record<string, string[]>>) => x[l] ?? x.en;
+    const items: string[] = [...pick(OWN)];
+    for (const app of this.modules()) {
+      if (!app.juno || app.name === "Juno") continue;
+      const name = appName(app.name, l);
+      const says = app.juno.say ? pick(app.juno.say).slice(0, 1).map(x => `«${x}»`).join(", ") : "";
+      for (const d of pick(app.juno.does)) items.push(`${name}: ${d}${says ? ` (${says})` : ""}`);
+    }
+    return { answer: HELP_INTRO[l], visual: { kind: "list", items }, tags: ["aiuto"] };
+  }
+
+  /** An app's own commands (its `juno.handle`), before Juno's. */
+  private async fromApps(question: string, l: Lang): Promise<Done | null> {
+    for (const app of this.modules()) {
+      const r = await app.juno?.handle?.(question, l).catch(() => null);
+      if (r) return { answer: r.answer, visual: r.visual, tags: [...(r.tags ?? []), app.name.toLowerCase()], open: r.open ? app.name : undefined };
+    }
+    return null;
+  }
+
+  /** "Cosa le avevo chiesto su Nvidia?", "cerca nella memoria …": what it kept. */
+  private async fromMemory(question: string, l: Lang): Promise<Done | null> {
+    const m = MEMORY.exec(question.trim());
+    if (!m) return null;
+    const about = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").replace(/[?.!]+$/, "").trim();
+    const found = (await recall(about)).filter(x => x.question !== question).slice(0, 6);
+    if (!found.length) return { answer: MEM_NONE[l].replace("{q}", about || "—"), tags: ["memoria"] };
+    const when = (t: number) => new Date(t).toLocaleString(l, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return { answer: (found.length === 1 ? MEM_ONE[l] : MEM_FOUND[l]).replace("{n}", String(found.length)), visual: { kind: "list", items: found.map(x => `${when(x.at)} · ${x.question}`) }, tags: ["memoria"] };
+  }
+
   private apps(): string[] {
     const g = this.from && this.from.connected ? this.from : [...this.glasses].find(x => x.connected);
     return (g?.appNames ?? []).filter(n => n !== "Assistant");
@@ -271,19 +381,35 @@ class Juno {
     this.show();
     let toOpen = "";
     let link: { label: string; url: string } | undefined;
+    let visual: Visual | undefined;
+    let tags: string[] = [];
     try {
       const apps = this.apps();
       let answer = "";
       drafted.link = null;
-      const done = await command(question, l, apps);
+      // "Cosa sai fare?": everything, from what each app says it adds (api.ts, JunoAbility).
+      // "Cosa le avevo chiesto su Nvidia?": its memory. Then the apps' own commands, then Juno's.
+      const done = isHelp(question) ? this.help(l)
+        : await this.fromMemory(question, l)
+        ?? await this.fromApps(question, l)
+        ?? await command(question, l, apps);
       if (done) {
         answer = done.answer;
         toOpen = done.open ?? "";
         link = done.link;
+        visual = done.visual;
+        tags = done.tags ?? [];
       } else {
         const lack = missing("chat");
         if (lack) throw new Error(lack);
-        const turns: Turn[] = [...this.history.slice(-6), { role: "user", content: userTurn(question, l) }];
+        // The facts first, from the web: what the model answers from.
+        let facts = "";
+        if (!NO_WEB.test(question.trim()) && question.trim().split(/\s+/).length >= 3) {
+          this.doing = "web_search";
+          facts = await research(question);
+        }
+        const content = userTurn(question, l) + (facts ? `\n\n${FACTS[l]}\n${facts}` : "");
+        const turns: Turn[] = [...this.history.slice(-6), { role: "user", content }];
         const open = (name: string) => { toOpen = name; };
         const tools = toolsFor(question, [...assistantTools(apps, open), ...skillTools(l)]);
         const progress = (tool: string) => { this.doing = tool; };
@@ -296,7 +422,13 @@ class Juno {
           const result = await asked.tool.run(asked.args).catch(e => `Error: ${(e as Error).message}`);
           const facts: Turn = { role: "user", content: `${userTurn(question, l)}\n\n${String(result).slice(0, 3000)}` };
           answer = cleanAnswer(await chat(systemPrompt(l, new Date(), false), [...this.history.slice(-6), facts]));
-        } else answer = cleanAnswer(raw);
+        } else {
+          // Numbered lines, a Markdown table: drawn, not said in a row.
+          const got = fromText(raw);
+          visual = got.visual;
+          answer = cleanAnswer(got.text) || (visual ? " " : "");
+        }
+        if (facts) tags.push("web");
         // Nothing worth showing (a scrap of a tool call): once more, without tools.
         if (!answer) answer = cleanAnswer(await chat(systemPrompt(l, new Date(), false), turns));
         // About something else (the weather to "why is the sky blue"): not shown.
@@ -307,17 +439,27 @@ class Juno {
           answer = cleanAnswer(await translate(answer, l, l, from).then(t => t.text).catch(() => ""));
           if (notIn(answer, l)) answer = "";
         }
-        if (!answer) answer = say(question.trim().split(/\s+/).length <= 2 ? "unclear" : "noAnswer", l);
+        if (!answer.trim() && !visual) answer = say(question.trim().split(/\s+/).length <= 2 ? "unclear" : "noAnswer", l);
         link = drafted.link ?? undefined;
       }
       if (mine !== this.asking) return;
+      answer = answer.trim();
       this.question = question;
       this.reply = answer;
-      this.history.push({ role: "user", content: question }, { role: "assistant", content: answer });
+      this.visual = visual ?? null;
+      const said = visual ? `${answer}\n${visualText(visual)}`.trim() : answer;
+      this.history.push({ role: "user", content: question }, { role: "assistant", content: said });
       this.history = this.history.slice(-12);
-      this.answer(answer);
-      for (const k of assistantLink.heard) k({ question, answer, link });
-      if (config().ai.speak && answer) platform().speak?.(answer, l).catch(() => {});
+      this.answer(answer, visual);
+      for (const k of assistantLink.heard) k({ question, answer, link, visual });
+      // Kept 30 days, with the time and tags: the phone shows it again, Juno finds it.
+      void remember({ question, answer, visual, link, tags: tagsFor(question, [...tags, ...(toOpen ? [toOpen.toLowerCase()] : [])]) });
+      // Something to see (a list, a table, a chart): the Juno app shows it, the panel cannot.
+      if (visual && !this.appOnShow && !toOpen) {
+        const g = this.target().find(x => x.appNames.includes("Juno"));
+        g?.open("Juno");
+      }
+      if (config().ai.speak && said) platform().speak?.(said, l).catch(() => {});
       if (toOpen) {
         // The answer first, then the app it spoke of.
         const name = toOpen;
@@ -331,8 +473,10 @@ class Juno {
     }
   }
 
-  private answer(text: string): void {
-    const lines = wrap(text || "...", WIDTH, "text");
+  private answer(text: string, visual?: Visual): void {
+    // On the panel: the words, then what was drawn as lines (a list item a line, never a row of commas).
+    const lines = [...(text ? wrap(text, WIDTH, "text") : []), ...(visual ? visualText(visual).split("\n").flatMap(x => wrap(x, WIDTH, "text")) : [])];
+    if (!lines.length) lines.push("...");
     this.pages = [];
     for (let i = 0; i < lines.length; i += LINES) this.pages.push(lines.slice(i, i + LINES));
     this.page = 0;

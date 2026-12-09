@@ -12,6 +12,10 @@
 #include "link_v2.h"
 #include "version.h"
 
+/* Pages for the apps after Status: none. Two pages, the Dashboard and Status; the apps open by
+ * Juno ("apri il meteo"), or from the phone. */
+#define APP_PAGES 0
+
 #define W 640
 #define H 200
 #define ID_ROOT 10
@@ -102,7 +106,7 @@ static void use_shell(struct gsys *s)
 {
 	shell_use(s->port.instance);
 	shell_set_dash(&s->dash);
-	shell_set_apps(s->apps, &s->names[0][0], GSYS_NAME_MAX + 1);
+	shell_set_apps(APP_PAGES, &s->names[0][0], GSYS_NAME_MAX + 1); /* no app pages (Juno opens the apps) */
 	/* Status's quick setting, from the view (both lenses alike: the leader's was left as it was). */
 	shell_set_choice(s->v.tab == 0 && s->v.page == 1 && !s->v.switcher ? s->v.highlight : 0);
 	glyphos_list_buf = s->home_list;
@@ -804,7 +808,7 @@ static void go_back(struct gsys *s, int64_t now)
 	s->app_holding = false;
 	s->v.switcher = 0;
 	s->v.highlight = 0;
-	s->v.page = s->v.tab ? (uint8_t)(SHELL_PAGES + s->v.tab - 1) : 0;
+	s->v.page = 0; /* the apps have no page: back is the Dashboard */
 	s->v.tab = 0xff; /* shown afresh */
 	select_tab(s, 0, now);
 }
@@ -833,13 +837,13 @@ static void turn_page(struct gsys *s, int dir, int64_t now)
 	s->v.switcher = 0;
 	s->v.highlight = 0;
 	if (s->v.tab != 0) { /* out of the app, to its page */
-		s->v.page = (uint8_t)(SHELL_PAGES + s->v.tab - 1);
+		s->v.page = 0; /* the apps have no page of their own: the Dashboard */
 		select_tab(s, 0, now);
 		return;
 	}
 	if (s->home && s->showing == s->home) {
 		use_shell(s);
-		int total = SHELL_PAGES + s->apps;
+		int total = SHELL_PAGES; /* the Dashboard and Status: the apps open by Juno, or the phone */
 		if (shell_turn(((s->v.page + dir) % total + total) % total, dir)) {
 			present(s, s->home, now);
 		}
@@ -853,7 +857,7 @@ static void turn_page(struct gsys *s, int dir, int64_t now)
 /* An app's page held: the app. */
 static bool open_app_page(struct gsys *s, int64_t now)
 {
-	if (s->v.tab != 0 || s->v.page < SHELL_PAGES || s->v.page >= SHELL_PAGES + s->apps) {
+	if (s->v.tab != 0 || s->v.page < SHELL_PAGES || s->v.page >= SHELL_PAGES + APP_PAGES) {
 		return false;
 	}
 	select_tab(s, (uint8_t)(s->v.page - SHELL_PAGES + 1), now);
@@ -973,12 +977,17 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 		return;
 	}
 	if (g == GESTURE_LONG_PRESS) {
+		/*
+		 * The right bar held, anywhere: Juno, listening until it is let go. The left one held: what
+		 * the page is for, so that one bar does it all: on the Dashboard Juno, on an app's page the
+		 * app, on Status the quick setting chosen; in an app, back to its page.
+		 */
 		if (!left || (s->v.tab == 0 && s->v.page == 0)) {
-			/* The right bar held, anywhere; the left one on the Dashboard (nowhere to go back to):
-			 * Juno, listening until that bar is let go. */
 			juno_listen(s, true, left);
-		} else {
-			go_back(s, now); /* the left one: back (an app to its page, the pages to the Dashboard) */
+		} else if (s->v.tab == 0 && s->v.page == 1) {
+			status_open(s, now);
+		} else if (!open_app_page(s, now)) {
+			go_back(s, now);
 		}
 		s->home_block = true; /* held on to 3 s: nothing more */
 		return;
@@ -1284,7 +1293,7 @@ static void follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 		use_shell(s);
 		shell_set_choice(v->page == 1 ? v->highlight : 0);
 		if (v->page != s->v.page) {
-			int total = SHELL_PAGES + s->apps;
+			int total = SHELL_PAGES + APP_PAGES;
 			int dir = (v->page - s->v.page + total) % total == 1 ? 1 : -1;
 			if (shell_turn(v->page, dir)) {
 				present(s, s->home, now);

@@ -3,6 +3,8 @@
  * What an app is opened for: the assistant opens Weather "on the next days", the Navigator "to
  * the Duomo"... The opener leaves it here; the app takes it when it starts.
  */
+import type { Visual } from "./visual.ts";
+
 const pending = new Map<string, Record<string, unknown>>();
 
 export function setIntent(app: string, data: Record<string, unknown>): void {
@@ -15,7 +17,7 @@ export function setIntent(app: string, data: Record<string, unknown>): void {
  */
 export const assistantLink = {
   ask: null as ((text: string) => void) | null,
-  heard: new Set<(turn: { question: string; answer: string; error?: boolean; link?: { label: string; url: string } }) => void>(),
+  heard: new Set<(turn: { question: string; answer: string; error?: boolean; link?: { label: string; url: string }; visual?: Visual }) => void>(),
 };
 
 export function takeIntent(app: string): Record<string, unknown> | null {

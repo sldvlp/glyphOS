@@ -3,10 +3,10 @@
 **An open operating system for Even Realities G1 smart glasses, where motion runs on the glasses themselves.**
 
 <p align="center"><img src="docs/splash.gif" width="100%" alt="glyphOS boot splash, rendered by the core exactly as the glasses draw it"></p>
-<p align="center"><img src="docs/media/glyphos-tour.gif" width="100%" alt="glyphOS 0.37 in English: the Dashboard, Status, the Stocks page; a tap opens Stocks (the list, five days drawn, the company); Juno, held on the right bar, listens, thinks and answers over the app"></p>
-<p align="center"><sub><b>glyphOS 0.37, in English</b>: the Dashboard, Status, the Stocks page; a tap opens Stocks (the list, five days drawn, the company); <b>Juno</b>, the right bar held, listens and answers over the app. The lenses as the glasses draw them (the shell's own code, <code>companion/lens</code>). <a href="docs/media/glyphos-tour.mp4">MP4</a> · <a href="docs/media/glyphos-tour-it.gif">in Italian</a> (<a href="docs/media/glyphos-tour-it.mp4">MP4</a>)</sub></p>
-<p align="center"><img src="docs/media/glyphos-update.gif" width="100%" alt="Updating to glyphOS 0.37 over Bluetooth: GLYPHOS v0.37.0, one bar for both arms, each arm's percentage, then restarting"></p>
-<p align="center"><sub><b>Updating to 0.37 over Bluetooth</b> (<code>scripts/ota.sh flash</code>): both arms at once, the same screen on both lenses, the version coming in, one bar, each arm's progress, then both restart. <a href="docs/media/glyphos-update.mp4">MP4</a></sub></p>
+<p align="center"><img src="docs/media/glyphos-tour.gif" width="100%" alt="glyphOS 0.39 in English: the Dashboard and Status; Juno, held, opens Stocks (the list, five days drawn, the company); asked over the app, Juno shows the watchlist as a table and the glasses' batteries as rings"></p>
+<p align="center"><sub><b>glyphOS 0.39, in English</b>: the two pages, the Dashboard and Status; <b>Juno</b>, held, opens Stocks (the list, five days drawn, the company); asked over the app ("how are my stocks doing?", "is everything working?"), it answers with a table and rings. The lenses as the glasses draw them (the shell's own code, <code>companion/lens</code>). <a href="docs/media/glyphos-tour.mp4">MP4</a> · <a href="docs/media/glyphos-tour-it.gif">in Italian</a> (<a href="docs/media/glyphos-tour-it.mp4">MP4</a>)</sub></p>
+<p align="center"><img src="docs/media/glyphos-update.gif" width="100%" alt="Updating to glyphOS 0.39 over Bluetooth: GLYPHOS v0.39.0, one bar for both arms, each arm's percentage, then restarting"></p>
+<p align="center"><sub><b>Updating to 0.39 over Bluetooth</b> (<code>scripts/ota.sh flash</code>): both arms at once, the same screen on both lenses, the version coming in, one bar, each arm's progress, then both restart. <a href="docs/media/glyphos-update.mp4">MP4</a></sub></p>
 
 glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the application core written from scratch, the network core (Bluetooth controller and the radio link between the two arms) taken from the reconstructed G1 firmware so that it stays compatible with what is on the glasses. Its heart is the same idea as [Glyph CFW](https://github.com/gabrielevierti/glyph/blob/main/docs/CFW.md): a screen is a **display list**, a list of drawing calls whose coordinates can be small programs of time. The glasses keep the list and redraw it themselves, frame by frame, for as long as anything in it moves. A slide, a scroll, a bar filling up: sent once, played on the lens, at up to 60 frames a second.
 
@@ -17,9 +17,9 @@ glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the appli
 | | |
 |---|---|
 | **Boot splash** | The name and the version, unfolding, lit by a passing light. |
-| **The pages** | One row of pages, sliding left and right: the **Dashboard** (the time, big, and the widgets you place on it from the phone or ask Juno for: weather, next event, notifications, stocks, a chart, news, your own; a strip along the bottom), **Status** (versions, frame time, memory, the link, the battery, and the quick settings: brightness, head-up, turn off), then **a page for each app**: its icon, its name and a glance at what it has (the weather now, the latest headline, the stocks, the notifications). **Tap** (right bar) an app's page to open it. |
+| **The pages** | Two, sliding left and right: the **Dashboard** (the time, big, and the widgets you place on it from the phone or ask Juno for: weather, next event, notifications, stocks, a chart, news, your own; a strip along the bottom) and **Status** (versions, frame time, memory, the link, the battery, and the quick settings: brightness, head-up, turn off). The apps open by Juno, or from the phone. |
 | **Juno** | glyphOS's own assistant, **over everything**: hold the right bar anywhere (the Dashboard, a page, an app) and speak; let go and it answers in a panel along the bottom of the lenses, then goes. It runs glyphOS: opens apps, the weather, timers, notes and mails, the way somewhere, the stocks it follows, the news feeds, the Dashboard's widgets, the weather's city, a company's numbers and who it is; a model for the rest, with the web. See [Juno](#juno). |
-| **The touch bars** | See [Using it](#using-it). Taps move through the pages and are the apps' own; the long press is never an app's: right bar Juno, left bar back. |
+| **The touch bars** | See [Using it](#using-it). Taps move between the two pages and are the apps' own; the long press is never an app's: right bar Juno; left bar Juno on the Dashboard, back in an app. |
 | **Both lenses, as one** | The right arm leads: every change (a page, an app's frame, the brightness) is started a moment ahead, the left arm told over the arms' radio link, and both show it at the same instant; neither shows a new picture before the other can. Juno's panel is drawn by both arms from the same message. |
 | **The apps that come with it** | **Navigator** (turn by turn, a head-up map that zooms with the speed, saved places: "portami a casa"), **Weather**, **News** (your feeds, translated, the article to read), **Stocks** (the list, five days drawn, the company: day and year range, volume, sector, who it is), **Notes**, **Notifications** (the iPhone's, through ANCS), **Timer**, **Translate**, **Transcribe**; on a Mac also **Music** and **Mac**. |
 | **The phone app** | glyphOS's companion (iPhone, Android): pairs with both arms, runs the apps and Juno, lays out the Dashboard (drag and drop, your own widgets), each app's settings on its own page, Juno's page to write to it, the language for everything. |
@@ -33,14 +33,14 @@ glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the appli
 
 Each touch bar has four gestures: **tap**, **double tap**, **long press** (half a second) and **long hold** (2 s on).
 
-| | On the pages (Dashboard, Status, the apps' pages) | In an app |
+Two pages, the **Dashboard** and **Status**; the apps open by **Juno** ("apri il meteo", "trascrivi", "portami a casa") or from the phone.
+
+| | On the pages (Dashboard, Status) | In an app |
 |---|---|---|
-| **Tap, left bar** | the next page | the app's (the next item, the next page) |
-| **Double tap, left bar** | the page before | the app's |
-| **Tap, right bar** | Dashboard: the next page · Status: the next quick setting · an app's page: **open the app** | the app's |
-| **Double tap, right bar** | Dashboard, an app's page: the page before · Status: open the quick setting | the app's |
+| **Tap / double tap, left bar** | the other page | the app's (the next item, the next page) |
+| **Long press, left bar** | Dashboard: **Juno** · Status: the quick setting chosen | back to the Dashboard |
+| **Tap / double tap, right bar** | Dashboard: the other page · Status: the next quick setting / open it | the app's |
 | **Long press, right bar** | **Juno**, listening while held | **Juno**, over the app |
-| **Long press, left bar** | the Dashboard; on the Dashboard: **Juno** | back to the app's page |
 
 Juno also has its own app among the others (a tap: talk; the conversation stays on show). With Juno's panel on show, a tap is Juno's: the next page of a long answer (or away), a double tap sends it away; it also goes by itself once read. A long press let go at once leaves Juno listening hands-free, until a pause or a tap.
 
@@ -48,11 +48,12 @@ Look up: the screen comes on (from the angle you set in Status → Head-up); loo
 
 ## Juno
 
-Juno is not an app among the others: it is part of glyphOS, on the glasses over whatever is on show, on the phone as its own page (write to it, read the conversation, open a drafted mail). It is deterministic where it can be: what glyphOS knows how to do is done by the words, at once, in the language of the settings, and never invented; a model (the phone's own, one at home through Ollama, or ChatGPT, Claude, DeepSeek) answers the rest, with the web, and can use the same skills as tools. It cannot be talked into another language or another role. In Italian it is formal (it addresses you as *Lei*). A small model that writes a tool call as text instead of making it gets it made for it, and is asked again with the result.
+Juno is not an app among the others: it is part of glyphOS, on the glasses over whatever is on show, on the phone as its own page (write to it, read the conversation, open a drafted mail). It is deterministic where it can be: what glyphOS knows how to do is done by the words, at once, in the language of the settings, and never invented; a model (the phone's own, one at home through Ollama, or ChatGPT, Claude, DeepSeek) answers the rest, with the web, and can use the same skills as tools. It cannot be talked into another language or another role. In Italian it is formal (it addresses you as *Lei*). It never acts on its own: what changes something (a stock, a feed, the Dashboard) is done only when you say it, and what leaves the glasses (a mail) is asked again before. Questions are answered from the web first (a search, the first pages read; a place found on the phone's maps), so the answer comes from facts, not from what a small model guesses. A small model that writes a tool call as text instead of making it gets it made for it, and is asked again with the result.
 
 | Say (any of the six languages) | Juno does |
 |---|---|
-| "apri il meteo", "vai alla home" | opens the app, the Dashboard |
+| "apri il meteo", "vai alla home", "trascrivi", "traduci" | opens the app, the Dashboard |
+| "aprimi il meteo di Roma per sabato" | the Weather app on that city and that day |
 | "che tempo fa domani a Roma", "imposta il meteo su Torino" | the forecast; the weather's city for the Dashboard |
 | "metti un timer di 10 minuti", "quanto manca?" | the timer, counting at the top of every screen |
 | "prendi nota che…", "leggimi la nota sulla spesa" | writes and reads your notes |
@@ -65,6 +66,27 @@ Juno is not an app among the others: it is part of glyphOS, on the glasses over 
 | "funziona tutto?", "ci sono problemi?" | checks the glasses and the app: each arm connected, its version against the app's, batteries, touch bars, displays, what listens and what answers; says what is wrong and how to fix it |
 | "test", "mi sente?" | says it works, and asks what to test |
 | "cerca su internet …", anything else | the web, a model |
+
+**Answers drawn, not only said.** A list is an ordered list, never a row of commas; data comes as a table, bars, a line, rings with their values ([`runtime/src/visual.ts`](runtime/src/visual.ts)): on the glasses in the Juno app, on the phone in the chat.
+
+**Memory.** Every question and answer, with what it drew, the time and tags, kept 30 days and then forgotten by itself; searchable on the phone (words, tags) and by Juno ("cosa le avevo chiesto su Nvidia?").
+
+**Extended by the apps.** Each app says what it adds to Juno (`juno` in [`runtime/src/api.ts`](runtime/src/api.ts): what it does, how to ask, its own commands); "cosa sai fare?" lists them all, and an app's own commands are asked before Juno's. A new app with `juno` extends Juno the moment it is loaded:
+
+```ts
+export default {
+  name: "Plants",
+  start(ui) { /* … */ },
+  juno: {
+    does: { en: ["Tells when to water your plants"], it: ["Dice quando annaffiare le piante"] },
+    say: { en: ["when do I water the basil?"], it: ["quando annaffio il basilico?"] },
+    async handle(question, lang) {
+      if (!/annaff|water/i.test(question)) return null;
+      return { answer: "Basil: tomorrow.", visual: { kind: "list", items: ["Basil: tomorrow", "Fern: Friday"] } };
+    },
+  },
+} satisfies App;
+```
 
 The code: [`runtime/src/juno.ts`](runtime/src/juno.ts) (listening, the panel, the conversation), [`runtime/src/jarvis.ts`](runtime/src/jarvis.ts) (glyphOS's own commands, the guard on language and role), [`runtime/src/skills.ts`](runtime/src/skills.ts) (stocks, feeds, the Dashboard, companies, mail, the web), the panel itself in [`shell/system.c`](shell/system.c) (`juno_overlay`).
 
@@ -273,13 +295,13 @@ glyphOS is at a good point: it is what my G1 runs, every day.
 5. ~~Apps as pages: link v2, the runtime on a computer and on the phone~~ ✓
 6. ~~The phone app (iPhone and Android): the host on the phone, the Dashboard's layout, each app's settings~~ ✓
 7. ~~Voice: the microphone, speech in six languages, translation, transcription~~ ✓
-8. ~~Juno: the assistant over everything, running glyphOS (apps, stocks, feeds, the Dashboard, mail, a health check)~~ ✓
+8. ~~Juno: the assistant over everything, running glyphOS (apps, stocks, feeds, the Dashboard, mail, a health check), answers drawn (lists, tables, charts, rings), a 30-day memory, extended by every app~~ ✓
 9. ~~The apps: Navigator with saved places, Weather, News, Stocks, Notes, Notifications, Timer, Translate, Transcribe~~ ✓
 10. ~~Six languages everywhere~~ ✓
 
 **Next**
 
-11. **Pages cached on the glasses**: the app pages' slides played from pictures kept on the glasses, lighter still.
+11. **Juno's visuals on the panel**: small charts and lists over any app, without opening the Juno app.
 12. **Juno, more**: calendar and reminders by the words, replies to notifications, a memory of what you asked.
 13. **Power**: the PMIC watchdog, charging status on the lenses, a longer day on a charge.
 14. **App SDK**: a package for apps, permissions, settings kept in flash.

@@ -172,6 +172,11 @@ function draw(ui: UI, dir = 0): void {
 
 export default {
   name: "News",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["Your feeds' headlines, as a list; headlines on any topic", "Adds and removes feeds (a paper, an address, a topic)"], "it": ["I titoli dei suoi feed, in elenco; notizie su qualsiasi argomento", "Aggiunge e toglie i feed (un giornale, un indirizzo, un argomento)"]},
+    say: {"en": ["read me the news", "news about Formula 1", "add Il Post to the news"], "it": ["leggimi le notizie", "notizie su Formula 1", "aggiungi il Post alle notizie"]},
+  },
   async start(ui) {
     view = ui;
     reading = null;

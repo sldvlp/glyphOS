@@ -601,37 +601,65 @@ static int check_home(void)
 	static const uint8_t tabs[] = {0x02, 2, 5, 'N','o','t','e','s', 5, 'T','i','m','e','r'};
 	gsys_host_message(g, tabs, sizeof tabs, now_ms());
 	gsys_host_message(l, tabs, sizeof tabs, now_ms());
-	/* The pages: the Dashboard, Status, then a page for each app; tap the next, double tap back. */
+	/* Two pages, the Dashboard and Status: tap the next, double tap back (round). */
 	act(GESTURE_TAP, SLAVE);
 	EXPECT("left tap: Status", g->v.tab == 0 && g->v.page == 1);
+	EXPECT("the left lens too", l->v.tab == 0 && l->v.page == 1);
 	act(GESTURE_TAP, SLAVE);
-	EXPECT("left tap: the first app's page (not the app yet)", g->v.tab == 0 && g->v.page == 2);
-	EXPECT("the left lens too", l->v.tab == 0 && l->v.page == 2);
-	act(GESTURE_TAP, SLAVE);
-	EXPECT("left tap: the next app's page", g->v.page == 3);
-	act(GESTURE_TAP, SLAVE);
-	EXPECT("after the last app's page: the Dashboard again", g->v.tab == 0 && g->v.page == 0);
+	EXPECT("left tap again: the Dashboard (no app pages)", g->v.tab == 0 && g->v.page == 0);
 	act(GESTURE_DOUBLE_TAP, SLAVE);
-	EXPECT("double tap: the one before (the last app's page)", g->v.tab == 0 && g->v.page == 3);
+	EXPECT("double tap: the one before (Status)", g->v.page == 1);
 	act(GESTURE_DOUBLE_TAP, MASTER);
-	EXPECT("right double tap on an app's page: the page before", g->v.tab == 0 && g->v.page == 2);
-	act(GESTURE_TAP, SLAVE);
-	/* A right tap opens the app of the page on show. */
+	EXPECT("right double tap on Status: brightness opens", g->v.switcher == 3);
+	act(GESTURE_LONG_PRESS, MASTER); /* closes it */
+	act(GESTURE_RELEASE, MASTER);
+	EXPECT("closed: Status again", g->v.switcher == 0 && g->v.page == 1);
 	act(GESTURE_TAP, MASTER);
-	EXPECT("right tap on an app's page: the app (Timer)", g->v.tab == 2 && g->v.switcher == 0);
+	EXPECT("Status, right tap: the next quick setting (head-up)", g->v.page == 1 && g->v.highlight == 1);
+	act(GESTURE_TAP, MASTER);
+	act(GESTURE_TAP, MASTER);
+	EXPECT("and round again (brightness)", g->v.highlight == 0);
+	act(GESTURE_LONG_PRESS, SLAVE);
+	act(GESTURE_RELEASE, SLAVE);
+	EXPECT("Status, left held: the quick setting chosen opens (brightness)", g->v.switcher == 3);
+	EXPECT("on the left lens too", l->v.switcher == 3);
+	act(GESTURE_LONG_PRESS, MASTER);
+	act(GESTURE_RELEASE, MASTER);
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("the Dashboard", g->v.tab == 0 && g->v.page == 0);
+	/* The left bar held on the Dashboard: Juno; let go, done. */
+	act(GESTURE_LONG_PRESS, SLAVE);
+	EXPECT("left hold on the Dashboard: Juno listens", g->juno_hold && g->v.tab == 0);
+	act(GESTURE_RELEASE, MASTER);
+	EXPECT("the right bar let go: still listening (the left holds)", g->juno_hold);
+	act(GESTURE_RELEASE, SLAVE);
+	EXPECT("the left let go: done", !g->juno_hold && !g->holding);
+	/* The right bar held on the Dashboard (long): Juno, the Dashboard stays. */
+	press(3300);
+	EXPECT("right bar held on the Dashboard: Juno listened, the Dashboard stayed", g->v.tab == 0 && g->v.page == 0 &&
+	       !g->juno_hold);
+	/* A let-go lost: the next tap ends the listening, nothing stuck. */
+	act(GESTURE_LONG_PRESS, MASTER);
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("a tap after a lost let-go: not listening any more", !g->juno_hold && !g->holding);
+	act(GESTURE_DOUBLE_TAP, SLAVE);
+	act(GESTURE_DOUBLE_TAP, SLAVE);
+	/* An app, opened by Juno or the phone (the host's SELECT). */
+	static const uint8_t select[] = {0x04, 2, 0};
+	gsys_host_message(g, select, sizeof select, now_ms());
+	gsys_host_message(l, select, sizeof select, now_ms());
+	follow();
+	EXPECT("opened by the host: the app (Timer)", g->v.tab == 2);
 	EXPECT("the left lens too", l->v.tab == 2);
 	act(GESTURE_TAP, SLAVE);
 	act(GESTURE_DOUBLE_TAP, SLAVE);
 	act(GESTURE_TAP, MASTER);
 	EXPECT("taps on either bar in an app: the app's (still the app)", g->v.tab == 2);
-	/* The right bar held, anywhere: Juno listening, the app still under it. */
 	act(GESTURE_LONG_PRESS, MASTER);
-	EXPECT("right hold in an app: Juno listens", g->juno_hold && g->holding && g->v.tab == 2);
+	EXPECT("right hold in an app: Juno listens over it", g->juno_hold && g->v.tab == 2);
 	act(GESTURE_HOME, MASTER);
 	act(GESTURE_HOME, SLAVE);
 	EXPECT("held on for long: still listening, still the app", g->juno_hold && g->v.tab == 2);
-	act(GESTURE_RELEASE, SLAVE);
-	EXPECT("the left bar let go: still listening", g->juno_hold);
 	act(GESTURE_RELEASE, MASTER);
 	EXPECT("let go: Juno stops listening", !g->juno_hold && !g->holding);
 	/* Juno's panel: shown on both lenses; a tap is its own while it shows. */
@@ -646,56 +674,12 @@ static int check_home(void)
 	gsys_host_message(g, away, sizeof away, now_ms());
 	gsys_host_message(l, away, sizeof away, now_ms());
 	EXPECT("Juno gone", !g->juno && !l->juno);
-	/* The left bar held: back, the app to its page; held on, not further. */
+	/* The left bar held in an app: back to the Dashboard. */
 	act(GESTURE_LONG_PRESS, SLAVE);
 	act(GESTURE_HOME, SLAVE);
 	act(GESTURE_RELEASE, SLAVE);
-	EXPECT("left held in an app: back to its page", g->v.tab == 0 && g->v.page == 3);
-	act(GESTURE_LONG_PRESS, SLAVE);
-	act(GESTURE_RELEASE, SLAVE);
-	EXPECT("left held on the pages: the Dashboard", g->v.tab == 0 && g->v.page == 0);
-	/* Status: the quick settings on the right bar (tap the next, double tap opens). */
-	act(GESTURE_TAP, SLAVE);
-	EXPECT("Status", g->v.tab == 0 && g->v.page == 1);
-	act(GESTURE_TAP, MASTER);
-	EXPECT("Status, right tap: the next quick setting (head-up)", g->v.page == 1 && g->v.highlight == 1);
-	act(GESTURE_TAP, MASTER);
-	act(GESTURE_TAP, MASTER);
-	EXPECT("and round again (brightness)", g->v.highlight == 0);
-	act(GESTURE_DOUBLE_TAP, MASTER);
-	EXPECT("right double tap: brightness opens", g->v.switcher == 3);
-	EXPECT("on the left lens too", l->v.switcher == 3);
-	act(GESTURE_LONG_PRESS, MASTER); /* closes it */
-	act(GESTURE_RELEASE, MASTER);
-	EXPECT("closed: Status again", g->v.switcher == 0 && g->v.tab == 0 && g->v.page == 1);
-	/* The right bar held on the Dashboard: Juno, not an app. */
-	act(GESTURE_DOUBLE_TAP, SLAVE);
-	press(3300);
-	EXPECT("right bar held on the Dashboard: Juno listened, the Dashboard stayed", g->v.tab == 0 && g->v.page == 0 &&
-	       !g->juno_hold);
-	/* The left bar held on the Dashboard: Juno too (nowhere to go back to); let go, done. */
-	act(GESTURE_LONG_PRESS, SLAVE);
-	EXPECT("left hold on the Dashboard: Juno listens", g->juno_hold && g->v.tab == 0);
-	act(GESTURE_RELEASE, MASTER);
-	EXPECT("the right bar let go: still listening (the left holds)", g->juno_hold);
-	act(GESTURE_RELEASE, SLAVE);
-	EXPECT("the left let go: done", !g->juno_hold && !g->holding);
-	/* A let-go lost: the next tap ends the listening, nothing stuck. */
-	act(GESTURE_LONG_PRESS, MASTER);
-	act(GESTURE_TAP, SLAVE);
-	EXPECT("a tap after a lost let-go: not listening any more", !g->juno_hold && !g->holding);
-	/* An app put on show from the phone: the left bar held leaves it. */
-	static const uint8_t select[] = {0x04, 2, 0};
-	gsys_host_message(g, select, sizeof select, now_ms());
-	gsys_host_message(l, select, sizeof select, now_ms());
-	EXPECT("opened from the phone: the app", g->v.tab == 2);
-	act(GESTURE_LONG_PRESS, SLAVE);
-	act(GESTURE_HOME, SLAVE);
-	act(GESTURE_RELEASE, SLAVE);
-	EXPECT("left held: out of it, to its page", g->v.tab == 0 && g->v.page == 3);
-	act(GESTURE_LONG_PRESS, SLAVE);
-	act(GESTURE_RELEASE, SLAVE);
-	EXPECT("left held again: the Dashboard", g->v.tab == 0 && g->v.page == 0);
+	EXPECT("left held in an app: the Dashboard", g->v.tab == 0 && g->v.page == 0);
+	EXPECT("the left lens too", l->v.tab == 0 && l->v.page == 0);
 	return bad ? 1 : 0;
 }
 

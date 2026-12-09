@@ -7,6 +7,7 @@
  */
 import { missing } from "./ai.ts";
 import type { Lang } from "./skills.ts";
+import type { Visual } from "./visual.ts";
 
 export interface ArmFacts {
   connected: boolean;
@@ -53,8 +54,9 @@ const S = {
 const say = (k: keyof typeof S, l: Lang, v: Record<string, string | number> = {}) => S[k][l].replace(/\{(\w+)\}/g, (_, x) => String(v[x] ?? ""));
 
 /** What is fine, and what is not: one sentence for Juno. */
-export async function systemReport(l: Lang): Promise<string> {
-  if (!source) return say("noSource", l);
+export async function systemReport(l: Lang): Promise<{ answer: string; visual?: Visual; tags: string[] }> {
+  const tags = ["sistema", "occhiali"];
+  if (!source) return { answer: say("noSource", l), tags };
   const f = await source();
   const side = (s: "L" | "R") => say(s === "L" ? "left" : "right", l);
   const issues: string[] = [];
@@ -77,9 +79,13 @@ export async function systemReport(l: Lang): Promise<string> {
   const sp = missing("speech"), ch = missing("chat");
   if (sp) issues.push(say("speech", l, { e: sp }));
   if (ch) issues.push(say("chat", l, { e: ch }));
+  // The batteries as rings, drawn.
+  const rings: Visual = { kind: "rings", items: (["L", "R"] as const).filter(s => f.arms[s]?.battery != null).map(s => ({ label: s, value: f.arms[s]!.battery!, max: 100, unit: "%" })) };
   if (!issues.length) {
     const b = (["L", "R"] as const).map(s => f.arms[s]?.battery != null ? `${s} ${f.arms[s]!.battery}%` : "").filter(Boolean).join(", ");
-    return say("allGood", l, { b, v: f.arms.R?.version ?? f.arms.L?.version ?? f.os, a: f.app });
+    return { answer: say("allGood", l, { b, v: f.arms.R?.version ?? f.arms.L?.version ?? f.os, a: f.app }), visual: rings.items.length ? rings : undefined, tags };
   }
-  return say("problems", l, { n: issues.length === 1 ? say("one", l) : say("many", l, { k: issues.length }), l: issues.join("; ") + "." });
+  // The problems as a list, one a line.
+  const n = issues.length === 1 ? say("one", l) : say("many", l, { k: issues.length });
+  return { answer: say("problems", l, { n, l: "" }).replace(/[:\s]+$/, ":"), visual: { kind: "list", items: issues.map(x => x[0].toUpperCase() + x.slice(1)) }, tags };
 }

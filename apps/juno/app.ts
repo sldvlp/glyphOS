@@ -6,17 +6,32 @@
 // Juno itself is runtime/src/juno.ts: this only draws it.
 import type { App, UI } from "../../runtime/src/api.ts";
 import { juno } from "../../runtime/src/juno.ts";
+import { drawVisual, visualPages } from "../../runtime/src/visual.ts";
 
 const WIDTH = 560;
 let view: UI | null = null;
 let off: (() => void) | null = null;
 let drawnAt = 0;
 let shown = "";
+let page = 0; // of the answer on show: what it drew first, then its words
+let shownReply = "";
+
+/** The answer's pages here: the visual's (a list, a table, a chart), then the words, three lines each. */
+function answerPages(ui: UI): { visual: number; text: string[][] } {
+  const v = juno.visual ? visualPages(juno.visual, ui) : 0;
+  const lines = juno.reply ? ui.wrap(juno.reply, WIDTH) : [];
+  const text: string[][] = [];
+  // With a visual, its words go above it (one line), the rest after.
+  const rest = juno.visual ? lines.slice(1) : lines;
+  for (let i = 0; i < rest.length; i += 3) text.push(rest.slice(i, i + 3));
+  return { visual: v, text };
+}
 
 function draw(ui: UI): void {
   const st = juno.state;
   // Not again for nothing: the voice moves the bars a few times a second at most.
-  const key = `${st}|${juno.pageOnShow}|${juno.question}|${juno.reply}|${st === "listening" ? Math.round(juno.level * 6) : ""}`;
+  if (juno.reply + juno.question !== shownReply) { shownReply = juno.reply + juno.question; page = 0; }
+  const key = `${st}|${page}|${juno.question}|${juno.reply}|${st === "listening" ? Math.round(juno.level * 6) : ""}`;
   if (key === shown) return;
   if (st === "listening" && Date.now() - drawnAt < 220 && shown.startsWith("listening")) return;
   shown = key;
@@ -42,15 +57,20 @@ function draw(ui: UI): void {
     const word = "Thinking", w = ui.measure(word), x = Math.round(320 - (w + 46) / 2);
     s.text(word, x, 84, { level: 15 });
     for (let i = 0; i < 3; i++) s.box(x + w + 10 + i * 13, ui.wave(104, 92, 900, { phase: -i * 150 }), 6, 6, { fill: 15, radius: 3 });
-  } else if (juno.reply) {
-    const pages = juno.answerPages.length;
-    const p = st === "answer" ? juno.pageOnShow : 0;
-    s.header("Juno", pages > 1 && st === "answer" ? `${p + 1} / ${pages}` : "");
-    s.text(fit(ui, juno.question), 40, 44, { font: "small", level: 7 });
-    const lines = st === "answer" || st === "error" ? juno.answerPages[p] ?? [] : ui.wrap(juno.reply, WIDTH).slice(0, 3);
-    lines.forEach((l, i) => s.text(l, 40, 70 + i * 30, { level: st === "error" ? 11 : 15 }));
-    const more = st === "answer" && p + 1 < pages;
-    s.hints(["tap", more ? "next" : "talk"]);
+  } else if (juno.reply || juno.visual) {
+    const { visual, text } = answerPages(ui);
+    const pages = visual + text.length || 1;
+    s.header("Juno", pages > 1 ? `${page + 1} / ${pages}` : "");
+    if (page < visual && juno.visual) {
+      // What it drew; its first line of words above it.
+      const first = juno.reply ? ui.wrap(juno.reply, WIDTH)[0] ?? "" : "";
+      s.text(first || fit(ui, juno.question), 40, 42, { font: first ? "text" : "small", level: first ? 15 : 7 });
+      drawVisual(s, ui, juno.visual, page, juno.visual.title ? 90 : 72);
+    } else {
+      s.text(fit(ui, juno.question), 40, 44, { font: "small", level: 7 });
+      (text[page - visual] ?? []).forEach((l, i) => s.text(l, 40, 70 + i * 30, { level: st === "error" ? 11 : 15 }));
+    }
+    s.hints(["tap", page + 1 < pages ? "next" : "talk"]);
   } else {
     s.header("Juno", "");
     s.text("Tap and speak", 320, 66, { center: true, level: 15 });
@@ -71,6 +91,12 @@ function fit(ui: UI, text: string): string {
 export default {
   name: "Juno",
   talks: true,
+  juno: {
+    does: {
+      en: ["Juno as an app: the conversation on show, with its lists, tables and charts"],
+      it: ["Juno come app: la conversazione a schermo, con liste, tabelle e grafici"],
+    },
+  },
   start(ui) {
     view = ui;
     shown = "";
@@ -81,8 +107,10 @@ export default {
   },
   input(gesture, ui) {
     if (gesture === "tap") {
+      const { visual, text } = answerPages(ui);
       if (juno.state === "listening") juno.send();
-      else if (!juno.nextPage() && juno.state !== "thinking" && juno.state !== "sending") juno.listen(on => ui.listen(on));
+      else if ((juno.reply || juno.visual) && page + 1 < visual + text.length && juno.state !== "thinking") { page++; shown = ""; draw(ui); }
+      else if (juno.state !== "thinking" && juno.state !== "sending") juno.listen(on => ui.listen(on));
     } else if (gesture === "double") {
       juno.cancel();
     }

@@ -46,6 +46,11 @@ function draw(ui: UI) {
 
 export default {
   name: "Timer",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["Timers of any length, counting at the top of every screen"], "it": ["Timer di qualsiasi durata, che contano in alto su ogni schermata"]},
+    say: {"en": ["set a timer for 10 minutes", "how long is left?"], "it": ["mettimi un timer di 10 minuti", "quanto manca?"]},
+  },
   start(ui) {
     view = ui;
     off?.();

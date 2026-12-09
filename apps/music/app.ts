@@ -65,6 +65,11 @@ function draw(ui: UI) {
 
 export default {
   name: "Music",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["What is playing on the Mac, play and pause"], "it": ["Cosa suona sul Mac, play e pausa"]},
+    say: {"en": ["open music"], "it": ["apri la musica"]},
+  },
   desktop: true,
   async start(ui) {
     await read();

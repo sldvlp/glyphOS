@@ -67,6 +67,11 @@ function listen(ui: UI, yes: boolean): void {
 
 export default {
   name: "Transcribe",
+  // What Juno can do with it ("cosa sai fare?" lists it).
+  juno: {
+    does: {"en": ["Writes down what is said around you"], "it": ["Scrive quello che si dice intorno a lei"]},
+    say: {"en": ["transcribe"], "it": ["trascrivi"]},
+  },
   talks: true,
   start(ui) {
     view = ui;
