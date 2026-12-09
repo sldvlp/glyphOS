@@ -22,9 +22,9 @@
 <!-- ── home: the glasses, the apps ─────────────────────────────────────── -->
 <main id="home">
   <header class="top">
-    <div><div class="wm">glyphOS</div><div class="versions" id="versions"></div></div>
+    <div class="brand"><div class="wm-row"><div class="wm">glyphOS</div><svg class="logo" viewBox="0 0 48 24"><circle cx="13" cy="13" r="8.5"/><circle cx="35" cy="13" r="8.5"/><path d="M21 11.5q3-3 6 0"/><path d="M4.5 12 L1 10.5M43.5 12 L47 10.5"/><path class="hud" d="M9 13h6M31 13h6"/></svg></div><div class="versions" id="versions"></div></div>
     <button id="open-settings" class="icon" aria-label="Settings">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>
+<svg viewBox="0 0 24 24" class="gear"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/><path d="M4 12h5M13 12h7"/><circle cx="11" cy="12" r="2.2"/></svg>
     </button>
   </header>
 
@@ -34,9 +34,10 @@
       <div class="status" id="status-line">Glasses not connected</div>
       <div class="batteries" id="arms"></div>
     </div>
-    <div class="controls">
-      <button id="connect" class="primary">Connect</button>
-      <div class="seg screen"><span>Screen</span><button id="wake" class="needs-glasses">On</button><button id="sleep" class="needs-glasses">Off</button></div>
+    <button id="connect" class="primary wide">Connect</button>
+    <div class="screen-row">
+      <span>Screen</span>
+      <div class="row"><button id="wake" class="needs-glasses ghost">On</button><button id="sleep" class="needs-glasses ghost">Off</button></div>
     </div>
   </section>
 
@@ -46,6 +47,60 @@
 </main>
 
 <!-- ── a sheet: one app, opened from the grid ──────────────────────────── -->
+<div id="editor-back" class="editor-back" hidden></div>
+<div id="editor" class="editor" hidden>
+  <header class="editor-top"><span class="editor-icon" id="editor-icon"></span><h1 id="editor-title"></h1><button id="editor-done" class="primary">Done</button></header>
+  <div id="editor-body"></div>
+</div>
+<div id="editors" hidden>
+  <div data-edit="stocks">
+    <div class="chips" id="stock-chips"></div>
+    <div class="row"><input id="stock-add" placeholder="AAPL, ENI.MI, BTC-EUR…" autocapitalize="characters" autocorrect="off"><button id="stock-add-go" class="ghost">Add</button></div>
+    <div class="step">Prices in</div>
+    <div class="seg" id="currency"><button data-v="EUR">Euro €</button><button data-v="USD">Dollar $</button><button data-v="">As quoted</button></div>
+  </div>
+  <div data-edit="chart">
+    <label>The stock drawn<select id="dash-chart"></select></label>
+    <p class="dim">One of your stocks (Stocks), its last days as a line, with its price and change.</p>
+  </div>
+  <div data-edit="news">
+    <label>Source<select id="news-pick"></select></label>
+    <label class="news-custom">Feed address (RSS)<input id="news-url" inputmode="url" autocapitalize="off"></label>
+    <p class="dim">For more sources at once: make your own widget, "Feed".</p>
+  </div>
+  <div data-edit="weather">
+    <label>City<input id="place"></label>
+  </div>
+  <div data-edit="calendar">
+    <p class="dim" id="cal-state">The next event from the calendars on this iPhone: iCloud, Google, Outlook, and TimeTree once it syncs to the iPhone's calendar (TimeTree: Settings > Calendar sync).</p>
+    <button id="cal-connect" class="primary wide">Connect the calendars</button>
+    <div class="cal-list" id="cal-list"></div>
+  </div>
+  <div data-edit="notifications">
+    <p class="dim">The iPhone's notifications come by themselves once the glasses are paired with it (iPhone Settings > Bluetooth), and the timer's and the apps' too.</p>
+  </div>
+  <div data-edit="clock">
+    <p class="dim">The time and the date. In a small box, just the time.</p>
+  </div>
+  <div data-edit="custom">
+    <label>What it shows<div class="seg wrap" id="w-type">
+      <button data-v="text">Text</button><button data-v="feed">Feed</button><button data-v="stock">Stock</button>
+      <button data-v="countdown">Countdown</button><button data-v="weather">Weather</button><button data-v="web">Web value</button>
+    </div></label>
+    <label>Name<input id="w-label" maxlength="20" placeholder="Shown above it"></label>
+    <label class="w-f" data-for="text">Text<textarea id="w-text" rows="3" placeholder="Anything: a note, a reminder, a quote"></textarea></label>
+    <label class="w-f" data-for="feed">Feed address (RSS)<input id="w-feed" inputmode="url" autocapitalize="off" placeholder="https://…/rss.xml"></label>
+    <label class="w-f" data-for="stock">Symbol<input id="w-symbol" autocapitalize="characters" autocorrect="off" placeholder="AAPL, ENI.MI, BTC-EUR"></label>
+    <label class="w-f" data-for="countdown">Date<input id="w-date" type="date"></label>
+    <label class="w-f" data-for="weather">City<input id="w-place" placeholder="Roma, London…"></label>
+    <label class="w-f" data-for="web">Address<input id="w-url" inputmode="url" autocapitalize="off" placeholder="https://api…  (JSON or text)"></label>
+    <label class="w-f" data-for="web">Where the value is (JSON)<input id="w-path" autocapitalize="off" autocorrect="off" placeholder="data.price  or  items.0.name"></label>
+    <label class="w-f" data-for="web">After the value<input id="w-suffix" placeholder="°C, EUR, …"></label>
+    <p class="dim w-hint"></p>
+    <div class="row"><button id="w-save" class="primary">Save</button><button id="w-delete" class="ghost">Delete</button></div>
+  </div>
+</div>
+
 <div id="sheet" class="sheet" hidden>
   <div class="sheet-panel">
     <header class="sheet-top">
@@ -55,17 +110,28 @@
     <div class="sheet-body">
       <section data-panel="Dashboard">
         <div class="card">
-          <h2>Sources</h2>
-          <label>Stocks (Yahoo Finance)<input id="stocks" placeholder="AAPL, NVDA, FTSEMIB.MI"></label>
-          <label>News: RSS feed<input id="news-url" inputmode="url"></label>
-          <label>Source name<input id="news-source"></label>
-          <label>Calendars (.ics links, one per line)<textarea id="calendars" rows="3" spellcheck="false"></textarea></label>
-          <label>Weather: city<input id="place"></label>
-          <div class="row"><button id="save" class="primary">Save</button><span id="saved" class="dim"></span></div>
+          <h2>Layout</h2>
+          <div class="preview"><canvas id="dash-preview" width="640" height="200"></canvas></div>
+          <div class="preview-note">Live, as on the glasses</div>
+          <div class="step">1 · Pick a shape</div>
+          <div class="shapes" id="shapes"></div>
+          <div class="step">2 · Drag widgets into the boxes and the strip. Tap one to set it up.</div>
+          <div class="slots" id="slots"></div>
+          <div class="strip" id="strip"></div>
+          <div class="step">Widgets</div>
+          <div class="tray" id="tray"></div>
+          <button id="widget-new" class="ghost wide new-widget">+ Make your own widget</button>
         </div>
+      </section>
+
+      <section data-panel="Timer">
         <div class="card">
-          <h2>A notification</h2>
-          <div class="row"><input id="note" placeholder="A reminder on the dashboard"><button id="notify" class="ghost">Send</button></div>
+          <h2>How long</h2>
+          <div class="chips pick" id="timer-picks"></div>
+          <div class="row"><input id="timer-min" type="number" inputmode="decimal" min="0.1" step="0.5" placeholder="Minutes"><button id="timer-go" class="primary">Start</button></div>
+          <div class="timer-now"><span id="timer-left">--:--</span><small id="timer-state"></small></div>
+          <div class="row"><button id="timer-pause" class="ghost">Pause</button><button id="timer-reset" class="ghost">Reset</button></div>
+          <p class="dim">Or ask the assistant: "a timer for 5 minutes". It counts down small at the top of the glasses, wherever you are; when it rings, it blinks there.</p>
         </div>
       </section>
 
@@ -117,12 +183,20 @@
 
     <h2 class="label">Heads-up</h2>
     <div class="card">
-      <p id="cal-step" class="dim">Put the glasses on, look straight ahead and tap Start.</p>
+      <p id="cal-step" class="dim">Put the glasses on and tap Start: the glasses show you what to do, and where your head is.</p>
       <div class="row"><button id="cal" class="needs-glasses primary">Start</button><button id="cal-reset" class="needs-glasses ghost">Default</button></div>
     </div>
 
     <h2 class="label">Intelligence</h2>
     <div id="ai-page">
+      <div class="card">
+        <h2>You</h2>
+        <label>You speak<select id="me">
+          <option value="it">Italian</option><option value="en">English</option><option value="es">Spanish</option>
+          <option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option>
+        </select></label>
+        <p class="dim">The assistant listens in it, and answers in it.</p>
+      </div>
       <div class="card">
         <h2>Who answers</h2>
         <label>Service<select id="chat-provider">
@@ -171,7 +245,6 @@
           <option value="ko">Korean</option><option value="ru">Russian</option><option value="ar">Arabic</option>
         </select></label>
         <p class="dim">What anyone says is translated into it, whatever the language; what you say goes back into theirs.</p>
-        <label class="switch"><input id="speak" type="checkbox"><span></span>Read the answers aloud</label>
         <div class="row"><button id="ai-save" class="primary">Save</button><span id="ai-saved" class="dim"></span></div>
         <p class="dim">Keys stay on this phone.</p>
       </div>
@@ -194,7 +267,7 @@
     </div>
 
     <h2 class="label">Log</h2>
-    <div class="card"><pre id="log"></pre></div>
+    <div class="card"><pre id="log"></pre><div class="row"><button id="log-copy" class="ghost">Copy</button></div></div>
   </div>
 </div>
 

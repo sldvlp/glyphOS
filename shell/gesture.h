@@ -17,7 +17,7 @@
 
 #define GESTURE_LONG_MS 550
 #define GESTURE_DOUBLE_MS 300
-#define GESTURE_HOME_MS 3000 /* held this long: back to the Dashboard, from anywhere */
+#define GESTURE_HOME_MS 2000 /* held this long: back to the Dashboard, from anywhere */
 
 /* RELEASE: the finger left the bar after a long press (hold to talk ends). */
 enum gesture { GESTURE_NONE, GESTURE_TAP, GESTURE_DOUBLE_TAP, GESTURE_LONG_PRESS, GESTURE_RELEASE, GESTURE_HOME };

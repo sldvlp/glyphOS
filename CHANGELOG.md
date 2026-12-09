@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.20.0 + companion 0.12.0 (2026-12-09)
+
+- Carousel: a hold opens the app at once (no letting go); holding on no longer goes home.
+- Dashboard weather: an icon and "6°" with the degree ring, the words beside it; sun and cloud
+  apart in the "partly cloudy" icon (everywhere).
+- Weather app: the temperature as big as the icon, the sky in words, LOW / HIGH labelled, a drop
+  and the chance of rain (no bar); nothing crosses the column lines. The assistant's cards too.
+- Timer: a stopwatch beside its countdown at the top. When it rings, the whole screen says "TIME'S
+  UP" (tap: stop, back to where you were).
+
+## 0.19.0 + companion 0.11.0 (2026-12-09)
+
+- Dashboard editor: shapes, widgets dragged into the boxes and into the bottom strip (in the order
+  you want). Tap a widget for its settings (stocks, news, weather, calendar…), in a panel.
+- Your own widgets, up to eight: a text, any RSS feed, a stock, a countdown, the weather somewhere
+  else, a value from any web address (JSON or text). In a box or in the strip.
+- Fixed: the Dashboard's settings showed in every app's page (Assistant, Navigator…).
+- Assistant: a voice wave while it listens; "Thinking" with bouncing dots, alone in the middle.
+- Italian: the language you speak was lost when other AI settings were saved, so the phone guessed
+  and English won. Now it listens in your language; if the iPhone's offline Italian hears nothing,
+  Apple's online recognizer tries (better Italian). Common words ("timer", "minuti") tip it.
+- The glasses' messages are handled in order (the right bar's Assistant shortcut opens, then listens).
+
+## 0.18.0 + companion 0.10.0 (2026-12-09)
+
+- Dashboard: a grid of 4 columns and 2 rows; every box (clock, next event, notifications, weather,
+  stocks, chart, news) anywhere and any size. The clock can be small. Long headlines in small type
+  over two lines. Weather "LOW 1  HIGH 8". The chart: symbol, price and change on one line.
+- The app's Dashboard editor: the Dashboard as on the glasses, boxes you drag and resize with a finger,
+  live. Prices in euro or dollars (converted). The calendar from the iPhone's own calendars (Apple,
+  Google, Outlook, TimeTree synced), no .ics links.
+- "Stocks and news" scrolls again (one headline, shorter). Stocks every minute, by themselves.
+- Timer: started from the assistant or the phone, it counts down small at the top of the glasses,
+  wherever you are; when it rings, it blinks there. The Timer app no longer opens by itself.
+- Assistant: right bar held 2 s opens it listening; let go at once and it keeps listening until a tap.
+  The weather for any day of the next 16, drawn as a card (icons, low and high, rain). Opens apps only
+  when asked.
+- Weather app: icons, the city, low on the left, 16 days four at a time.
+- Brightness and the heads-up calibration show on the glasses (the degrees live while you look up).
+- "Open on the glasses" always turns the screen on, on both lenses.
+- App: the glasses icon right of "glyphOS"; a new settings icon.
+
+## 0.17.0 + companion 0.9.0 (2026-12-09)
+
+- **In an app the screen stays when the head goes down.** The Dashboard follows
+  the head (off a few seconds after the last touch with the head down, also when
+  you come back to it from an app); the left bar held 3 s leaves an app for it.
+- **A Dashboard you lay out from the phone.** Two places on the right (next event,
+  notifications, weather, three stocks, a stock's chart over the last days, news)
+  and the bottom strip (stocks and news, one of them, or nothing); new DASH
+  sections: weather, layout, chart. The phone's Dashboard sheet: the layout,
+  stocks as chips, the chart's symbol, news from a list of sources (or any feed),
+  the city, the calendars; saved as it changes, the app's lens shows it at once.
+  The test notification is gone: notifications come by themselves.
+- **A timer of any length** (runtime/src/timer.ts): from the phone (1 to 60
+  minutes, or any), from the Timer on the glasses (double tap: the next length), or
+  the assistant ("a timer for 5 minutes", start_timer). When it rings the Timer
+  comes on show with the screen on (SELECT's new wake flag), flashing, and the
+  phone says it.
+- **The assistant listens in your language** ("You speak", in Settings): one
+  recognizer, not a guess among several; and it opens an app only when asked
+  for what the app shows.
+- Brightness set from the phone turns the screen on, to see it. Head-up shows,
+  live, where the head is against where the dashboard opens.
+- Companion: the glasses as the logo by the name, a real gear for Settings, the
+  screen's On and Off under their label, "Left temple" / "Right temple" on one
+  line, Copy for the app's log; "Read the answers aloud" is gone.
+
 ## 0.16.1 + companion 0.8.1 (2026-12-09)
 
 - **The left lens shows the apps.** The follower showed an app frame only when its

@@ -336,6 +336,8 @@ static void draw_placeholder(struct gsys *s, int64_t now)
  */
 static void show_tab(struct gsys *s, int64_t now);
 static void draw_bright(struct gsys *s, int64_t now);
+static void screen_on(struct gsys *s, int64_t now);
+static void dash_refresh(struct gsys *s, int64_t now);
 static void bright_gesture(struct gsys *s, enum gesture g, int64_t now);
 
 static void draw_calibrate(struct gsys *s, int64_t now)
@@ -349,7 +351,10 @@ static void draw_calibrate(struct gsys *s, int64_t now)
 	struct gx_dl d;
 	gx_dl_begin(&d, m->list, MENU_LIST_CAP);
 	gx_dl_clear(&d, 0, NULL);
-	int step = s->v.highlight;
+	/* The highlight: the step, or (16 + 30 + degrees) "now look up" with where the head is now: in the
+	 * view, so the other lens draws the same. */
+	int step = s->v.highlight >= 16 ? CAL_UP : s->v.highlight;
+	int live = s->v.highlight >= 16 ? s->v.highlight - 46 : -999;
 	static const char *const counter[4] = {"1 / 2", "2 / 2", "", ""};
 	bar(s, &d, "HEAD-UP", counter[step & 3]);
 	static const char *const line1[4] = {"Look straight ahead", "Now look up", "Saved", "No motion sensor"};
@@ -359,7 +364,16 @@ static void draw_calibrate(struct gsys *s, int64_t now)
 	const char *a = line1[step & 3], *b = line2[step & 3];
 	gx_dl_text(&d, &m->glyphs, f, a, W / 2 - gx_text_width(f, a) / 2, 70, &rise, 15, NULL);
 	gx_dl_text(&d, &m->glyphs, sm, b, W / 2 - gx_text_width(sm, b) / 2, 110, &rise, 6, NULL);
-	if (step <= CAL_UP) {
+	if (step == CAL_UP && live > -999) {
+		/* Live: how far up the head is now, from "ahead". */
+		char now_s[32];
+		snprintf(now_s, sizeof now_s, "NOW %d DEGREES UP", live);
+		gx_dl_text(&d, &m->glyphs, sm, now_s, W / 2 - gx_text_width(sm, now_s) / 2, 142, &rise, 15, NULL);
+		int w = live < 0 ? 0 : live > 60 ? 360 : live * 6;
+		gx_dl_fill(&d, gx_px(W / 2 - 180), gx_px(162), gx_px(360), gx_px(3), 3);
+		gx_dl_fill(&d, gx_px(W / 2 - 180), gx_px(162), gx_px(w), gx_px(3), 15);
+	}
+	if (step <= CAL_UP && live <= -999) {
 		static const char *const hint[4] = {"TAP", "OK", "DOUBLE", "CANCEL"};
 		int total = 0;
 		for (int k = 0; k < 4; k++) {
@@ -377,6 +391,46 @@ static void draw_calibrate(struct gsys *s, int64_t now)
 	}
 }
 
+void gsys_preview(struct gsys *s, int what, int value, int64_t now)
+{
+	if (what == GSYS_PREVIEW_CLOSE) {
+		if (s->v.switcher == SW_BRIGHT || s->v.switcher == SW_CALIBRATE) {
+			s->v.switcher = 0;
+			s->v.changes++;
+			show_tab(s, now);
+		}
+		return;
+	}
+	if (!s->v.on) {
+		screen_on(s, now);
+	}
+	s->v.changes++;
+	if (what == GSYS_PREVIEW_BRIGHT) {
+		s->v.switcher = SW_BRIGHT;
+		s->v.highlight = (uint8_t)(value % BRIGHT_STEPS);
+		s->bright_step = s->v.highlight;
+		draw_bright(s, now);
+	} else {
+		s->v.switcher = SW_CALIBRATE;
+		s->v.highlight = (uint8_t)value;
+		draw_calibrate(s, now);
+	}
+}
+
+void gsys_cal_live(struct gsys *s, int degrees, int64_t now)
+{
+	if (!gsys_calibrating(s) || (s->v.highlight != CAL_UP && s->v.highlight < 16)) {
+		return;
+	}
+	int h = 46 + (degrees < -30 ? -30 : degrees > 200 ? 200 : degrees);
+	int d = h - s->v.highlight;
+	if (s->v.highlight < 16 || d > 1 || d < -1) {
+		s->v.highlight = (uint8_t)h;
+		s->v.changes++;
+		draw_calibrate(s, now);
+	}
+}
+
 bool gsys_calibrating(const struct gsys *s)
 {
 	return s->v.on && s->v.switcher == SW_CALIBRATE;
@@ -384,7 +438,7 @@ bool gsys_calibrating(const struct gsys *s)
 
 static void calibrate_gesture(struct gsys *s, enum gesture g, int64_t now)
 {
-	int step = s->v.highlight;
+	int step = s->v.highlight >= 16 ? CAL_UP : s->v.highlight;
 	if (step >= CAL_DONE || g == GESTURE_DOUBLE_TAP || g == GESTURE_LONG_PRESS) {
 		s->v.switcher = 0;
 		s->v.changes++;
@@ -636,6 +690,17 @@ void gsys_head(struct gsys *s, bool up, int64_t now)
 	}
 	if (up) {
 		screen_on(s, now);
+	} else if (s->v.tab == 0 || s->v.switcher) {
+		screen_off(s, now);
+	}
+	/* In an app the screen stays when the head goes down: you are using it. The left bar held
+	 * 3 s goes to the Dashboard, which follows the head again. */
+}
+
+void gsys_screen(struct gsys *s, bool on, int64_t now)
+{
+	if (on) {
+		screen_on(s, now);
 	} else {
 		screen_off(s, now);
 	}
@@ -662,7 +727,7 @@ static void hold(struct gsys *s, bool on)
 void gsys_assist(struct gsys *s, int64_t now)
 {
 	s->menu_armed = false;
-	if (s->holding || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
+	if (s->home_block || s->holding || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
 		return; /* already talking */
 	}
 	if (!s->v.on) {
@@ -710,9 +775,10 @@ static void menu_select(struct gsys *s, int64_t now)
 void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 {
 	if (g == GESTURE_HOME) {
-		/* Held 3 s: the Dashboard, from an app or the carousel. Not while talking: that is speech. */
+		/* Held 3 s: the Dashboard, from an app or the carousel. Not while talking: that is speech,
+		 * nor when this press already chose an app in the carousel. */
 		s->menu_armed = false;
-		if (s->holding || !s->v.on || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
+		if (s->home_block || s->holding || !s->v.on || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
 			return;
 		}
 		s->v.switcher = 0;
@@ -721,6 +787,7 @@ void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 		return;
 	}
 	if (g == GESTURE_RELEASE) {
+		s->home_block = false;
 		hold(s, false); /* the end of a hold to talk */
 		if (s->menu_armed) {
 			s->menu_armed = false; /* the carousel, held and let go before 3 s: its choice */
@@ -753,8 +820,9 @@ void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 		} else if (g == GESTURE_DOUBLE_TAP) {
 			s->v.highlight = (uint8_t)((s->v.highlight + n - 1) % n);
 		} else {
-			/* Held: chosen when let go, unless held on to 3 s (the Dashboard). */
-			s->menu_armed = true;
+			/* Held: chosen now (no need to let go); holding on does not go home. */
+			s->home_block = true;
+			menu_select(s, now);
 			return;
 		}
 		draw_menu(s, now, false);
@@ -862,19 +930,35 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 			line[k] = 0;
 			at += n;
 		}
-		/* On show: the new lines at once (both lenses get the message). */
-		if (s->v.on && s->v.tab == 0 && s->showing == s->home && s->home && !s->animating) {
-			use_shell(s);
-			if (shell_redraw()) {
-				present(s, s->home, now);
+		/* On show: the new lines at once (both lenses get the message), also while the ticker
+		 * scrolls (it never stops "animating": the Dashboard waited for the head to go down and
+		 * up again); not in the middle of a page turn: then, right after it. */
+		s->dash_dirty = true;
+		dash_refresh(s, now);
+		return true;
+	}
+	case L2_BADGE:
+		if (len >= 6) {
+			uint32_t left = (uint32_t)m[1] | (uint32_t)m[2] << 8 | (uint32_t)m[3] << 16 | (uint32_t)m[4] << 24;
+			s->badge_running = m[5] != 0;
+			s->badge_left = left * 1000u;
+			s->badge_end = left ? now + (int64_t)left * 1000 : m[5] == 2 ? now : 0; /* 2: rang, blinking */
+			s->badge_drawn = -2; /* draw it again */
+			if (!left && s->showing) {
+				s->animating = true; /* gone: the next frame is drawn whole, without it */
 			}
 		}
 		return true;
-	}
 	case L2_SELECT:
-		/* The leader decides (the follower gets it too, but shows what the leader shows). */
+		/* The leader decides (the follower gets it too, but shows what the leader shows).
+		 * [tab] [1: and the screen on, e.g. a timer that rang] */
 		if (len >= 2 && s->port.right) {
+			/* Always with the screen on: opened from the phone with the screen off, the right
+			 * lens drew it while the view said "off", and the left lens (and the app's) showed
+			 * nothing. */
+			s->v.switcher = 0;
 			select_tab(s, m[1], now);
+			screen_on(s, now);
 		}
 		return true;
 	case L2_BEGIN:
@@ -917,6 +1001,25 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		}
 	}
 	return ok;
+}
+
+static void dash_refresh(struct gsys *s, int64_t now)
+{
+	if (!s->dash_dirty) {
+		return;
+	}
+	if (!(s->v.on && s->v.tab == 0 && s->showing == s->home && s->home && !s->v.switcher)) {
+		s->dash_dirty = false; /* not on show: drawn fresh when it comes */
+		return;
+	}
+	if (now - s->presented_at < 700 && s->animating) {
+		return; /* a page turn: right after it */
+	}
+	s->dash_dirty = false;
+	use_shell(s);
+	if (shell_redraw()) {
+		present(s, s->home, now);
+	}
 }
 
 struct gsys_view gsys_view(const struct gsys *s)
@@ -1033,6 +1136,7 @@ static void fade(uint8_t *fb, float level, int dy)
 bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 {
 	*moving = false;
+	dash_refresh(s, now);
 	/* The follower: an app frame the leader shows and we have, not on show (a message that came
 	 * in a different order): on show now. */
 	if (!s->port.right && s->v.on && !s->v.switcher && !s->closing && s->showing != s->app && app_on_show(s)) {
@@ -1103,4 +1207,96 @@ bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 bool gsys_animating(const struct gsys *s)
 {
 	return s->animating;
+}
+
+/* ── the timer's badge ──────────────────────────────────────────────────── */
+
+/* Digits and ':' in 5 x 7 (a row a byte, the high 5 bits), drawn 2 x: 10 x 14 px. */
+static const uint8_t badge_font[11][7] = {
+	{0x70, 0x88, 0x98, 0xA8, 0xC8, 0x88, 0x70}, {0x20, 0x60, 0x20, 0x20, 0x20, 0x20, 0x70},
+	{0x70, 0x88, 0x08, 0x10, 0x20, 0x40, 0xF8}, {0xF8, 0x10, 0x20, 0x10, 0x08, 0x88, 0x70},
+	{0x10, 0x30, 0x50, 0x90, 0xF8, 0x10, 0x10}, {0xF8, 0x80, 0xF0, 0x08, 0x08, 0x88, 0x70},
+	{0x30, 0x40, 0x80, 0xF0, 0x88, 0x88, 0x70}, {0xF8, 0x08, 0x10, 0x20, 0x40, 0x40, 0x40},
+	{0x70, 0x88, 0x88, 0x70, 0x88, 0x88, 0x70}, {0x70, 0x88, 0x88, 0x78, 0x08, 0x10, 0x60},
+	{0x00, 0x60, 0x60, 0x00, 0x60, 0x60, 0x00},
+};
+
+static void badge_px(uint8_t *fb, int x, int y, uint8_t level)
+{
+	if (x < 0 || x >= W || y < 0 || y >= H) {
+		return;
+	}
+	uint8_t *b = fb + y * (W / 2) + x / 2;
+	*b = (x & 1) ? (uint8_t)((*b & 0xF0) | level) : (uint8_t)((*b & 0x0F) | level << 4);
+}
+
+bool gsys_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
+{
+	if (!s->badge_end && !s->badge_left) {
+		if (s->badge_drawn != -1 && s->badge_drawn != 0) {
+			s->badge_drawn = -1;
+			return false; /* the next frame clears it */
+		}
+		return false;
+	}
+	if (!s->v.on || s->closing || !s->showing) {
+		return false;
+	}
+	int64_t left = s->badge_running ? s->badge_end - now : (int64_t)s->badge_left;
+	int sec = left > 0 ? (int)((left + 999) / 1000) : 0;
+	if (!drew && sec == s->badge_drawn) {
+		return false;
+	}
+	s->badge_drawn = sec;
+	char t[12];
+	int n = snprintf(t, sizeof t, sec >= 3600 ? "%d:%02d:%02d" : "%02d:%02d", sec >= 3600 ? sec / 3600 : sec / 60,
+			 sec >= 3600 ? sec / 60 % 60 : sec % 60, sec % 60);
+	/* Top centre, a stopwatch and the time, over a black box; done: it blinks. */
+	const int cw = 12, iw = 18, x0 = W / 2 - (n * cw + iw) / 2 + iw, y0 = 6;
+	for (int y = y0 - 4; y < y0 + 17; y++) {
+		for (int x = x0 - iw - 8; x < x0 + n * cw + 6; x++) {
+			badge_px(fb, x, y, 0);
+		}
+	}
+	uint8_t level = sec == 0 ? ((now / 500) % 2 ? 15 : 4) : s->badge_running ? 13 : 6;
+	/* The stopwatch: a ring (r 6), its button on top, a hand. */
+	const int cx = x0 - iw + 6, cy = y0 + 8;
+	for (int y = cy - 7; y <= cy + 7; y++) {
+		for (int x = cx - 7; x <= cx + 7; x++) {
+			int d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+			if (d >= 25 && d <= 44) {
+				badge_px(fb, x, y, level);
+			}
+		}
+	}
+	for (int x = cx - 2; x <= cx + 2; x++) {
+		badge_px(fb, x, cy - 9, level);
+	}
+	badge_px(fb, cx, cy - 8, level);
+	for (int y = cy - 4; y <= cy; y++) {
+		badge_px(fb, cx, y, level);
+	}
+	badge_px(fb, cx + 1, cy, level);
+	badge_px(fb, cx + 2, cy, level);
+	for (int i = 0; i < n; i++) {
+		int g = t[i] == ':' ? 10 : t[i] - '0';
+		if (g < 0 || g > 10) {
+			continue;
+		}
+		for (int r = 0; r < 7; r++) {
+			for (int c = 0; c < 5; c++) {
+				if (badge_font[g][r] & (0x80 >> c)) {
+					for (int dy = 0; dy < 2; dy++) {
+						for (int dx = 0; dx < 2; dx++) {
+							badge_px(fb, x0 + i * cw + c * 2 + dx, y0 + r * 2 + dy, level);
+						}
+					}
+				}
+			}
+		}
+	}
+	if (sec == 0) {
+		s->badge_drawn = -3 - (int)((now / 500) % 2); /* blinking: drawn again each half second */
+	}
+	return true;
 }

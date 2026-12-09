@@ -19,6 +19,8 @@
  *   0x07 BRIGHTNESS  [level 0..42, or 255 automatic]   kept across restarts
  *   0x08 MIC         [1 on, 0 off]   the right arm's microphone, as AUDIO events
  *   0x09 ANCS        [1]   pair with this phone (an iPhone) to read its notifications (NOTIFY events)
+ *   0x0B BADGE       [u32 LE seconds left, 0: none] [1 running, 0 paused, 2 rang]   a timer's countdown, small,
+ *                    at the top of every screen (drawn by the glasses: it counts by itself)
  *   0x0A MIRROR      [0 off, 1 the view (VIEW events), 2 the view and the pixels (FRAME events)]
  *                    what the lenses show, for the phone (the right arm; both show the same)
  *   21/22/26/27/28   the draw protocol (Glyph CFW's), for the app tab on show
@@ -71,6 +73,7 @@ enum {
 	L2_MIC = 0x08,
 	L2_ANCS = 0x09,
 	L2_MIRROR = 0x0A,
+	L2_BADGE = 0x0B,
 	L2_DIAG = 0x10,
 	L2_WAKE = 0x11,
 	L2_GESTURE = 0x12,

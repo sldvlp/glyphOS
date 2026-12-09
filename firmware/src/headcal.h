@@ -21,5 +21,7 @@ void headcal_clear(void);
 int headcal_progress(const float g[3]);
 /* Degrees between the two calibrated positions; 0 if none. */
 int headcal_span(void);
+/* Calibrating (after step 0): degrees from the "ahead" just recorded; -999 otherwise. */
+int headcal_from_ahead(const float g[3]);
 
 #endif

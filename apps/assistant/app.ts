@@ -9,7 +9,8 @@ import { concat, level, whenQuiet } from "../../runtime/src/audio.ts";
 import { config } from "../../runtime/src/config.ts";
 import { navigation } from "../../runtime/src/nav.ts";
 import { platform } from "../../runtime/src/platform.ts";
-import { assistantTools } from "../../runtime/src/tools.ts";
+import { assistantTools, cards, type WeatherCard } from "../../runtime/src/tools.ts";
+import { dayColumn, drop, icon, short, temp } from "../weather/draw.ts";
 
 const WIDTH = 560, LINES = 4;
 type State = "idle" | "listening" | "sending" | "thinking" | "answer" | "error";
@@ -26,6 +27,10 @@ let view: UI | null = null;
 let appNames: string[] = [];
 let heardAt = 0;
 let drawnAt = 0;
+let heldAt = 0;
+let handsFree = false; // the bar let go at once (the shortcut): listening until a tap
+let card: WeatherCard | null = null;
+let cardPages = 0; // pages the card takes before the text
 
 const DOING: Record<string, string> = {
   web_search: "Searching the web", read_page: "Reading", add_note: "Adding to your notes",
@@ -46,10 +51,15 @@ function system(): string {
     lang +
     `You can control the glasses: open their apps (${apps.join(", ")}) with open_app, after answering. ` +
     `When the user asks something an app shows (the weather, the way somewhere, notes, a timer), answer with the facts ` +
-    `first (use get_weather for the weather), then open that app on the right view and say you are opening it. ` +
+    `first (use get_weather for the weather: the glasses draw it as a card, so keep the words short), and open that ` +
+    `app only if the user asks to open it or to see it there. ` +
     `You can also search the web, read pages, add notes, calendar events and reminders, and start navigation. ` +
     `Now: ${now.toString()}.`;
 }
+
+let side: string[] = []; // the answer beside a one-day weather card
+const textPages = () => (card?.days.length === 1 && lines.length && !restAfterSide ? 0 : Math.max(card ? 0 : 1, Math.ceil(lines.length / LINES)));
+let restAfterSide = false;
 
 function draw(ui: UI): void {
   const s = ui.screen();
@@ -60,27 +70,91 @@ function draw(ui: UI): void {
     s.hints(["hold", "talk"], ["double", "carousel"]);
   } else if (state === "listening" || state === "sending") {
     s.header("Listening", "");
-    // A bar that follows your voice.
-    const w = Math.round(40 + loudness * 480);
-    s.box(320 - w / 2, 94, w, 8, { fill: 14, radius: 4 });
-    s.hints(["release", "send"]);
+    // A wave that follows your voice: thin bars swinging up and down, taller in the middle and
+    // as you speak louder (the glasses move them on their own).
+    const BARS = 45, cy = 104, gap = 10, x0 = 320 - ((BARS - 1) * gap) / 2;
+    const loud = Math.min(1, 0.12 + loudness * 1.6);
+    for (let i = 0; i < BARS; i++) {
+      const k = Math.abs(i - (BARS - 1) / 2) / ((BARS - 1) / 2); // 0 in the middle, 1 at the ends
+      const reach = Math.max(2, Math.round((1 - k * k) * 46 * loud));
+      const low = Math.max(1, Math.round(reach * 0.15));
+      const period = 520 + ((i * 137) % 5) * 90;
+      const h = ui.wave(low, reach, period, { phase: i * 97 });
+      const x = Math.round(x0 + i * gap), level = k < 0.5 ? 15 : k < 0.8 ? 11 : 7;
+      s.line(x, h.neg().add(cy), x, h.add(cy), level);
+      s.line(x + 1, h.neg().add(cy), x + 1, h.add(cy), level);
+    }
+    s.hints(handsFree ? ["tap", "send"] : ["release", "send"]);
   } else if (state === "thinking") {
-    s.header("Assistant", "");
-    for (const [i, l] of ui.wrap(`"${heard}"`, WIDTH).slice(0, 2).entries()) s.text(l, 40, 52 + i * 28, { level: 7 });
-    s.text(doing || "Thinking", 40, 128, { level: 15 });
-    s.box(40, 160, 560, 2, { fill: 2 });
-    s.box(40, 160, 560, 2, { fill: 12, clip: { x: ui.move(-120, 600, 1200), y: 156, width: 120, height: 8 } });
+    // Only this, in the middle: what it is doing, and three dots bouncing after it.
+    const word = doing || "Thinking";
+    const w = ui.measure(word);
+    const x = Math.round(320 - (w + 46) / 2);
+    s.text(word, x, 78, { level: 15 });
+    for (let i = 0; i < 3; i++) {
+      s.box(x + w + 10 + i * 13, ui.wave(98, 86, 900, { phase: -i * 150 }), 6, 6, { fill: 15, radius: 3 });
+    }
+    // A soft line under it, a light running along it.
+    s.box(220, 128, 200, 1, { fill: 3 });
+    s.box(220, 127, 200, 3, { fill: 13, clip: { x: ui.wave(180, 400, 2400), y: 120, width: 40, height: 12 } });
   } else if (state === "error") {
     s.header("Assistant", "");
     for (const [i, l] of ui.wrap(error, WIDTH).slice(0, 4).entries()) s.text(l, 40, 56 + i * 28, { level: 12 });
     s.hints(["hold", "try again"]);
+  } else if (card && page < cardPages) {
+    // The weather, drawn: one day beside the answer, or the days in columns.
+    const pages = cardPages + textPages();
+    s.header(card.place, pages > 1 ? `${page + 1} / ${pages}` : "");
+    if (card.days.length === 1) {
+      const d = card.days[0];
+      const code = card.now && d.day === "TODAY" ? card.now.code : d.code;
+      s.text(d.day, 40, 44, { font: "small", level: 9 });
+      icon(s, ui, code, 40, 60, 40);
+      temp(s, ui, card.now && d.day === "TODAY" ? card.now.temp : d.max, 92, 60, "digits");
+      s.text(`${short(code)}`, 40, 104, { font: "small", level: 12 });
+      s.text(`LOW ${Math.round(d.min)}  HIGH ${Math.round(d.max)}`, 40, 126, { font: "small", level: 9 });
+      drop(s, 41, 150, 11, d.rain >= 50 ? 14 : 8);
+      s.text(`RAIN ${d.rain}%`, 56, 150, { font: "small", level: d.rain >= 50 ? 13 : 6 });
+      s.box(228, 50, 1, 116, { fill: 3 });
+      side.slice(0, 4).forEach((l, i) => s.text(l, 244, 50 + i * 30, { level: 15 }));
+    } else {
+      const shown = card.days.slice(page * 4, page * 4 + 4);
+      shown.forEach((d, i) => {
+        const x = 40 + i * 145;
+        if (i) s.box(x - 14, 46, 1, 120, { fill: 3 });
+        dayColumn(s, ui, d, x, 145, 44);
+      });
+    }
+    s.hints(...([pages > 1 ? ["tap", "more"] : null, ["hold", "ask again"], ["double", "carousel"]].filter(Boolean) as [string, string][]));
   } else {
-    const pages = Math.max(1, Math.ceil(lines.length / LINES));
+    const pages = cardPages + textPages();
     s.header("Assistant", pages > 1 ? `${page + 1} / ${pages}` : "");
-    lines.slice(page * LINES, page * LINES + LINES).forEach((l, i) => s.text(l, 40, 50 + i * 30, { level: 15 }));
+    const p = page - cardPages;
+    lines.slice(p * LINES, p * LINES + LINES).forEach((l, i) => s.text(l, 40, 50 + i * 30, { level: 15 }));
     s.hints(...([pages > 1 ? ["tap", "more"] : null, ["hold", "ask again"], ["double", "carousel"]].filter(Boolean) as [string, string][]));
   }
   ui.show(s);
+}
+
+/** The answer on show: with the weather card if it looked at the weather. (Exported for tests.) */
+export function answered(ui: UI, answer: string): void {
+  card = cards.weather;
+  cards.weather = null;
+  lines = ui.wrap(answer || "(no answer)", WIDTH);
+  side = [];
+  restAfterSide = false;
+  cardPages = 0;
+  if (card?.days.length === 1) {
+    side = ui.wrap(answer, 350);
+    cardPages = 1;
+    // Longer than beside the card: the rest on the next pages, full width.
+    if (side.length > 4) { lines = ui.wrap(side.slice(4).join(" "), WIDTH); restAfterSide = true; side = side.slice(0, 4); } else lines = [];
+  } else if (card?.days.length) {
+    cardPages = Math.ceil(Math.min(card.days.length, 16) / 4);
+  }
+  page = 0;
+  state = "answer";
+  if (view) draw(ui);
 }
 
 async function ask(ui: UI, pcm: Int16Array): Promise<void> {
@@ -97,21 +171,23 @@ async function ask(ui: UI, pcm: Int16Array): Promise<void> {
   doing = "";
   draw(ui);
   try {
-    const t = await transcribe(pcm);
+    // In the language the user speaks to it (settings): a recognizer that guesses among several
+    // heard "ciao, puoi parlare italiano" as "ciao Pola italiano".
+    const me = config().ai.me || "it";
+    const t = await transcribe(pcm, me || undefined);
     heard = t.text;
-    if (t.language) spoken = t.language;
+    spoken = t.language || me || "";
     if (!heard) { state = "error"; error = "I heard nothing: hold the bar and speak"; draw(ui); return; }
     draw(ui);
     history.push({ role: "user", content: heard });
     toOpen = "";
+    cards.weather = null;
     const answer = await chat(system(), history.slice(-10), assistantTools(appNames.filter(n => n !== "Assistant"), name => (toOpen = name)), tool => {
       doing = DOING[tool] ?? tool;
       if (view) draw(view);
     });
     history.push({ role: "assistant", content: answer });
-    lines = ui.wrap(answer || "(no answer)", WIDTH);
-    page = 0;
-    state = "answer";
+    answered(view ?? ui, answer);
     if (config().ai.speak && answer) platform().speak?.(answer, t.language).catch(() => {});
     if (navigation.state.active && doing === DOING.navigate_to) ui.open("Navigator");
     else if (toOpen) {
@@ -123,8 +199,8 @@ async function ask(ui: UI, pcm: Int16Array): Promise<void> {
   } catch (e) {
     state = "error";
     error = (e as Error).message;
+    if (view) draw(view);
   }
-  if (view) draw(view);
 }
 
 export default {
@@ -139,9 +215,19 @@ export default {
     if (gesture === "hold") {
       parts = [];
       loudness = 0;
+      handsFree = false;
+      heldAt = Date.now();
       state = "listening";
       draw(ui);
-    } else if (gesture === "release" && state === "listening") {
+    } else if (gesture === "release" && state === "listening" && Date.now() - heldAt < 1000) {
+      // Let go at once (the right bar held to open the assistant, then let go): it keeps
+      // listening, the microphone on, until a tap.
+      handsFree = true;
+      ui.listen(true);
+      draw(ui);
+    } else if ((gesture === "release" && state === "listening" && !handsFree) || (gesture === "tap" && handsFree && state === "listening")) {
+      if (handsFree) ui.listen(false);
+      handsFree = false;
       state = "sending"; // the last pieces may still be on their way
       whenQuiet(() => heardAt, () => {
         const pcm = concat(parts);
@@ -149,7 +235,7 @@ export default {
         ask(view ?? ui, pcm);
       });
     } else if (gesture === "tap" && state === "answer") {
-      page = (page + 1) % Math.max(1, Math.ceil(lines.length / LINES));
+      page = (page + 1) % Math.max(1, cardPages + textPages());
       draw(ui);
     }
   },
@@ -166,7 +252,9 @@ export default {
     }
   },
   stop() {
+    if (handsFree) view?.listen(false);
     view = null;
+    handsFree = false;
     if (state === "listening" || state === "sending") state = "idle";
   },
 } satisfies App;

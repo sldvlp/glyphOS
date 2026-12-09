@@ -61,6 +61,18 @@ export class Lens {
     this.start();
   }
 
+  /** On its own (no glasses to follow): the screen on, on `tab` (0 the Dashboard). A preview. */
+  stand(tab = 0, battery = 80): void {
+    if (!this.x) return;
+    const p = new Uint8Array(44);
+    p[0] = 0x67; p[1] = 9; p[2] = 1; p[3] = 1; p[4] = tab; p[9] = battery;
+    const v = new DataView(p.buffer), now = Math.floor(performance.now());
+    v.setUint32(32, now, true);
+    v.setUint32(36, now, true);
+    this.x.lens_view(this.put(p), performance.now());
+    this.start();
+  }
+
   /** A message the phone sent the glasses. */
   host(msg: Uint8Array): void {
     if (!this.x || msg.length > 4096) return;

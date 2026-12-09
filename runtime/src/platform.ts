@@ -15,6 +15,13 @@ export interface Platform {
   writeText?(key: string, value: string): Promise<void>;
   /** An event in the user's calendar. */
   addEvent?(e: { title: string; start: Date; end: Date; notes?: string }): Promise<void>;
+  /**
+   * The events in the phone's own calendars between two moments (iPhone: every account the phone has,
+   * iCloud, Google, Exchange, TimeTree's synced calendar). Null when not allowed.
+   */
+  listEvents?(from: Date, to: Date, calendars?: string[]): Promise<{ title: string; start: Date; allDay: boolean }[] | null>;
+  /** The phone's calendars, to choose from (and asks for access the first time). */
+  listCalendars?(): Promise<{ id: string; title: string; color?: string }[]>;
   /** A reminder. */
   addReminder?(r: { title: string; due?: Date }): Promise<void>;
   /** Where the user is, as it changes (the phone's GPS); returns a function that stops it. */

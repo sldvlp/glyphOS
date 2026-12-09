@@ -147,7 +147,11 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 await withTaskGroup(of: (String, String, Float)?.self) { group in
                     for locale in candidates.isEmpty ? ["en-US"] : candidates {
                         group.addTask {
-                            guard let r = await Self.recognize(url: url, locale: locale), !r.text.isEmpty else { return nil }
+                            // On the phone first; nothing (the language's on-device model missing or
+                            // weak, as Italian often is): Apple's servers, which know it well.
+                            var r = await Self.recognize(url: url, locale: locale, onDevice: true)
+                            if r == nil || r!.text.isEmpty { r = await Self.recognize(url: url, locale: locale, onDevice: false) }
+                            guard let r = r, !r.text.isEmpty else { return nil }
                             return (r.text, locale, r.confidence)
                         }
                     }
@@ -161,13 +165,22 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private static func recognize(url: URL, locale: String) async -> (text: String, confidence: Float)? {
+    /// Words the assistant hears often: they tip the recognizer ("timer", not "mini timer").
+    private static let hints = ["timer", "minuti", "minuto", "secondi", "ore", "meteo", "che tempo fa", "domani", "dopodomani",
+                                "settimana", "promemoria", "calendario", "appuntamento", "naviga", "portami", "note", "glyphOS",
+                                "minutes", "weather", "reminder", "tomorrow"]
+
+    private static func recognize(url: URL, locale: String, onDevice: Bool) async -> (text: String, confidence: Float)? {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)), recognizer.isAvailable else {
             return nil
         }
+        if onDevice && !recognizer.supportsOnDeviceRecognition { return nil }
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
-        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        request.requiresOnDeviceRecognition = onDevice
+        request.taskHint = .dictation
+        request.contextualStrings = hints
+        if #available(iOS 16, *) { request.addsPunctuation = true }
         return await withCheckedContinuation { (cont: CheckedContinuation<(text: String, confidence: Float)?, Never>) in
             var done = false
             recognizer.recognitionTask(with: request) { result, error in

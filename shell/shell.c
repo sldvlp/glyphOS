@@ -10,6 +10,7 @@
 #include "shell.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "fonts.h"
@@ -31,7 +32,7 @@
 #define ID_ROOT 3
 #define ID_DIALS 4 /* 4: the dim ring, 5..7: each dial lit */
 #define GLYPH_FIRST 12
-#define GLYPH_COUNT 120
+#define GLYPH_COUNT 160
 
 #define PAGES SHELL_PAGES
 static const char *const page_title[PAGES] = {"DASHBOARD", "STATUS", "ABOUT"};
@@ -344,10 +345,102 @@ static void upper(char *s)
 #define TICKER_MS_PER_PX 26
 struct piece { const char *text; uint8_t level; int gap; };
 
+/*
+ * The Dashboard's layout, as the phone set it. Now: "G|<strip>|<places>", each place 5 characters,
+ * a kind and its rectangle on a grid of 4 columns and 2 rows: "k0022" the clock at column 0, row
+ * 0, 2 wide, 2 tall. Kinds: k clock, c next event, n notifications, w weather, s stocks, g a stock's
+ * chart, e news. Strip: t stocks and news, s stocks, e news, - nothing. The first form
+ * ("calendar|notifications|ticker": the two places on the right, the strip) still works.
+ */
+#define GRID_X 40
+#define GRID_Y 44
+#define CELL_W 140
+#define CELL_H 52
+struct place { char kind; int x, y, w, h; };
+
+static const char *layout_line(void)
+{
+	const struct glyphos_dash *dash = sh.dash;
+	return dash && dash->count[DASH_LAYOUT] ? dash->line[DASH_LAYOUT][0] : "G|t|k0022c2021n2121";
+}
+
+static char kind_of(const char *name)
+{
+	static const char *const names[7] = {"clock", "calendar", "notifications", "weather", "stocks", "chart", "news"};
+	static const char codes[7] = {'k', 'c', 'n', 'w', 's', 'g', 'e'};
+	for (int i = 0; i < 7; i++) {
+		if (!strcmp(name, names[i])) {
+			return codes[i];
+		}
+	}
+	return 0;
+}
+
+/* The places, and the strip ("ticker", "stocks", "news" or "none"). */
+static int places(struct place *p, int cap, char *strip, size_t strip_cap)
+{
+	const char *l = layout_line();
+	int n = 0;
+	if (l[0] == 'G' && l[1] == '|') {
+		char c = l[2];
+		snprintf(strip, strip_cap, "%s", c == 's' ? "stocks" : c == 'e' ? "news" : c == '-' ? "none" : c == 'c' ? "custom" : "ticker");
+		const char *q = strchr(l + 2, '|');
+		for (q = q ? q + 1 : ""; strlen(q) >= 5 && n < cap; q += 5) {
+			struct place pl = {q[0], q[1] - '0', q[2] - '0', q[3] - '0', q[4] - '0'}; /* 'A'..'H': the user's own */
+			if (pl.x < 0 || pl.y < 0 || pl.w < 1 || pl.h < 1 || pl.x + pl.w > 4 || pl.y + pl.h > 2) {
+				continue;
+			}
+			p[n++] = pl;
+		}
+		return n;
+	}
+	char top[24], bottom[24];
+	field(l, 0, top, sizeof top);
+	field(l, 1, bottom, sizeof bottom);
+	field(l, 2, strip, strip_cap);
+	p[n++] = (struct place){'k', 0, 0, 2, 2};
+	if (kind_of(top)) {
+		p[n++] = (struct place){kind_of(top), 2, 0, 2, 1};
+	}
+	if (kind_of(bottom)) {
+		p[n++] = (struct place){kind_of(bottom), 2, 1, 2, 1};
+	}
+	return n;
+}
+
+static void layout(char *top, char *bottom, char *strip, size_t cap)
+{
+	struct place p[8];
+	places(p, 8, strip, cap);
+	top[0] = bottom[0] = 0;
+}
+
 static int ticker_pieces(const struct glyphos_dash *dash, struct piece *p, int cap, char (*buf)[DASH_TEXT + 1])
 {
 	int n = 0, b = 0;
-	for (int i = 0; dash && i < dash->count[DASH_STOCKS] && n + 3 <= cap; i++) {
+	char t[24], bo[24], strip[24];
+	layout(t, bo, strip, sizeof strip);
+	bool stocks = strcmp(strip, "news") != 0, news = strcmp(strip, "stocks") != 0;
+	if (!strcmp(strip, "none")) {
+		return 0;
+	}
+	if (!strcmp(strip, "custom")) { /* the pieces the phone chose, in its order */
+		for (int i = 0; dash && i < dash->count[DASH_TICKER] && n + 2 <= cap && b + 2 <= 24; i++) {
+			const char *line = dash->line[DASH_TICKER][i];
+			char *lab = buf[b++], *txt = buf[b++];
+			field(line, 0, lab, DASH_TEXT + 1);
+			field(line, 1, txt, DASH_TEXT + 1);
+			txt[70] = 0;
+			upper(lab);
+			upper(txt);
+			if (lab[0]) {
+				p[n++] = (struct piece){lab, 6, 8};
+			}
+			p[n++] = (struct piece){txt, 13, TICKER_GAP};
+		}
+		return n;
+	}
+	for (int i = 0; stocks && dash && i < dash->count[DASH_STOCKS] && n + 3 <= cap; i++) {
 		const char *line = dash->line[DASH_STOCKS][i];
 		char *sym = buf[b++], *price = buf[b++], *chg = buf[b++];
 		field(line, 0, sym, DASH_TEXT + 1);
@@ -358,11 +451,13 @@ static int ticker_pieces(const struct glyphos_dash *dash, struct piece *p, int c
 		p[n++] = (struct piece){price, 11, 8};
 		p[n++] = (struct piece){chg, (uint8_t)(chg[0] == '-' ? 6 : 14), TICKER_GAP};
 	}
-	for (int i = 0; dash && i < dash->count[DASH_NEWS] && i < 2 && n + 2 <= cap; i++) {
+	/* With the stocks, one headline (the list must stay small enough to scroll). */
+	for (int i = 0; news && dash && i < dash->count[DASH_NEWS] && i < (stocks ? 1 : 2) && n + 2 <= cap; i++) {
 		const char *line = dash->line[DASH_NEWS][i];
 		char *src = buf[b++], *head = buf[b++];
 		field(line, 0, src, DASH_TEXT + 1);
 		field(line, 1, head, DASH_TEXT + 1);
+		head[70] = 0;
 		upper(src);
 		upper(head);
 		p[n++] = (struct piece){src, 6, 10};
@@ -377,8 +472,13 @@ static void ticker(struct gx_dl *d, const struct gx_move *m)
 	struct piece p[20];
 	int n = ticker_pieces(sh.dash, p, 20, buf);
 	struct gx_opts window = gx_clip(gx_mx(m, M), gx_px(TICKER_Y - 2), gx_px(W - 2 * M), gx_px(20));
+	char t[24], bo[24], strip[24];
+	layout(t, bo, strip, sizeof strip);
+	if (!strcmp(strip, "none")) {
+		return;
+	}
 	if (n == 0) {
-		const char *none = sh.sys->phone() ? "STOCKS AND NEWS: SEE RUNTIME/CONFIG.JSON"
+		const char *none = sh.sys->phone() ? "STOCKS AND NEWS: SET THEM IN THE GLYPHOS APP"
 						   : "CONNECT A PHONE OR COMPUTER FOR CALENDAR, NEWS AND STOCKS";
 		label(d, none, M, TICKER_Y, m, 3);
 		return;
@@ -398,67 +498,399 @@ static void ticker(struct gx_dl *d, const struct gx_move *m)
 	}
 }
 
+/* `text` in lines at most `width` px wide (words whole when they fit), at most `max` lines; the last cut with "...". */
+static int wrap_lines(const struct gx_font *f, const char *text, int width, char lines[][DASH_TEXT + 4], int max)
+{
+	int n = 0;
+	const char *p = text;
+	while (*p && n < max) {
+		while (*p == ' ') {
+			p++;
+		}
+		char line[DASH_TEXT + 4] = "";
+		size_t len = 0;
+		const char *best = p;
+		size_t best_len = 0;
+		/* Add words while the line fits. */
+		while (*p) {
+			const char *w = p;
+			while (*w && *w != ' ') {
+				w++;
+			}
+			size_t add = (size_t)(w - p);
+			if (len + (len ? 1 : 0) + add >= sizeof line - 4) {
+				break;
+			}
+			char trial[DASH_TEXT + 4];
+			memcpy(trial, line, len);
+			size_t tl = len;
+			if (tl) {
+				trial[tl++] = ' ';
+			}
+			memcpy(trial + tl, p, add);
+			trial[tl + add] = 0;
+			if (gx_text_width(f, trial) > width && len) {
+				break;
+			}
+			memcpy(line, trial, tl + add + 1);
+			len = tl + add;
+			best = w;
+			best_len = len;
+			p = w;
+			while (*p == ' ') {
+				p++;
+			}
+		}
+		if (!best_len) { /* one word wider than the line */
+			char out[DASH_TEXT + 4];
+			fit(f, p, width, out, sizeof out);
+			snprintf(lines[n++], DASH_TEXT + 4, "%s", out);
+			break;
+		}
+		(void)best;
+		if (n == max - 1 && *p) {
+			char out[DASH_TEXT + 8];
+			snprintf(out, sizeof out, "%s %s", line, p);
+			fit(f, out, width, lines[n], DASH_TEXT + 4);
+			n++;
+			break;
+		}
+		snprintf(lines[n++], DASH_TEXT + 4, "%s", line);
+	}
+	return n;
+}
+
+/* A label and its text, in a place: the text wrapped to the place's height (small type if it is long). */
+static void place_text(struct gx_dl *d, const char *lab, const char *text, int x, int y, int w, int h,
+		       const struct gx_move *m, uint8_t level, bool dot)
+{
+	label(d, lab, x, y + 2, m, LABEL);
+	if (dot) {
+		struct gx_rr r = {.fill = 15, .border = -1, .radius = 3, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, x - 14), gx_my(m, y + 6), 6, 6, &r, NULL);
+	}
+	const struct gx_font *tf = sh.sys->text;
+	static char lines[4][DASH_TEXT + 4];
+	int rows = (h - 18) / 28;
+	rows = rows < 1 ? 1 : rows > 3 ? 3 : rows;
+	if (gx_text_width(tf, text) > w * rows) { /* long (a headline): small type, two lines a row */
+		int n = wrap_lines(SMALL, text, w, lines, rows * 2);
+		for (int i = 0; i < n; i++) {
+			gx_dl_text(d, &sh.glyphs, SMALL, lines[i], x, y + 20 + i * 16, m, level, NULL);
+		}
+		return;
+	}
+	int n = wrap_lines(tf, text, w, lines, rows);
+	for (int i = 0; i < n; i++) {
+		gx_dl_text(d, &sh.glyphs, tf, lines[i], x, y + 18 + i * 28, m, level, NULL);
+	}
+}
+
+static void date_text(char *date, size_t cap)
+{
+	static const char *const wd[7] = {"THU", "FRI", "SAT", "SUN", "MON", "TUE", "WED"};
+	static const char *const mn[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+	uint32_t now = sh.sys->now(), days = now / 86400;
+	/* Days since 1970 to a date (Howard Hinnant's algorithm). */
+	int32_t z = (int32_t)days + 719468, era = z / 146097;
+	uint32_t doe = (uint32_t)(z - era * 146097);
+	uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+	int day = (int)(doy - (153 * mp + 2) / 5 + 1), mon = (int)(mp < 10 ? mp + 3 : mp - 9);
+	snprintf(date, cap, "%s  %d  %s", wd[days % 7], day, mn[(mon - 1) % 12]);
+}
+
+/* Disc of radius r (px) at (cx, cy). */
+static void disc(struct gx_dl *d, int cx, int cy, int r, uint8_t level, const struct gx_move *m)
+{
+	struct gx_rr rr = {.fill = level, .border = -1, .radius = (uint16_t)r, .outside = -1};
+	gx_dl_round_rect(d, gx_mx(m, cx - r), gx_my(m, cy - r), (uint16_t)(2 * r), (uint16_t)(2 * r), &rr, NULL);
+}
+
+static void seg(struct gx_dl *d, int x0, int y0, int x1, int y1, uint8_t level, const struct gx_move *m)
+{
+	gx_dl_line(d, gx_mx(m, x0), gx_my(m, y0), gx_mx(m, x1), gx_my(m, y1), level, NULL);
+	gx_dl_line(d, gx_mx(m, x0 + 1), gx_my(m, y0), gx_mx(m, x1 + 1), gx_my(m, y1), level, NULL);
+}
+
 /*
- * The Dashboard: the time, big, and the date; the next event and the latest
- * notification; a ticker of stocks and news. The lines come from the host.
+ * The weather as a picture, `size` px square at (x, y), from its WMO code: sun, sun and cloud
+ * (apart, not crossing), cloud, fog, rain, snow, storm. The same as apps/weather/draw.ts.
+ */
+static void weather_icon(struct gx_dl *d, int code, int x, int y, int size, uint8_t level, const struct gx_move *m)
+{
+#define U(v) ((v) * size / 40)
+	static const int8_t rays[8][2] = {{10, 0}, {7, 7}, {0, 10}, {-7, 7}, {-10, 0}, {-7, -7}, {0, -10}, {7, -7}};
+	if (code <= 1) { /* sun */
+		disc(d, x + U(20), y + U(20), U(8), level, m);
+		for (int i = 0; i < 8; i++) {
+			seg(d, x + U(20) + U(rays[i][0] * 12 / 10), y + U(20) + U(rays[i][1] * 12 / 10),
+			    x + U(20) + U(rays[i][0] * 17 / 10), y + U(20) + U(rays[i][1] * 17 / 10), level, m);
+		}
+		return;
+	}
+	if (code == 45 || code == 48) { /* fog */
+		for (int i = 0; i < 4; i++) {
+			struct gx_rr rr = {.fill = level, .border = -1, .radius = (uint16_t)U(2), .outside = -1};
+			gx_dl_round_rect(d, gx_mx(m, x + U(i % 2 ? 8 : 3)), gx_my(m, y + U(9 + i * 7)), (uint16_t)U(29), (uint16_t)U(3), &rr, NULL);
+		}
+		return;
+	}
+	bool partly = code == 2;
+	if (partly) { /* a small sun up left, rays only away from the cloud */
+		disc(d, x + U(12), y + U(12), U(6), level, m);
+		static const uint8_t away[5] = {3, 4, 5, 6, 7};
+		for (int i = 0; i < 5; i++) {
+			const int8_t *r = rays[away[i]];
+			seg(d, x + U(12) + U(r[0] * 9 / 10), y + U(12) + U(r[1] * 9 / 10), x + U(12) + U(r[0] * 13 / 10),
+			    y + U(12) + U(r[1] * 13 / 10), level, m);
+		}
+	}
+	/* The cloud: a flat base and two bumps (lower right when the sun is there). */
+	int ox = partly ? U(6) : 0, oy = partly ? U(6) : 0;
+	uint8_t lv = code == 3 ? (uint8_t)(level > 3 ? level - 3 : level) : level;
+	struct gx_rr base = {.fill = lv, .border = -1, .radius = (uint16_t)U(5), .outside = -1};
+	gx_dl_round_rect(d, gx_mx(m, x + U(6) + ox), gx_my(m, y + U(18) + oy), (uint16_t)U(28), (uint16_t)U(10), &base, NULL);
+	disc(d, x + U(14) + ox, y + U(18) + oy, U(6), lv, m);
+	disc(d, x + U(23) + ox, y + U(15) + oy, U(8), lv, m);
+	if (code == 3 || partly) {
+		return;
+	}
+	int by = y + U(32) + oy;
+	if (code >= 95) { /* storm: a bolt */
+		seg(d, x + U(22), by, x + U(17), by + U(5), level, m);
+		seg(d, x + U(17), by + U(5), x + U(23), by + U(5), level, m);
+		seg(d, x + U(23), by + U(5), x + U(18), by + U(10), level, m);
+	} else if ((code >= 71 && code <= 77) || code == 85 || code == 86) { /* snow */
+		for (int i = 0; i < 3; i++) {
+			disc(d, x + U(11 + i * 9), by + U(2 + (i % 2) * 4), U(2) > 1 ? U(2) : 1, level, m);
+		}
+	} else { /* rain */
+		for (int i = 0; i < 3; i++) {
+			seg(d, x + U(12 + i * 8), by, x + U(9 + i * 8), by + U(7), level, m);
+		}
+	}
+#undef U
+}
+
+/* "6" and a small degree ring after it; its width. */
+static int degrees(struct gx_dl *d, const struct gx_font *f, const char *t, int x, int y, uint8_t level, const struct gx_move *m)
+{
+	int w = gx_dl_text(d, &sh.glyphs, f, t, x, y, m, level, NULL);
+	int r = f->height >= 30 ? 4 : 3;
+	struct gx_rr ring = {.fill = 0, .border = (int8_t)level, .radius = (uint16_t)r, .outside = -1};
+	gx_dl_round_rect(d, gx_mx(m, x + w + 3), gx_my(m, y + 4), (uint16_t)(2 * r), (uint16_t)(2 * r), &ring, NULL);
+	return w + 3 + 2 * r;
+}
+
+/* The WMO code from the words, for a phone that sends only them. */
+static int code_of(const char *words)
+{
+	static const struct { const char *w; int code; } k[] = {
+		{"Thunder", 95}, {"Snow", 73}, {"Rain", 63}, {"Shower", 81}, {"Drizzle", 53}, {"Fog", 45},
+		{"Overcast", 3}, {"Partly", 2}, {"Clear", 0},
+	};
+	for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+		if (strstr(words, k[i].w)) {
+			return k[i].code;
+		}
+	}
+	return 2;
+}
+
+/* One place of the Dashboard: its kind, in its rectangle (px). */
+static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, const struct gx_move *m)
+{
+	const struct glyphos_dash *dash = sh.dash;
+	char a[DASH_TEXT + 1], b[DASH_TEXT + 1], c[DASH_TEXT + 1], e[DASH_TEXT + 1], lab[3 * DASH_TEXT + 40];
+	switch (kind) {
+	case 'k': {
+		int hh, mm;
+		clock_now(&hh, &mm);
+		char t[8], date[24];
+		snprintf(t, sizeof t, "%02d:%02d", hh, mm);
+		date_text(date, sizeof date);
+		if (h >= 90 && w >= 240) { /* big: 76 px */
+			gx_dl_text(d, &sh.glyphs, CLOCK, t, x - 4, y, m, 15, NULL);
+			label(d, date, x, y + 82, m, 8);
+		} else { /* 39 px, the date beside or under it */
+			int tw = gx_dl_text(d, &sh.glyphs, &glyphos_font_digits, t, x - 2, y + 4, m, 15, NULL);
+			if (w - tw > 110) {
+				label(d, date, x + tw + 14, y + 24, m, 8);
+			} else if (h >= 70) {
+				label(d, date, x, y + 50, m, 8);
+			}
+		}
+		break;
+	}
+	case 'c':
+		if (dash && dash->count[DASH_CALENDAR]) {
+			field(dash->line[DASH_CALENDAR][0], 0, a, sizeof a);
+			field(dash->line[DASH_CALENDAR][0], 1, b, sizeof b);
+			upper(a);
+			snprintf(lab, sizeof lab, "NEXT  %s", a);
+			place_text(d, lab, b, x, y, w, h, m, VALUE, false);
+		} else {
+			place_text(d, "NEXT", "Nothing coming up", x, y, w, h, m, 6, false);
+		}
+		break;
+	case 'n':
+		if (dash && dash->count[DASH_NOTIFICATIONS]) {
+			field(dash->line[DASH_NOTIFICATIONS][0], 0, a, sizeof a);
+			field(dash->line[DASH_NOTIFICATIONS][0], 1, b, sizeof b);
+			upper(a);
+			snprintf(lab, sizeof lab, "%s  %d", a, dash->total[DASH_NOTIFICATIONS]);
+			place_text(d, lab, b, x, y, w, h, m, VALUE, true);
+		} else {
+			place_text(d, "NOTIFICATIONS", "All clear", x, y, w, h, m, 6, false);
+		}
+		break;
+	case 'w':
+		if (dash && dash->count[DASH_WEATHER]) {
+			const char *line = dash->line[DASH_WEATHER][0];
+			char lo[16], hi[16];
+			field(line, 0, a, sizeof a);
+			field(line, 1, b, sizeof b);
+			field(line, 2, c, sizeof c);
+			field(line, 3, lo, sizeof lo);
+			field(line, 4, hi, sizeof hi);
+			char cs[8];
+			field(line, 5, cs, sizeof cs);
+			int code = cs[0] ? atoi(cs) : code_of(c);
+			upper(a);
+			label(d, a, x, y + 2, m, LABEL);
+			snprintf(lab, sizeof lab, "LOW %s  HIGH %s", lo, hi);
+			int lw = gx_text_width(SMALL, lab);
+			bool tall = h >= 90, top = gx_text_width(SMALL, a) + 16 + lw <= w;
+			if (top) {
+				label(d, lab, x + w - lw, y + 2, m, 9);
+			}
+			/* The picture, the degrees, the words (if they fit). */
+			int isz = tall ? 44 : 30, ty = y + 18;
+			weather_icon(d, code, x, ty - (tall ? 2 : 0), isz, 15, m);
+			const struct gx_font *tf = tall ? &glyphos_font_digits : sh.sys->text;
+			int xx = x + isz + 8;
+			xx += degrees(d, tf, b, xx, ty + (tall ? 2 : 0), VALUE, m) + 12;
+			if (tall) {
+				char out[DASH_TEXT + 4];
+				gx_dl_text(d, &sh.glyphs, sh.sys->text, fit(sh.sys->text, c, w, out, sizeof out), x, ty + 50, m, 12, NULL);
+				if (!top) {
+					label(d, lab, x, y + h - 14, m, 9);
+				}
+			} else if (x + w - xx > 50) {
+				char out[DASH_TEXT + 4];
+				gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, c, x + w - xx, out, sizeof out), xx, ty + 8, m, 11, NULL);
+			}
+		} else {
+			place_text(d, "WEATHER", "Not yet", x, y, w, h, m, 6, false);
+		}
+		break;
+	case 's': {
+		label(d, "STOCKS", x, y + 2, m, LABEL);
+		int count = dash ? dash->count[DASH_STOCKS] : 0;
+		if (!count) {
+			gx_dl_text(d, &sh.glyphs, sh.sys->text, "None yet", x, y + 18, m, 6, NULL);
+			break;
+		}
+		if (h >= 90) { /* tall: a row each, the price too */
+			for (int i = 0; i < count && i < 4; i++) {
+				const char *line = dash->line[DASH_STOCKS][i];
+				field(line, 0, a, sizeof a);
+				field(line, 1, b, sizeof b);
+				field(line, 2, c, sizeof c);
+				upper(a);
+				int yy = y + 22 + i * 19;
+				gx_dl_text(d, &sh.glyphs, SMALL, a, x, yy, m, 9, NULL);
+				gx_dl_text(d, &sh.glyphs, SMALL, b, x + w / 2 - gx_text_width(SMALL, b), yy, m, 13, NULL);
+				gx_dl_text(d, &sh.glyphs, SMALL, c, x + w - gx_text_width(SMALL, c), yy, m, (uint8_t)(c[0] == '-' ? 7 : 15), NULL);
+			}
+		} else {
+			int xx = x;
+			for (int i = 0; i < count && i < 4; i++) {
+				const char *line = dash->line[DASH_STOCKS][i];
+				field(line, 0, a, sizeof a);
+				field(line, 2, c, sizeof c);
+				upper(a);
+				int need = gx_text_width(SMALL, a) + 5 + gx_text_width(SMALL, c);
+				if (xx + need > x + w) {
+					break;
+				}
+				int ww = gx_dl_text(d, &sh.glyphs, SMALL, a, xx, y + 20, m, 9, NULL);
+				ww += gx_dl_text(d, &sh.glyphs, SMALL, c, xx + ww + 5, y + 20, m, (uint8_t)(c[0] == '-' ? 7 : 15), NULL);
+				xx += ww + 18;
+			}
+		}
+		break;
+	}
+	case 'g':
+		if (dash && dash->count[DASH_CHART]) {
+			const char *line = dash->line[DASH_CHART][0];
+			field(line, 0, a, sizeof a);
+			field(line, 1, b, sizeof b);
+			field(line, 2, c, sizeof c);
+			field(line, 3, e, sizeof e);
+			upper(a);
+			/* The symbol, the price and the change, in one line. */
+			int xx = x + gx_dl_text(d, &sh.glyphs, SMALL, a, x, y + 2, m, 9, NULL) + 10;
+			xx += gx_dl_text(d, &sh.glyphs, SMALL, b, xx, y + 2, m, 15, NULL) + 10;
+			gx_dl_text(d, &sh.glyphs, SMALL, c, xx, y + 2, m, (uint8_t)(c[0] == '-' ? 7 : 15), NULL);
+			int n = (int)strlen(e) / 2;
+			const int top = y + 20, gh = h - 24;
+			int px = -1, py = 0;
+			for (int i = 0; i < n; i++) {
+				int v = (e[2 * i] - '0') * 10 + (e[2 * i + 1] - '0');
+				v = v < 0 ? 0 : v > 99 ? 99 : v;
+				int gx = x + (n > 1 ? i * w / (n - 1) : 0), gy = top + gh - v * gh / 99;
+				if (px >= 0) { /* 2 px thick */
+					gx_dl_line(d, gx_mx(m, px), gx_my(m, py), gx_mx(m, gx), gx_my(m, gy), 14, NULL);
+					gx_dl_line(d, gx_mx(m, px), gx_my(m, py + 1), gx_mx(m, gx), gx_my(m, gy + 1), 14, NULL);
+				}
+				px = gx;
+				py = gy;
+			}
+		} else {
+			place_text(d, "CHART", "Not yet", x, y, w, h, m, 6, false);
+		}
+		break;
+	case 'e':
+		if (dash && dash->count[DASH_NEWS]) {
+			field(dash->line[DASH_NEWS][0], 0, a, sizeof a);
+			field(dash->line[DASH_NEWS][0], 1, b, sizeof b);
+			upper(a);
+			place_text(d, a, b, x, y, w, h, m, VALUE, false);
+		} else {
+			place_text(d, "NEWS", "Not yet", x, y, w, h, m, 6, false);
+		}
+		break;
+	default:
+		/* The user's own: a label and a text, the phone works them out. */
+		if (kind >= 'A' && kind <= 'H' && dash && kind - 'A' < dash->count[DASH_CUSTOM] && dash->line[DASH_CUSTOM][kind - 'A'][0]) {
+			field(dash->line[DASH_CUSTOM][kind - 'A'], 0, a, sizeof a);
+			field(dash->line[DASH_CUSTOM][kind - 'A'], 1, b, sizeof b);
+			upper(a);
+			place_text(d, a, b[0] ? b : "...", x, y, w, h, m, VALUE, false);
+		}
+		break;
+	}
+}
+
+/*
+ * The Dashboard: its places as the phone laid them out (by default the clock, big, on the left;
+ * the next event and the latest notification on the right), and the strip along the bottom.
  */
 static void page_dash(struct gx_dl *d, const struct gx_move *m)
 {
-	const struct glyphos_dash *dash = sh.dash;
-	int hh, mm;
-	clock_now(&hh, &mm);
-	char t[8], date[24];
-	snprintf(t, sizeof t, "%02d:%02d", hh, mm);
-	gx_dl_text(d, &sh.glyphs, CLOCK, t, M - 4, 44, m, 15, NULL);
-	{
-		static const char *const wd[7] = {"THU", "FRI", "SAT", "SUN", "MON", "TUE", "WED"};
-		static const char *const mn[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-						   "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
-		uint32_t now = sh.sys->now(), days = now / 86400;
-		/* Days since 1970 to a date (Howard Hinnant's algorithm). */
-		int32_t z = (int32_t)days + 719468, era = z / 146097;
-		uint32_t doe = (uint32_t)(z - era * 146097);
-		uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-		uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
-		int day = (int)(doy - (153 * mp + 2) / 5 + 1), mon = (int)(mp < 10 ? mp + 3 : mp - 9);
-		snprintf(date, sizeof date, "%s  %d  %s", wd[days % 7], day, mn[(mon - 1) % 12]);
-	}
-	label(d, date, M, 126, m, 8);
-
-	gx_dl_fill(d, gx_mx(m, 300), gx_my(m, 50), gx_px(1), gx_px(90), 3);
-	const struct gx_font *tf = sh.sys->text;
-	const int cx = 330, cw = W - M - cx;
-	char a[DASH_TEXT + 1], b[DASH_TEXT + 1], lab[DASH_TEXT + 16], out[DASH_TEXT + 4];
-
-	/* The next event. */
-	if (dash && dash->count[DASH_CALENDAR]) {
-		const char *line = dash->line[DASH_CALENDAR][0];
-		field(line, 0, a, sizeof a);
-		field(line, 1, b, sizeof b);
-		upper(a);
-		snprintf(lab, sizeof lab, "NEXT  %s", a);
-		label(d, lab, cx, 48, m, LABEL);
-		gx_dl_text(d, &sh.glyphs, tf, fit(tf, b, cw, out, sizeof out), cx, 64, m, VALUE, NULL);
-	} else {
-		label(d, "NEXT", cx, 48, m, LABEL);
-		gx_dl_text(d, &sh.glyphs, tf, "Nothing coming up", cx, 64, m, 6, NULL);
-	}
-
-	/* The latest notification, and how many. */
-	int unread = dash ? dash->total[DASH_NOTIFICATIONS] : 0;
-	if (dash && dash->count[DASH_NOTIFICATIONS]) {
-		const char *line = dash->line[DASH_NOTIFICATIONS][0];
-		field(line, 0, a, sizeof a);
-		field(line, 1, b, sizeof b);
-		upper(a);
-		snprintf(lab, sizeof lab, "%s  %d", a, unread);
-		label(d, lab, cx, 100, m, LABEL);
-		struct gx_rr dot = {.fill = 15, .border = -1, .radius = 3, .outside = -1};
-		gx_dl_round_rect(d, gx_mx(m, cx - 14), gx_my(m, 104), 6, 6, &dot, NULL);
-		gx_dl_text(d, &sh.glyphs, tf, fit(tf, b, cw, out, sizeof out), cx, 116, m, VALUE, NULL);
-	} else {
-		label(d, "NOTIFICATIONS", cx, 100, m, LABEL);
-		gx_dl_text(d, &sh.glyphs, tf, "All clear", cx, 116, m, 6, NULL);
+	struct place p[8];
+	char strip[16];
+	int n = places(p, 8, strip, sizeof strip);
+	for (int i = 0; i < n; i++) {
+		int x = GRID_X + p[i].x * CELL_W + (p[i].x ? 12 : 0), y = GRID_Y + p[i].y * CELL_H;
+		int w = p[i].w * CELL_W - (p[i].x ? 12 : 0) - (p[i].x + p[i].w < 4 ? 14 : 0);
+		int h = p[i].h * CELL_H - 4;
+		if (p[i].x) { /* a hairline between places side by side */
+			gx_dl_fill(d, gx_mx(m, x - 14), gx_my(m, y + 6), gx_px(1), gx_px(h - 8), 3);
+		}
+		place_draw(d, p[i].kind, x, y, w, h, m);
 	}
 	ticker(d, m);
 }

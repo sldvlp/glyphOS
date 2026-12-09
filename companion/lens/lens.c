@@ -134,5 +134,6 @@ EXPORT("lens_frame") int lens_frame(double now)
 {
 	bool moving = false;
 	bool drew = gsys_frame(&sys, (int64_t)now, fb, &moving);
-	return (drew ? 1 : 0) | (moving || gsys_animating(&sys) ? 2 : 0);
+	bool badge = gsys_overlay(&sys, (int64_t)now, fb, drew);
+	return (drew || badge ? 1 : 0) | (moving || gsys_animating(&sys) || sys.badge_end ? 2 : 0);
 }

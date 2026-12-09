@@ -257,6 +257,7 @@ static void frame(struct lens *l, int64_t now)
 		}
 	} else {
 		drew = gsys_frame(&l->sys, now, l->fb, &moving);
+		drew = gsys_overlay(&l->sys, now, l->fb, drew) || drew;
 		if (l->sys.showing && l->sys.showing->refused && l->index == MASTER) {
 			fprintf(stderr, "list refused: %s\n", l->sys.showing->why ? l->sys.showing->why : "?");
 		}
@@ -600,16 +601,27 @@ static int check_home(void)
 	press(900);
 	EXPECT("a hold opens the carousel, letting go keeps it", g->v.switcher == 1 && l->v.switcher == 1);
 	press(900);
-	EXPECT("held in the carousel and let go: its choice (Home)", g->v.switcher == 0 && g->v.tab == 0);
+	EXPECT("held in the carousel: its choice at once (Home)", g->v.switcher == 0 && g->v.tab == 0);
 	press(900);
 	act(GESTURE_TAP, MASTER);
 	press(900);
-	EXPECT("next item, held and let go: Brightness", g->v.switcher == 3);
+	EXPECT("next item, held: Brightness", g->v.switcher == 3);
 	act(GESTURE_TAP, MASTER); /* leave it */
-	press(900);
+	press(900); /* closes the brightness */
+	press(900); /* the carousel again */
+	act(GESTURE_TAP, MASTER);
 	press(3300);
-	EXPECT("held 3 s in the carousel: the Dashboard, no choice made", g->v.switcher == 0 && g->v.tab == 0 && g->v.on);
+	EXPECT("held on in the carousel: chosen at once, and no Dashboard after", g->v.switcher == 3);
+	press(900); /* closes the brightness */
+	EXPECT("back on the Dashboard", g->v.switcher == 0 && g->v.tab == 0 && g->v.on);
 	EXPECT("the left lens too", l->v.switcher == 0 && l->v.tab == 0 && l->v.on);
+	/* The right bar held 3 s: the Assistant, listening. */
+	static const uint8_t tabs[] = {0x02, 2, 9, 'A','s','s','i','s','t','a','n','t', 5, 'T','i','m','e','r'};
+	gsys_host_message(g, tabs, sizeof tabs, now_ms());
+	gsys_host_message(l, tabs, sizeof tabs, now_ms());
+	press(3300);
+	EXPECT("right bar held 3 s: the Assistant", g->v.tab == 1 && g->v.switcher == 0);
+	act(GESTURE_TAP, MASTER);
 	return bad ? 1 : 0;
 }
 

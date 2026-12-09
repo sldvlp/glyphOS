@@ -1,105 +1,74 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The weather where you are (runtime/config.json, "weather"; Milano if not set), from
-// Open-Meteo (free, no key). Tap: now and the next 12 hours / the next days. Double tap: refresh.
+// The weather where you are (the Dashboard's city), from Open-Meteo (free, no key).
+// Tap: the next page (now and the next hours, then the days four by four, 16 days). Double tap: back
+// to now. The assistant can open it on a day ("what's the weather on Saturday?").
 import type { App, UI } from "../../runtime/src/api.ts";
 import { config } from "../../runtime/src/config.ts";
 import { takeIntent } from "../../runtime/src/intent.ts";
+import { dayColumn, drop, forecast, icon, short, temp } from "./draw.ts";
 
-const WORDS: [number, string][] = [
-  [0, "Clear"], [1, "Mostly clear"], [2, "Partly cloudy"], [3, "Overcast"], [45, "Fog"], [48, "Fog"],
-  [51, "Drizzle"], [53, "Drizzle"], [55, "Drizzle"], [56, "Freezing drizzle"], [57, "Freezing drizzle"],
-  [61, "Light rain"], [63, "Rain"], [65, "Heavy rain"], [66, "Freezing rain"], [67, "Freezing rain"],
-  [71, "Light snow"], [73, "Snow"], [75, "Heavy snow"], [77, "Snow grains"],
-  [80, "Showers"], [81, "Showers"], [82, "Violent showers"], [85, "Snow showers"], [86, "Snow showers"],
-  [95, "Thunderstorm"], [96, "Thunderstorm, hail"], [99, "Thunderstorm, hail"],
-];
-const word = (code: number) => WORDS.find(([c]) => c === code)?.[1] ?? "";
-const DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-
-interface Weather {
-  now: { temp: number; feels: number; wind: number; code: number };
-  hours: { hour: number; temp: number; rain: number }[];
-  days: { day: string; max: number; min: number; code: number; rain: number }[];
-  at: number;
-}
-let data: Weather | null = null;
+let data: Awaited<ReturnType<typeof forecast>> | null = null;
 let error = "";
-let showDays = false;
+let page = 0; // 0 now; 1.. the days, four a page
 
-async function fetchWeather(): Promise<void> {
-  const { latitude, longitude } = config().weather;
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
-    "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m" +
-    "&hourly=temperature_2m,precipitation_probability" +
-    "&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max" +
-    "&timezone=auto&forecast_days=5";
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`Open-Meteo: ${r.status}`);
-  const j = await r.json();
-  const nowIso: string = j.current.time; // local, "2026-12-08T16:00"
-  const from = Math.max(0, (j.hourly.time as string[]).findIndex(t => t >= nowIso.slice(0, 13)));
-  data = {
-    now: { temp: j.current.temperature_2m, feels: j.current.apparent_temperature, wind: j.current.wind_speed_10m, code: j.current.weather_code },
-    hours: (j.hourly.time as string[]).slice(from, from + 12).map((t, i) => ({
-      hour: +t.slice(11, 13), temp: j.hourly.temperature_2m[from + i], rain: j.hourly.precipitation_probability[from + i] ?? 0,
-    })),
-    days: (j.daily.time as string[]).slice(0, 4).map((t, i) => ({
-      day: i === 0 ? "TODAY" : DAYS[new Date(t + "T12:00").getDay()],
-      max: j.daily.temperature_2m_max[i], min: j.daily.temperature_2m_min[i], code: j.daily.weather_code[i],
-      rain: j.daily.precipitation_probability_max[i] ?? 0,
-    })),
-    at: Date.now(),
-  };
-  error = "";
-}
-
-/** "12" and a small degree ring, as the fonts have no degree sign. */
-function temp(s: ReturnType<UI["screen"]>, ui: UI, t: number, x: number, y: number, font: "clock" | "text" = "clock", level = 15) {
-  const text = String(Math.round(t));
-  s.text(text, x, y, { font, level });
-  const w = ui.measure(text, font), big = font === "clock";
-  s.box(x + w + (big ? 6 : 3), y + (big ? 8 : 5), big ? 12 : 6, big ? 12 : 6, { fill: 0, border: level, radius: big ? 6 : 3 });
-}
+const pages = () => 1 + Math.ceil((data?.days.length ?? 0) / 4);
 
 function draw(ui: UI) {
   const place = config().weather.place;
+  const s = ui.screen().header("Weather", data ? `${page + 1} / ${pages()}` : "");
   if (!data) {
-    ui.show(ui.screen().header("Weather", place).text(error || "Looking at the sky...", 320, 84, { center: true, level: error ? 8 : 12 }));
+    s.text(place, 40, 50, { level: 9 });
+    s.text(error || "Looking at the sky...", 40, 84, { level: error ? 8 : 12 });
+    ui.show(s);
     return;
   }
-  const s = ui.screen().header("Weather", place);
-  if (!showDays) {
-    const n = data.now;
-    temp(s, ui, n.temp, 40, 44);
-    s.text(word(n.code), 230, 52, { level: 14 });
-    s.text(`FEELS ${Math.round(n.feels)}   WIND ${Math.round(n.wind)} KM/H`, 230, 86, { font: "small", level: 7 });
-    // The next 12 hours: bars that grow to the temperature, and the chance of rain under them.
+  if (page === 0) {
+    const n = data.now, today = data.days[0];
+    // The city; the sky and the temperature the same size; what it is; low, high, rain, wind.
+    s.text(place.toUpperCase(), 40, 44, { font: "small", level: 9 });
+    icon(s, ui, n.code, 40, 66, 42);
+    temp(s, ui, n.temp, 92, 68, "digits");
+    s.text(short(n.code), 40, 118, { level: 13 });
+    if (today) {
+      // LOW 1°  HIGH 8°  (drop) 0%, one after the other, never crossing the line at 272.
+      let x = 40;
+      s.text("LOW", x, 150, { font: "small", level: 5 });
+      x += ui.measure("LOW", "small") + 6;
+      x += temp(s, ui, today.min, x, 150, "small", 9) + 12;
+      s.text("HIGH", x, 150, { font: "small", level: 5 });
+      x += ui.measure("HIGH", "small") + 6;
+      x += temp(s, ui, today.max, x, 150, "small", 14) + 12;
+      if (x + 40 < 264) {
+        drop(s, x, 150, 11, today.rain >= 50 ? 14 : 8);
+        s.text(`${today.rain}%`, x + 14, 150, { font: "small", level: today.rain >= 50 ? 13 : 7 });
+      }
+    }
+    s.box(272, 50, 1, 116, { fill: 3 });
+    s.text(`FEELS ${Math.round(n.feels)}   WIND ${Math.round(n.wind)} KM/H`, 290, 50, { font: "small", level: 7 });
+    // The next 12 hours: bars to the temperature, dim where rain is likely.
     const temps = data.hours.map(h => h.temp), lo = Math.min(...temps) - 1, hi = Math.max(...temps) + 1;
+    s.text("NEXT 12 HOURS", 290, 74, { font: "small", level: 5 });
     data.hours.forEach((h, i) => {
-      const x = 236 + i * 30, height = Math.round(8 + ((h.temp - lo) / (hi - lo)) * 30);
-      s.box(x, ui.move(150, 150 - height, 500, { delay: i * 35, curve: "outCubic" }), 14, height,
-        { fill: h.rain >= 50 ? 6 : 12, radius: 2 });
-      if (i % 3 === 0) s.text(String(h.hour).padStart(2, "0"), x - 1, 156, { font: "small", level: 5 });
+      const x = 290 + i * 25, height = Math.round(8 + ((h.temp - lo) / (hi - lo)) * 40);
+      s.box(x, ui.move(150, 150 - height, 500, { delay: i * 35, curve: "outCubic" }), 12, height, { fill: h.rain >= 50 ? 6 : 12, radius: 2 });
+      if (i % 3 === 0) s.text(String(h.hour).padStart(2, "0"), x - 1, 153, { font: "small", level: 5 });
     });
-    s.text("NEXT 12 H", 40, 140, { font: "small", level: 5 });
   } else {
-    data.days.forEach((d, i) => {
+    data.days.slice((page - 1) * 4, page * 4).forEach((d, i) => {
       const x = 40 + i * 145;
-      s.text(d.day, x, 50, { font: "small", level: 7 });
-      temp(s, ui, d.max, x, 70, "text", 15);
-      s.text(`/ ${Math.round(d.min)}`, x + ui.measure(String(Math.round(d.max))) + 16, 70, { level: 7 });
-      s.text(word(d.code), x, 104, { font: "small", level: 11 });
-      s.text(`RAIN ${d.rain}%`, x, 124, { font: "small", level: d.rain >= 50 ? 12 : 5 });
-      if (i) s.box(x - 16, 52, 1, 86, { fill: 3 });
+      if (i) s.box(x - 14, 50, 1, 116, { fill: 3 });
+      dayColumn(s, ui, d, x, 145);
     });
   }
-  s.hints(["tap", showDays ? "now" : "next days"], ["double", "refresh"]);
+  s.hints(["tap", page + 1 < pages() ? "next" : "now"], ["double", "now"]);
   ui.show(s);
 }
 
 async function refresh(ui: UI) {
   try {
-    await fetchWeather();
+    const { latitude, longitude } = config().weather;
+    data = await forecast(latitude, longitude, 16);
+    error = "";
   } catch (e) {
     error = `No weather: ${(e as Error).message === "fetch failed" ? "no connection" : (e as Error).message}`;
   }
@@ -109,19 +78,25 @@ async function refresh(ui: UI) {
 export default {
   name: "Weather",
   async start(ui) {
-    // Opened by the assistant "for the next days", or "for today".
+    // Opened by the assistant: "days" (from today), or a date (its page).
     const intent = takeIntent("Weather");
-    if (intent?.view) showDays = intent.view === "days";
-    draw(ui);
     if (!data || Date.now() - data.at > 10 * 60_000) await refresh(ui);
+    if (intent?.view === "days") page = 1;
+    else if (intent?.view === "hours") page = 0;
+    if (typeof intent?.date === "string" && data) {
+      const k = data.days.findIndex(d => d.date === intent.date);
+      if (k >= 0) page = 1 + Math.floor(k / 4);
+    }
+    draw(ui);
     ui.every(10 * 60_000, () => void refresh(ui));
   },
   async input(gesture, ui) {
     if (gesture === "tap") {
-      showDays = !showDays;
+      page = (page + 1) % pages();
       draw(ui);
-    } else {
-      await refresh(ui);
+    } else if (gesture === "double") {
+      page = 0;
+      draw(ui);
     }
   },
 } satisfies App;

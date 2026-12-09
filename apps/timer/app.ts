@@ -1,66 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A focus timer. Tap: start / pause. Double tap: reset, or (when stopped) the next length.
-// The bar empties on the glasses by itself; the digits change once a second, a character at a time.
-// When it is done you get a notification on the Dashboard, wherever you are.
+// A timer, any length. Tap: start / pause. Double tap: the next length (stopped), or reset.
+// Set it from the phone (any minutes) or ask the assistant ("a timer for 5 minutes"). When it
+// rings it comes on show by itself, flashing, with the screen on; a tap stops it.
 import type { App, UI } from "../../runtime/src/api.ts";
+import { minutes, timer } from "../../runtime/src/timer.ts";
 
-const PRESETS = [
-  { name: "Focus", min: 25, then: 1 },
-  { name: "Break", min: 5, then: 0 },
-  { name: "Long break", min: 15, then: 0 },
-  { name: "Quick", min: 1, then: 0 },
-];
+const LENGTHS = [1, 3, 5, 10, 15, 25, 30, 45, 60];
+let view: UI | null = null;
+let off: (() => void) | null = null;
+let flash = false;
 
-let preset = 0;
-let total = PRESETS[0].min * 60_000;
-let left = total;           // while paused or stopped
-let endsAt = 0;             // while running
-let running = false;
-let done = false;
-let alarm: ReturnType<typeof setTimeout> | null = null;
-let view: UI | null = null; // the UI on show, if any
-
-const remaining = () => (running ? Math.max(0, endsAt - Date.now()) : left);
 const clock = (ms: number) => {
   const s = Math.ceil(ms / 1000);
-  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
 };
 
-function setPreset(i: number) {
-  preset = i;
-  total = left = PRESETS[i].min * 60_000;
-  running = false;
-  done = false;
-}
-
-function finish(ui: UI) {
-  running = false;
-  done = true;
-  left = 0;
-  const p = PRESETS[preset];
-  ui.notify(`${p.name} done (${p.min} min)${p.then !== preset ? ` - next: ${PRESETS[p.then].name}` : ""}`);
-  if (view) draw(view);
-}
-
 function draw(ui: UI) {
-  const p = PRESETS[preset];
-  const ms = remaining();
-  const s = ui.screen().header("Timer", `${p.name}  ${p.min} min`);
-  s.text(done ? "00:00" : clock(ms), 320, 44, { font: "clock", center: true, level: done ? 8 : 15 });
-  // The bar: what is left of the time. Running, it empties by itself on the glasses.
-  const w = 560, now = Math.round((ms / total) * w);
+  const t = timer.state;
+  if (t.done) {
+    // Rung: the whole screen, flashing (the glasses have no sound). A tap stops it.
+    const s = ui.screen();
+    s.text(t.label ? `TIME'S UP: ${t.label.toUpperCase()}` : "TIME'S UP", 320, 26, { center: true, level: flash ? 15 : 9 });
+    s.text("00:00", 320, 62, { font: "clock", center: true, level: flash ? 15 : 4 });
+    s.text(`${minutes(t.total).toUpperCase()} DONE`, 320, 146, { font: "small", center: true, level: 6 });
+    s.hints(["tap", "stop"], ["double", "again"]);
+    ui.show(s);
+    return;
+  }
+  const s = ui.screen().header("Timer", `${t.label ? t.label.toUpperCase() + "  " : ""}${minutes(t.total)}`);
+  s.text(clock(t.left), 320, 44, { font: "clock", center: true, level: 15 });
+  const w = 560, now = Math.round((t.left / t.total) * w);
   s.box(40, 132, w, 4, { fill: 2, radius: 2 });
   if (now > 0) {
     s.box(40, 132, w, 4, {
-      fill: running ? 13 : 7, radius: 2,
-      clip: { x: 40, y: 128, width: running ? ui.move(now, 0, ms) : now, height: 12 },
+      fill: t.running ? 13 : 7, radius: 2,
+      clip: { x: 40, y: 128, width: t.running ? ui.move(now, 0, t.left) : now, height: 12 },
     });
   }
-  if (done) s.text("DONE", 320, 146, { font: "small", center: true, level: 15 });
-  else if (!running && left < total) s.text("PAUSED", 320, 146, { font: "small", center: true, level: 7 });
-  if (running) s.hints(["tap", "pause"], ["double", "reset"]);
-  else if (done) s.hints(["tap", `start ${PRESETS[p.then].name}`], ["double", "again"]);
-  else s.hints(["tap", "start"], ["double", left < total ? "reset" : `next: ${PRESETS[(preset + 1) % PRESETS.length].name}`]);
+  if (!t.running && t.left < t.total) s.text("PAUSED", 320, 146, { font: "small", center: true, level: 7 });
+  if (t.running) s.hints(["tap", "pause"], ["double", "reset"]);
+  else s.hints(["tap", "start"], ["double", t.left < t.total ? "reset" : "next length"]);
   ui.show(s);
 }
 
@@ -68,30 +48,36 @@ export default {
   name: "Timer",
   start(ui) {
     view = ui;
+    off?.();
+    off = timer.on(() => view && draw(view));
     draw(ui);
-    ui.every(1000, () => running && draw(ui));
+    ui.every(1000, () => timer.state.running && draw(ui));
+    ui.every(600, () => {
+      if (!timer.state.done) return;
+      flash = !flash; // ringing: it flashes until a tap
+      draw(ui);
+    });
   },
   input(gesture, ui) {
+    const t = timer.state;
     if (gesture === "tap") {
-      if (done) setPreset(PRESETS[preset].then);
-      if (running) {
-        left = remaining();
-        running = false;
-        if (alarm) clearTimeout(alarm);
-      } else {
-        endsAt = Date.now() + left;
-        running = true;
-        // The end, whether or not the timer is on show.
-        alarm = setTimeout(() => finish(ui), left);
+      if (t.done) timer.reset();
+      else if (t.running) timer.pause();
+      else timer.start();
+    } else if (gesture === "double") {
+      if (t.done) timer.start();
+      else if (t.running || t.left < t.total) timer.reset();
+      else {
+        const m = t.total / 60_000;
+        const next = LENGTHS.find(l => l > m) ?? LENGTHS[0];
+        timer.set(next * 60_000);
       }
-    } else {
-      if (alarm) clearTimeout(alarm);
-      if (running || left < total || done) setPreset(preset);
-      else setPreset((preset + 1) % PRESETS.length);
     }
     draw(ui);
   },
   stop() {
-    view = null; // keeps running; finish() notifies
+    view = null; // the timer goes on; it rings wherever you are
+    off?.();
+    off = null;
   },
 } satisfies App;

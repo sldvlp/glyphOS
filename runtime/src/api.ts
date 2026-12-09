@@ -77,6 +77,11 @@ export interface UI {
   show(screen: Screen): void;
   /** A number that moves: from `from` to `to` over `ms`, after `delay`, on the glasses' own clock. */
   move(from: number, to: number, ms: number, options?: { delay?: number; curve?: Curve }): Expr;
+  /**
+   * A number that swings between `from` and `to` and back, every `period` ms, smoothly, on the
+   * glasses' own clock (for `lasting` ms, then still). `phase` shifts it (ms): waves, bouncing dots.
+   */
+  wave(from: number, to: number, period: number, options?: { phase?: number; lasting?: number }): Expr;
   /** The width text will take. */
   measure(text: string, font?: Font): number;
   /** `text` broken into lines at most `width` px wide (words kept whole when they fit). */

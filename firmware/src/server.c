@@ -41,7 +41,8 @@ LOG_MODULE_REGISTER(server, LOG_LEVEL_INF);
 #define TOUCH_STILL_MS 1500
 #define TILT_POLL_MS 40
 #define IDLE_POLL_MS 20 /* the touch bar and gestures, while nothing moves */
-#define IDLE_CLOSE_MS 30000 /* a screen woken by a gesture goes off by itself */
+#define IDLE_CLOSE_MS 30000 /* the carousel, opened with the head down, goes off by itself */
+#define DASH_IDLE_MS 5000   /* the Dashboard with the head down: it follows the head */
 #define CAL_UP_PCT 80
 #define CAL_DOWN_PCT 55
 #define SPLASH_MAX_MS 6000
@@ -455,6 +456,7 @@ static int64_t tilt_at, tilt_since;
 #define ROLL_MAX 0.64f       /* sideways component of gravity (unit, ~40 degrees): beyond, not worn upright */
 
 static int64_t ahead_at, moved_at;
+static int64_t preview_until; /* a setting shown from the phone: back to what was on show then */
 static float last_g[3];
 static bool have_last_g;
 
@@ -485,6 +487,16 @@ static void poll_head(void)
 	}
 	memcpy(last_g, u, sizeof last_g);
 	have_last_g = true;
+	if (gsys_calibrating(&gs)) {
+		/* Calibrating: how far up the head is now, live on the glasses. */
+		int from = headcal_from_ahead(g);
+		if (from > -999) {
+			k_mutex_lock(&lock, K_FOREVER);
+			gsys_cal_live(&gs, from, now);
+			publish();
+			k_mutex_unlock(&lock);
+		}
+	}
 	bool level = fabsf(u[1]) < ROLL_MAX;
 
 	int deg;
@@ -526,7 +538,7 @@ static void poll_head(void)
 		moved_at = now;
 		head_up = false;
 		k_mutex_lock(&lock, K_FOREVER);
-		gsys_head(&gs, false, now);
+		gsys_screen(&gs, false, now);
 		publish();
 		k_mutex_unlock(&lock);
 		return;
@@ -636,7 +648,7 @@ static bool debug_message(const uint8_t *msg, uint32_t len)
 		if (len >= 2) {
 			k_mutex_lock(&lock, K_FOREVER);
 			last_input = k_uptime_get();
-			gsys_head(&gs, msg[1] != 0, last_input);
+			gsys_screen(&gs, msg[1] != 0, last_input);
 			publish();
 			k_mutex_unlock(&lock);
 		}
@@ -687,6 +699,14 @@ static bool debug_message(const uint8_t *msg, uint32_t len)
 	case L2_BRIGHTNESS:
 		if (len >= 2 && board_is_right()) {
 			set_brightness(msg[1]);
+			/* Set from the phone: the glasses' brightness screen a moment, at that level. */
+			k_mutex_lock(&lock, K_FOREVER);
+			last_input = k_uptime_get();
+			int step = msg[1] == 255 ? 0 : 1 + (msg[1] > 42 ? 42 : msg[1]) * 6 / 42;
+			gsys_preview(&gs, GSYS_PREVIEW_BRIGHT, step, last_input);
+			preview_until = last_input + 2500;
+			publish();
+			k_mutex_unlock(&lock);
 		}
 		return true;
 	case L2_HEADUP: {
@@ -696,6 +716,16 @@ static bool debug_message(const uint8_t *msg, uint32_t len)
 			ok = board_is_right() && headcal_record(step);
 		} else if (step == 2) {
 			headcal_clear();
+		}
+		/* From the phone: the steps on the glasses too (4: "look straight ahead"). */
+		if (board_is_right() && (step <= 1 || step == 4)) {
+			k_mutex_lock(&lock, K_FOREVER);
+			int stage = step == 4 ? 0 : !ok ? 3 : step == 0 ? 1 : 2;
+			gsys_preview(&gs, GSYS_PREVIEW_CAL, stage, k_uptime_get());
+			preview_until = stage >= 2 ? k_uptime_get() + 2500 : 0;
+			last_input = k_uptime_get();
+			publish();
+			k_mutex_unlock(&lock);
 		}
 		int span = headcal_span();
 		uint8_t r[7] = {L2_HEADUP_REPLY, ok, headcal_valid(), (uint8_t)span, (uint8_t)(span >> 8),
@@ -970,10 +1000,22 @@ static void run(void *a, void *b, void *c)
 		}
 		gesture(gesture_tick(&bar, k_uptime_get()));
 		int64_t now = k_uptime_get();
-		/* A screen a gesture woke goes off by itself; one the head opened stays until it goes down. */
-		if (board_is_right() && gs.v.on && !head_up && !gsys_calibrating(&gs) &&
-		    now - last_input > IDLE_CLOSE_MS) {
-			gsys_head(&gs, false, now);
+		/*
+		 * With the head down: an app stays (you are using it); the Dashboard follows the head (off
+		 * a few seconds after the last touch, e.g. coming back from an app with the head down);
+		 * the carousel and the settings screens after a while.
+		 */
+		if (board_is_right() && gs.v.on && !head_up && !gsys_calibrating(&gs)) {
+			bool in_app = gs.v.tab != 0 && !gs.v.switcher;
+			int64_t limit = gs.v.switcher ? IDLE_CLOSE_MS : DASH_IDLE_MS;
+			if (!in_app && now - last_input > limit) {
+				gsys_screen(&gs, false, now);
+				publish();
+			}
+		}
+		if (preview_until && now > preview_until) {
+			preview_until = 0;
+			gsys_preview(&gs, GSYS_PREVIEW_CLOSE, 0, now);
 			publish();
 		}
 		uint32_t c0 = k_cycle_get_32();
@@ -986,7 +1028,8 @@ static void run(void *a, void *b, void *c)
 		 * same instant of every transition, whichever arm is slower.
 		 */
 		uint32_t lead_ms = MIN(drawn_us / 1000, 150u);
-		if (gsys_frame(&gs, now + lead_ms, fb, &moving)) {
+		bool drew = gsys_frame(&gs, now + lead_ms, fb, &moving);
+		if (gsys_overlay(&gs, now, fb, drew) || drew) {
 			push(c0);
 		}
 		static const struct gx_ctx *refused_shown;

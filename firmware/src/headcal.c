@@ -84,6 +84,11 @@ bool headcal_valid(void) { return valid; }
 
 int headcal_span(void) { return valid ? (int)lrintf(angle(cal.ahead, cal.up)) : 0; }
 
+int headcal_from_ahead(const float g[3])
+{
+	return have_ahead ? (int)lrintf(angle(pending_ahead, g)) : -999;
+}
+
 bool headcal_record(int step)
 {
 	float g[3];

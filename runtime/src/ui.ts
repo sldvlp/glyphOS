@@ -175,6 +175,11 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
       if (o.curve && o.curve !== "linear" && curves.has(o.curve)) p = p.curve(o.curve as any);
       return p.lerp(from, to).toInt();
     },
+    wave(from: number, to: number, period: number, o: { phase?: number; lasting?: number } = {}) {
+      const p = Math.max(2, Math.round(period));
+      const u = E.time(o.lasting ?? 120_000).add(Math.round(o.phase ?? 0) % p + p).mod(p).toFloat().mul(1 / p);
+      return u.min(E.f32(1).sub(u)).mul(2).curve("smoothstep").lerp(from, to).toInt();
+    },
     measure,
     wrap,
     every(ms: number, fn: () => void) {

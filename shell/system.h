@@ -93,6 +93,12 @@ struct gsys {
 	uint8_t bright_step;                       /* the brightness screen's step (0 automatic) */
 	uint8_t app_flags;                         /* L2_BEGIN's: bit 0 the app takes the long press (hold to talk) */
 	bool holding;                              /* a hold to talk is on */
+	int64_t badge_end;                         /* a timer's end (local ms), or 0 */
+	uint32_t badge_left;                       /* paused: what is left (ms) */
+	bool badge_running;
+	bool dash_dirty;                           /* new Dashboard lines, to draw once a page turn is over */
+	int badge_drawn;                           /* the seconds last drawn, -1 none */
+	bool home_block;                           /* this press chose in the carousel: no home when held on */
 	bool menu_armed;                           /* carousel: held, selects when let go (unless held to home) */
 	bool host;                                 /* a host said hello */
 	struct glyphos_dash dash;                  /* the Dashboard's lines, from the host */
@@ -121,6 +127,25 @@ void gsys_follow(struct gsys *s, const struct gsys_view *v, int64_t now);
 
 /* The leader: the right bar held 3 s. The Assistant, listening while the bar stays held. */
 void gsys_assist(struct gsys *s, int64_t now);
+
+/* The screen on or off, wherever it is (gsys_head leaves an app on when the head goes down). */
+void gsys_screen(struct gsys *s, bool on, int64_t now);
+
+/*
+ * Settings made on the phone, shown on the glasses as they are made: GSYS_PREVIEW_BRIGHT with the
+ * brightness step (0 automatic, 1..7), GSYS_PREVIEW_CAL with the calibration's stage (0 look
+ * ahead, 1 now look up, 2 saved, 3 failed), GSYS_PREVIEW_CLOSE back to what was on show.
+ */
+enum { GSYS_PREVIEW_BRIGHT, GSYS_PREVIEW_CAL, GSYS_PREVIEW_CLOSE };
+
+/*
+ * A timer's countdown, small at the top of whatever is on show (L2_BADGE), drawn into `fb` after the
+ * frame. `drew`: gsys_frame just drew a frame (the badge goes on it again). True if it drew.
+ */
+bool gsys_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew);
+void gsys_preview(struct gsys *s, int what, int value, int64_t now);
+/* Calibrating: where the head is now, in degrees from "ahead" (redrawn when it moves). */
+void gsys_cal_live(struct gsys *s, int degrees, int64_t now);
 
 /*
  * Renders the frame for `now` into `fb` (640 x 200, packed) if something has

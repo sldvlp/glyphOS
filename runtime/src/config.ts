@@ -6,6 +6,27 @@
  *   import { config } from "../../runtime/src/config.ts";
  *   config().weather.place
  */
+/**
+ * A place on the Dashboard: what, and where on its grid of 4 columns and 2 rows. The kind is a
+ * built-in widget, or one of the user's own by its id ("A".."H").
+ */
+export type BuiltIn = "clock" | "calendar" | "notifications" | "weather" | "stocks" | "chart" | "news";
+export interface DashPlace { kind: BuiltIn | string; x: number; y: number; w: number; h: number }
+
+/** A widget the user made: a label and a text the runtime works out (every couple of minutes). */
+export interface CustomWidget {
+  id: string; // "A".."H"
+  type: "text" | "feed" | "stock" | "countdown" | "web" | "weather";
+  label: string;
+  text?: string;      // text: what it says
+  url?: string;       // feed: an RSS address; web: an address (JSON or text)
+  path?: string;      // web: where the value is in the JSON ("data.price", "items.0.name")
+  suffix?: string;    // web: after the value ("°C", " EUR")
+  symbol?: string;    // stock: AAPL, ENI.MI, BTC-EUR
+  date?: string;      // countdown: YYYY-MM-DD (or with a time)
+  place?: string; latitude?: number; longitude?: number; // weather: another city
+}
+
 export interface Config {
   /** iCalendar links (Google Calendar: Settings > your calendar > "Secret address in iCal format"). */
   calendars?: string[];
@@ -13,6 +34,23 @@ export interface Config {
   stocks?: string[];
   /** An RSS feed, and the name to show for it. */
   news?: { url: string; source: string };
+  /**
+   * The Dashboard's right side (two places) and its bottom strip, as the phone sets them:
+   * places: calendar | notifications | weather | stocks | chart | news | none;
+   * strip: ticker (stocks and news) | stocks | news | none. chart: the symbol drawn as a line.
+   */
+  dashboard?: {
+    top?: string; bottom?: string; strip: string; chart?: string; places?: DashPlace[];
+    /** The strip along the bottom: what scrolls in it, in order (kinds, as places). Unset: `strip`. */
+    stripItems?: string[];
+  };
+  /** The user's own widgets. */
+  widgets?: CustomWidget[];
+  /** The phone's own calendars on the Dashboard (their ids; empty: all of them), when phoneCalendar is on. */
+  phoneCalendars?: string[];
+  phoneCalendar?: boolean;
+  /** Stock prices in this currency ("EUR", "USD"), converted when quoted in another; "" as quoted. */
+  currency?: string;
   /** Where the weather app looks. */
   weather?: { place: string; latitude: number; longitude: number };
   /** The assistant, the transcript and the translator (ai.ts). */
@@ -39,6 +77,8 @@ export interface AiConfig {
   speech: { provider: "openai" | "local" | "device"; key?: string; model?: string; url?: string; language?: string };
   /** The translator's language ("it", "en"...); and the one to translate into when you speak it. */
   translateTo: string;
+  /** The language the user speaks to the assistant ("it"): heard in it, answered in it. */
+  me?: string;
   translateFrom: string;
   /** The assistant's web search: "duckduckgo" (no key). */
   search?: "duckduckgo";
@@ -51,10 +91,22 @@ export const DEFAULT_CONFIG: Required<Config> = {
   stocks: ["AAPL", "NVDA", "FTSEMIB.MI", "BTC-EUR"],
   news: { url: "https://www.ansa.it/sito/ansait_rss.xml", source: "ANSA" },
   weather: { place: "Milano", latitude: 45.4642, longitude: 9.19 },
+  dashboard: {
+    strip: "ticker", chart: "",
+    places: [
+      { kind: "clock", x: 0, y: 0, w: 2, h: 2 }, { kind: "calendar", x: 2, y: 0, w: 2, h: 1 },
+      { kind: "notifications", x: 2, y: 1, w: 2, h: 1 },
+    ],
+  },
+  currency: "EUR",
+  widgets: [],
+  phoneCalendar: false,
+  phoneCalendars: [],
   ai: {
     chat: { provider: "openai" },
     speech: { provider: "openai" },
     translateTo: "it",
+    me: "it",
     translateFrom: "en",
     search: "duckduckgo",
   },
@@ -66,5 +118,7 @@ let current: Required<Config> = DEFAULT_CONFIG;
 
 export const config = (): Required<Config> => current;
 export function setConfig(c: Config): void {
-  current = { ...DEFAULT_CONFIG, ...c };
+  // `ai` as a whole from the settings would lose what they never set (the language the user speaks:
+  // without it the recognizer guessed, and English won).
+  current = { ...DEFAULT_CONFIG, ...c, ai: { ...DEFAULT_CONFIG.ai, ...(c.ai ?? {}) } };
 }

@@ -6,6 +6,7 @@
  */
 import type { App, Gesture } from "./api.ts";
 import { L2, hello, tabs, time, type Link } from "./link.ts";
+import { timer } from "./timer.ts";
 import { Session } from "./session.ts";
 import { makeUI } from "./ui.ts";
 import { AdpcmDecoder } from "./audio.ts";
@@ -22,6 +23,8 @@ export class Glasses {
   private version = 0;
   connected = false;
   private adpcm = new AdpcmDecoder();
+  /** The tab on show when the timer rang (it goes back there once stopped). */
+  private ringFrom: number | null = null;
   /** The firmware's version, from its hello. */
   firmware = "";
   /** The tab on show (0 Home). */
@@ -37,6 +40,27 @@ export class Glasses {
     this.name = name;
     this.link = link;
     this.loader = loader;
+    // The timer: its countdown small at the top of every screen (the glasses count it themselves).
+    // Rung: it blinks there, the screen comes on, and the Dashboard says so.
+    // Rung: the Timer comes on show, the whole screen saying so, until a tap stops it; then back
+    // to what was on show.
+    timer.on(() => {
+      this.badge();
+      if (this.ringFrom !== null && !timer.state.done) {
+        const back = this.ringFrom;
+        this.ringFrom = null;
+        if (this.connected && this.apps[this.tab - 1]?.app.name === "Timer" && back !== this.tab) {
+          this.link.send(Uint8Array.from([L2.SELECT, back, 1]));
+        }
+      }
+    });
+    timer.ringers.add(label => {
+      this.host?.notify("Timer", `Time's up${label ? `: ${label}` : ""}`);
+      this.ringFrom = this.tab;
+      this.badge();
+      this.open("Timer", true);
+      setTimeout(() => { if (timer.state.done) this.badge(true); }, 60_000);
+    });
   }
 
   /** A message for these glasses, if they are connected (the Dashboard's updates). */
@@ -63,6 +87,7 @@ export class Glasses {
     this.link.send(tabs(this.apps.map(a => a.app.name)));
     this.link.send(time());
     for (const m of this.host?.messages() ?? []) this.link.send(m);
+    if (timer.state.running || timer.state.left < timer.state.total) this.badge();
   }
 
   lost(): void {
@@ -109,10 +134,20 @@ export class Glasses {
     try { await entry.app.start(ui); } catch (e) { console.error(`${entry.app.name}: ${(e as Error).stack}`); }
   }
 
+  /** The timer's badge on the glasses: counting, paused, rung (blinking), or none (`clear`). */
+  badge(clear = false): void {
+    if (!this.connected) return;
+    const t = timer.state;
+    const secs = clear || t.done ? 0 : t.left < t.total || t.running ? Math.ceil(t.left / 1000) : 0;
+    // Rung with the Timer on show (the whole screen says it): no badge over it.
+    const mode = clear || (t.done && this.ringFrom !== null) ? 0 : t.done ? 2 : t.running ? 1 : 0;
+    this.link.send(Uint8Array.of(L2.BADGE, secs & 255, (secs >> 8) & 255, (secs >> 16) & 255, secs >>> 24, mode));
+  }
+
   /** Puts an app on show on the glasses, by its name. */
-  open(name: string): void {
+  open(name: string, wake = false): void {
     const k = this.apps.findIndex(a => a.app.name.toLowerCase() === name.toLowerCase());
-    if (k >= 0 && this.connected) this.link.send(Uint8Array.from([L2.SELECT, k + 1]));
+    if (k >= 0 && this.connected) this.link.send(Uint8Array.from([L2.SELECT, k + 1, wake ? 1 : 0]));
   }
 
   /** One link v2 message from the glasses. */

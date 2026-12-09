@@ -3,6 +3,7 @@
 import type { Tool } from "./ai.ts";
 import { config } from "./config.ts";
 import { setIntent } from "./intent.ts";
+import { minutes, timer } from "./timer.ts";
 import { navigation } from "./nav.ts";
 import { platform } from "./platform.ts";
 
@@ -41,23 +42,53 @@ function when(s: unknown): Date {
 }
 
 /** The forecast where the Dashboard says (Open-Meteo: free, no key), for the assistant. */
-export async function forecast(days: number): Promise<string> {
+/** The last weather the assistant looked up: what its answer shows as a card. */
+export interface WeatherCard {
+  place: string;
+  now?: { temp: number; code: number };
+  days: { date: string; day: string; max: number; min: number; code: number; rain: number }[];
+}
+export const cards: { weather: WeatherCard | null } = { weather: null };
+
+const DAY_NAMES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+
+/** The forecast: `days` from today, or from `date` (YYYY-MM-DD, up to 16 days ahead) `days` days. */
+export async function forecast(days: number, date?: string): Promise<string> {
   const { latitude, longitude, place } = config().weather;
-  const n = Math.max(1, Math.min(7, Math.round(days) || 1));
+  const today = new Date();
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const want = Math.max(1, Math.min(16, Math.round(days) || 1));
+  let skip = 0;
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    skip = Math.round((new Date(date + "T12:00").getTime() - new Date(iso(today) + "T12:00").getTime()) / 86400_000);
+    if (skip < 0 || skip > 15) return JSON.stringify({ error: `Only the next 16 days (from ${iso(today)}).` });
+  }
+  const n = Math.min(16, skip + want);
   const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
     "&current=temperature_2m,weather_code,wind_speed_10m" +
     "&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max" +
     `&timezone=auto&forecast_days=${n}`);
   if (!r.ok) throw new Error(`Open-Meteo: ${r.status}`);
   const j = await r.json();
+  const list = (j.daily.time as string[]).map((d, i) => ({
+    date: d, max: j.daily.temperature_2m_max[i] as number, min: j.daily.temperature_2m_min[i] as number,
+    code: j.daily.weather_code[i] as number, rain: (j.daily.precipitation_probability_max[i] ?? 0) as number,
+  })).slice(skip, skip + want);
+  const name = (d: string, i: number) => {
+    const k = i + skip, t = new Date(d + "T12:00");
+    return k === 0 ? "TODAY" : k === 1 ? "TOMORROW" : `${DAY_NAMES[t.getDay()]} ${t.getDate()}`;
+  };
+  cards.weather = {
+    place, now: skip ? undefined : { temp: j.current.temperature_2m, code: j.current.weather_code },
+    days: list.map((d, i) => ({ ...d, day: name(d.date, i) })),
+  };
   return JSON.stringify({
     place,
+    today: iso(today),
     weather_codes: "0 clear, 1-3 clouds, 45 fog, 51-57 drizzle, 61-67 rain, 71-77 snow, 80-82 showers, 95-99 thunderstorm",
-    now: { temp_c: j.current.temperature_2m, code: j.current.weather_code, wind_kmh: j.current.wind_speed_10m },
-    days: (j.daily.time as string[]).map((d, i) => ({
-      date: d, max_c: j.daily.temperature_2m_max[i], min_c: j.daily.temperature_2m_min[i],
-      code: j.daily.weather_code[i], rain_pct: j.daily.precipitation_probability_max[i],
-    })),
+    now: skip ? undefined : { temp_c: j.current.temperature_2m, code: j.current.weather_code, wind_kmh: j.current.wind_speed_10m },
+    days: list.map(d => ({ date: d.date, max_c: d.max, min_c: d.min, code: d.code, rain_pct: d.rain })),
+    shown: "The glasses show this as a weather card beside your answer: do not repeat every number, say what matters.",
   });
 }
 
@@ -70,13 +101,19 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
   const tools: Tool[] = [
     {
       name: "get_weather",
-      description: "The weather forecast where the user is: now and the next days (1-7).",
-      parameters: { type: "object", properties: { days: { type: "integer", minimum: 1, maximum: 7 } }, required: ["days"] },
-      run: async a => forecast(Number(a.days ?? 1)),
+      description: "The weather where the user is: now, and any day of the next 16. For a given day pass its date " +
+        "(YYYY-MM-DD, work it out from today's date) and days 1; for the next week, days 7.",
+      parameters: {
+        type: "object",
+        properties: { days: { type: "integer", minimum: 1, maximum: 16 }, date: { type: "string", description: "YYYY-MM-DD" } },
+        required: ["days"],
+      },
+      run: async a => forecast(Number(a.days ?? 1), a.date ? String(a.date) : undefined),
     },
     ...(open && apps.length ? [{
       name: "open_app",
-      description: `Open an app on the glasses after your answer. Apps: ${apps.join(", ")}. ` +
+      description: `Open an app on the glasses after your answer, ONLY when the user asks for what that app shows ` +
+        `(the weather, the way somewhere, notes, a timer) or asks to open it. Never otherwise. Apps: ${apps.join(", ")}. ` +
         `For Weather, view "days" (the next days) or "hours" (today).`,
       parameters: {
         type: "object",
@@ -88,9 +125,20 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
         if (!name) return `No app called ${a.name}.`;
         if (a.view) setIntent(name, { view: a.view });
         open(name);
-        return `${name} will open on the glasses after your answer: say so briefly.`;
+        return "OK";
       },
     } satisfies Tool] : []),
+    {
+      name: "start_timer",
+      description: "Start a timer (it rings on the glasses when the time is up).",
+      parameters: { type: "object", properties: { minutes: { type: "number" }, label: { type: "string" } }, required: ["minutes"] },
+      run: async a => {
+        const ms = Math.max(0.1, Number(a.minutes) || 1) * 60_000;
+        timer.start(ms, a.label ? String(a.label) : "");
+        // Not the Timer app: its countdown shows small at the top of every screen.
+        return `Timer started: ${minutes(ms)}. It counts down at the top of the glasses.`;
+      },
+    },
     {
       name: "web_search",
       description: "Search the web. Use it for anything current or that you do not know.",

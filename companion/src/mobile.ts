@@ -72,6 +72,16 @@ export function useMobilePlatform(): void {
       await calendar();
       await CapacitorCalendar.createEvent({ title: e.title, startDate: e.start.getTime(), endDate: e.end.getTime(), description: e.notes });
     },
+    listCalendars: async () => {
+      await calendar();
+      const { calendars } = await CapacitorCalendar.listCalendars();
+      return calendars.map(c => ({ id: c.id, title: c.title ?? c.accountName ?? "Calendar", color: c.color ?? undefined }));
+    },
+    listEvents: async (from, to, calendars) => {
+      await calendar();
+      const { result } = await CapacitorCalendar.listEventsInRange({ from: from.getTime(), to: to.getTime(), calendarIds: calendars });
+      return result.map(e => ({ title: e.title, start: new Date(e.startDate), allDay: e.isAllDay }));
+    },
     addReminder: async r => {
       await calendar();
       await CapacitorCalendar.createReminder({ title: r.title, dueDate: r.due?.getTime() });
@@ -105,7 +115,7 @@ export function useMobilePlatform(): void {
       return (await GlyphNative.chat({ messages, system, prompt, model: config().ai.chat.model || undefined })).text;
     } : undefined,
     deviceTranscribe: native.speech ? async (wav, language) => {
-      const lang = language === "auto" ? `auto:${likelyLocales().join(",")}` : language;
+      const lang = language === "auto" ? `auto:${likelyLocales().join(",")}` : LOCALE[language] ?? language;
       const r = await GlyphNative.transcribe({ wav: toBase64(wav), language: lang });
       if (r.language) heard(r.language);
       return { text: r.text, language: r.language };

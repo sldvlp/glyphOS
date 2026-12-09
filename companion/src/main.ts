@@ -6,11 +6,14 @@
 import { App as Cap } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { config } from "../../runtime/src/config.ts";
+import { platform } from "../../runtime/src/platform.ts";
 import { Dashboard } from "../../runtime/src/dashboard.ts";
 import { Glasses } from "../../runtime/src/glasses.ts";
 import { L2 } from "../../runtime/src/link.ts";
 import { navigation, previewRoute, suggest, type Mode, type Place } from "../../runtime/src/nav.ts";
 import { NavMap } from "./navmap.ts";
+import { timer } from "../../runtime/src/timer.ts";
+import type { CustomWidget, DashPlace } from "../../runtime/src/config.ts";
 import { Pair, type Arm } from "./ble.ts";
 import { geocode, keepRunning, loadSettings, mobileApps, probeNative, readText, saveSettings, useMobilePlatform, writeText } from "./mobile.ts";
 import { GlyphNative } from "./native.ts";
@@ -47,14 +50,23 @@ await loadSettings();
 const pair = new Pair();
 const glasses = new Glasses("glasses", pair, mobileApps);
 glasses.onLog = log;
-const dashboard = new Dashboard(null, msg => glasses.send(msg), s => log(`dashboard: ${s}`));
+// The Dashboard's editor shows it on a lens of its own, glasses or not: the same messages.
+const dashLens = new Lens(document.querySelector("#dash-preview") as HTMLCanvasElement);
+const previewReady = dashLens.load().then(() => {
+  dashLens.keepTicking();
+  for (const m of dashboard.messages()) dashLens.host(m); // what was sent before it was ready
+  dashLens.stand(0);
+}).catch(() => {});
+const dashboard = new Dashboard(null, msg => { glasses.send(msg); dashLens.host(msg); }, s => log(`dashboard: ${s}`));
 glasses.host = dashboard;
 pair.onLog = log;
+// The glasses' messages one after the other: an app opening (TAB) is done before the hold that
+// follows it (the right bar's shortcut: the Assistant, then "hold") reaches it.
+let inbox: Promise<void> = Promise.resolve();
 pair.onMessage = m => {
   if (m[0] === L2.VIEW) return lens.view(m.subarray(1)); // what the lenses show: the app's lens
   if (m[0] === L2.FRAME) return; // pixels: not asked for any more
-  glasses.received(m);
-  render();
+  inbox = inbox.then(() => glasses.received(m)).catch(e => log(`message: ${(e as Error).message}`)).then(render);
 };
 
 // ── what the lenses show: the app's own lens (glyphOS in WebAssembly, following the glasses) ──
@@ -134,7 +146,7 @@ const ICONS: Record<string, string> = {
   Mac: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
 };
 const ABOUT: Record<string, string> = {
-  Assistant: "Hold the touch bar and ask: the answer comes on the lenses. It searches the web, adds notes, events and reminders, and takes you places. Who answers is in Settings.",
+  Assistant: "From anywhere: hold the right touch bar 2 seconds, and speak (let go at once: it listens until you tap). The answer comes on the lenses. It searches the web, adds notes, events and reminders, and takes you places. Who answers is in Settings.",
   Translate: "Listens to whoever speaks to you and translates on the lenses, finding the language by itself. Hold the bar to translate what you say.",
   Transcribe: "The words around you, written on the lenses. Tap to start and stop.",
   Timer: "A timer on the lenses: tap to start and stop.",
@@ -177,7 +189,7 @@ function render(): void {
     ? `Connected${r?.safe ? " · safe mode" : ""}${pair.arms.L?.connected ? "" : " · right only"}`
     : searching ? "Looking for the glasses…" : "Glasses not connected";
   $("#connect").textContent = pair.ready ? "Disconnect" : searching ? "Looking…" : "Connect";
-  $<HTMLButtonElement>("#connect").className = pair.ready ? "ghost" : "primary";
+  $<HTMLButtonElement>("#connect").className = `${pair.ready ? "ghost" : "primary"} wide`;
 
   // The apps: the Dashboard (the glasses' Home) first.
   const apps = [{ name: "Dashboard", tab: 0 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
@@ -196,7 +208,7 @@ function render(): void {
     row("glyphOS (this app's)", __OS_VERSION__),
     ...(["L", "R"] as const).flatMap(side => {
       const i = info[side];
-      const name = side === "L" ? "Left" : "Right";
+      const name = side === "L" ? "Left temple" : "Right temple";
       return i ? [row(name, `glyphOS ${i.version} · ${i.battery === 255 ? "–" : i.battery + "%"} · panel ${i.panel === 0x4010 ? "ok" : "0x" + i.panel.toString(16)}`)]
         : [row(name, pair.arms[side]?.connected ? "connected" : "not connected")];
     }),
@@ -298,28 +310,36 @@ async function setup(): Promise<void> {
   range.oninput = () => { auto.checked = false; fill(); sendBright(); };
   auto.onchange = () => sendBright();
 
-  // Head-up: two positions (0x31: 0 ahead, 1 up and saved, 2 forget).
+  // Head-up: the glasses show each step, and where the head is, live (0x31: 4 begin, 0 ahead, 1 up and saved).
   const cal = $("#cal-step");
-  let step = 0;
+  let step = -1; // -1 not started; 0 looking ahead; 1 looking up
+  const calButton = $("#cal");
   $("#cal").onclick = async () => {
     const r = pair.arms.R;
     if (!r) return;
     try {
+      if (step < 0) {
+        await r.ask(Uint8Array.of(0x31, 4), 0x92);
+        step = 0;
+        cal.textContent = "On the glasses: look straight ahead, then tap here (or on the glasses).";
+        calButton.textContent = "Looking ahead";
+        return;
+      }
       const m = await r.ask(Uint8Array.of(0x31, step), 0x92);
       if (!m[1]) {
-        cal.textContent = step ? "Too close: look further up and try again." : "The sensor does not answer.";
-        step = 0;
+        cal.textContent = step ? "Too close to ahead: look further up and try again." : "The sensor does not answer.";
+        if (!step) { step = -1; calButton.textContent = "Start"; }
         return;
       }
       if (step === 0) {
         step = 1;
-        cal.textContent = "Now look up where the dashboard should open, then tap again.";
-        $("#cal").textContent = "Save";
+        cal.textContent = "Now look up where the Dashboard should open: the glasses show the degrees. Then tap.";
+        calButton.textContent = "Save this angle";
       } else {
-        step = 0;
+        step = -1;
         const span = m[3] | (m[4] << 8);
-        cal.textContent = `Saved: the dashboard opens ${span}° up from looking ahead.`;
-        $("#cal").textContent = "Again";
+        cal.textContent = `Saved: the Dashboard opens ${span}° up from looking ahead.`;
+        calButton.textContent = "Again";
       }
     } catch (e) {
       cal.textContent = (e as Error).message;
@@ -336,33 +356,433 @@ async function setup(): Promise<void> {
     typing = setTimeout(() => writeText("notes", notes.value), 500);
   };
 
-  // The Dashboard's sources.
-  const c = config();
-  $<HTMLInputElement>("#stocks").value = c.stocks.join(", ");
-  $<HTMLInputElement>("#news-url").value = c.news.url;
-  $<HTMLInputElement>("#news-source").value = c.news.source;
-  $<HTMLTextAreaElement>("#calendars").value = c.calendars.join("\n");
-  $<HTMLInputElement>("#place").value = c.weather.place;
-  $("#save").onclick = async () => {
-    const place = $<HTMLInputElement>("#place").value.trim();
-    let weather = config().weather;
-    if (place && place !== weather.place) weather = (await geocode(place)) ?? weather;
-    await saveSettings({
-      stocks: $<HTMLInputElement>("#stocks").value.split(/[,\s]+/).filter(Boolean),
-      news: { url: $<HTMLInputElement>("#news-url").value.trim(), source: $<HTMLInputElement>("#news-source").value.trim() || "News" },
-      calendars: $<HTMLTextAreaElement>("#calendars").value.split(/\s+/).filter(Boolean),
-      weather,
-    });
-    $<HTMLInputElement>("#place").value = weather.place;
-    $("#saved").textContent = "";
-    toast(`Saved · ${weather.place}`);
+  // ── The Dashboard: a shape, widgets in its boxes and along the strip; each widget's settings
+  // in a panel (tap it). Saved as it changes; the lens above shows it.
+  const BUILT: [string, string][] = [["clock", "Clock"], ["calendar", "Next event"], ["notifications", "Notifications"],
+    ["weather", "Weather"], ["stocks", "Stocks"], ["chart", "Chart"], ["news", "News"]];
+  const NEWS: [string, string, string][] = [
+    ["ANSA", "https://www.ansa.it/sito/ansait_rss.xml", "ANSA (Italia)"],
+    ["Il Post", "https://www.ilpost.it/feed/", "Il Post"],
+    ["Corriere", "https://xml2.corriereobjects.it/rss/homepage.xml", "Corriere della Sera"],
+    ["Repubblica", "https://www.repubblica.it/rss/homepage/rss2.0.xml", "la Repubblica"],
+    ["Sole 24 Ore", "https://www.ilsole24ore.com/rss/italia.xml", "Il Sole 24 Ore"],
+    ["BBC", "https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World"],
+    ["Guardian", "https://www.theguardian.com/world/rss", "The Guardian"],
+    ["Verge", "https://www.theverge.com/rss/index.xml", "The Verge"],
+    ["Ars", "https://feeds.arstechnica.com/arstechnica/index", "Ars Technica"],
+    ["HN", "https://hnrss.org/frontpage", "Hacker News"],
+  ];
+  $<HTMLSelectElement>("#news-pick").innerHTML =
+    NEWS.map(([, , name], k) => `<option value="${k}">${name}</option>`).join("") + `<option value="custom">Another feed…</option>`;
+  const dsh = () => config().dashboard ?? { strip: "ticker", chart: "" };
+  const saveDash = async (patch: Record<string, unknown>) => {
+    await saveSettings(patch as any);
     dashboard.refresh();
   };
-  $("#notify").onclick = () => {
-    const t = $<HTMLInputElement>("#note").value.trim();
-    if (t) dashboard.notify("Phone", t);
-    $<HTMLInputElement>("#note").value = "";
+  const seg = (sel: string, v: string) => {
+    for (const b of document.querySelectorAll<HTMLButtonElement>(`${sel} button`)) b.classList.toggle("sel", b.dataset.v === v);
   };
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+
+  type Kind = string;
+  const ICONS: Record<string, string> = {
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    calendar: '<rect x="4" y="5.5" width="16" height="14" rx="3"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+    notifications: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5h4"/>',
+    weather: '<circle cx="9" cy="9" r="3.5"/><path d="M9 2.5v1.5M2.5 9H4M4.4 4.4l1 1M13.6 4.4l-1 1"/><path d="M8 19.5h9a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.5 1.5A2.8 2.8 0 0 0 8 19.5z"/>',
+    stocks: '<path d="M4 19.5h16"/><path d="M7 16v-4M12 16V7M17 16v-6"/>',
+    chart: '<path d="M3.5 17l5-6 4 3.5 7.5-9"/><path d="M15.5 5.5H20V10"/>',
+    news: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 9.5h8M8 13h8M8 16.5h5"/>',
+    text: '<path d="M5 6h14M12 6v13"/>',
+    feed: '<path d="M5 19a1 1 0 1 0 0-.01M5 12a7 7 0 0 1 7 7M5 5a14 14 0 0 1 14 14"/>',
+    stock: '<path d="M3.5 17l5-6 4 3.5 7.5-9"/>',
+    countdown: '<path d="M7 3.5h10M7 20.5h10M8 3.5c0 5 8 5 8 8.5s-8 3.5-8 8.5M16 3.5c0 5-8 5-8 8.5"/>',
+    web: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/>',
+  };
+  const widgets = () => config().widgets ?? [];
+  const custom = (k: Kind) => widgets().find(w => w.id === k);
+  const name = (k: Kind) => BUILT.find(([v]) => v === k)?.[1] ?? custom(k)?.label ?? k;
+  const glyph = (k: Kind) => `<svg viewBox="0 0 24 24">${ICONS[k] ?? ICONS[custom(k)?.type ?? "text"] ?? ""}</svg>`;
+  const allKinds = (): Kind[] => [...BUILT.map(([v]) => v), ...widgets().map(w => w.id)];
+
+  // Shapes: the boxes, on the grid (x, y, w, h).
+  type Box = [number, number, number, number];
+  const SHAPES: Box[][] = [
+    [[0, 0, 2, 2], [2, 0, 2, 1], [2, 1, 2, 1]],
+    [[0, 0, 2, 2], [2, 0, 2, 2]],
+    [[0, 0, 2, 1], [2, 0, 2, 1], [0, 1, 2, 1], [2, 1, 2, 1]],
+    [[0, 0, 1, 1], [1, 0, 3, 1], [0, 1, 2, 1], [2, 1, 2, 1]],
+    [[0, 0, 1, 1], [1, 0, 3, 1], [0, 1, 4, 1]],
+    [[0, 0, 4, 1], [0, 1, 4, 1]],
+  ];
+  const places = (): DashPlace[] => {
+    const d = dsh();
+    if (d.places?.length) return d.places.map(p => ({ ...p }));
+    const out: DashPlace[] = [{ kind: "clock", x: 0, y: 0, w: 2, h: 2 }];
+    if (d.top && d.top !== "none") out.push({ kind: d.top, x: 2, y: 0, w: 2, h: 1 });
+    if (d.bottom && d.bottom !== "none") out.push({ kind: d.bottom, x: 2, y: 1, w: 2, h: 1 });
+    return out;
+  };
+  const startStrip = (): Kind[] => {
+    const d = dsh();
+    if (d.stripItems) return [...d.stripItems];
+    return ({ ticker: ["stocks", "news"], stocks: ["stocks"], news: ["news"], none: [] } as Record<string, Kind[]>)[d.strip] ?? ["stocks", "news"];
+  };
+  let shape = 0;
+  let filled: (Kind | null)[] = [];
+  let strip: Kind[] = [];
+  const saveLayout = () => saveDash({ dashboard: {
+    ...dsh(), stripItems: [...strip],
+    places: SHAPES[shape].flatMap(([x, y, w, h], i) => filled[i] ? [{ kind: filled[i]!, x, y, w, h }] : []),
+  } });
+
+  const shapes = $("#shapes"), slots = $("#slots"), stripEl = $("#strip"), tray = $("#tray");
+  function layoutEditor(): void {
+    const now = places();
+    const key = (b: Box | DashPlace) => Array.isArray(b) ? b.join() : [b.x, b.y, b.w, b.h].join();
+    shape = Math.max(0, SHAPES.findIndex(sh => now.every(p => sh.some(b => key(b) === key(p)))));
+    filled = SHAPES[shape].map(b => now.find(p => key(p) === key(b))?.kind ?? null);
+    strip = startStrip();
+    shapes.innerHTML = SHAPES.map((sh, i) => `<button class="shape${i === shape ? " sel" : ""}" data-i="${i}" aria-label="Shape ${i + 1}"><svg viewBox="0 0 84 26">${
+      sh.map(([x, y, w, h]) => `<rect x="${x * 21 + 1}" y="${y * 13 + 1}" width="${w * 21 - 2}" height="${h * 13 - 2}" rx="2.5"/>`).join("")}</svg></button>`).join("");
+    for (const b of shapes.querySelectorAll<HTMLButtonElement>(".shape")) {
+      b.onclick = () => {
+        const i = Number(b.dataset.i);
+        if (i === shape) return;
+        const kept = filled.filter(Boolean) as Kind[];
+        shape = i;
+        filled = SHAPES[i].map((_, k) => kept[k] ?? null);
+        for (const c of shapes.querySelectorAll(".shape")) c.classList.toggle("sel", c === b);
+        drawLayout();
+        saveLayout();
+      };
+    }
+    drawLayout();
+    previewReady.then(() => dashLens.stand(0));
+  }
+
+  const pill = (k: Kind, extra = "") => `<span class="pill" data-kind="${esc(k)}"${extra}>${glyph(k)}${esc(name(k))}</span>`;
+  function drawLayout(): void {
+    slots.innerHTML = SHAPES[shape].map(([x, y, w, h], i) => {
+      const k = filled[i];
+      const style = `left:calc(${x * 25}% + 3px);top:calc(${y * 50}% + 3px);width:calc(${w * 25}% - 6px);height:calc(${h * 50}% - 6px)`;
+      return k
+        ? `<div class="slot" data-slot="${i}" style="${style}">${glyph(k)}<span>${esc(name(k))}</span><button class="x" data-clear="${i}" aria-label="Remove">×</button></div>`
+        : `<div class="slot empty" data-slot="${i}" style="${style}">Drop here</div>`;
+    }).join("");
+    stripEl.innerHTML = strip.length ? strip.map((k, i) => pill(k, ` data-strip="${i}"`)).join("") : `<span class="hint">Drag widgets here: they scroll along the bottom</span>`;
+    tray.innerHTML = allKinds().filter(k => !filled.includes(k)).map(k => pill(k)).join("");
+    for (const x of slots.querySelectorAll<HTMLButtonElement>("[data-clear]")) {
+      x.onpointerdown = e => e.stopPropagation();
+      x.onclick = () => { filled[Number(x.dataset.clear)] = null; drawLayout(); saveLayout(); };
+    }
+    for (const el of slots.querySelectorAll<HTMLElement>(".slot:not(.empty)")) {
+      const i = Number(el.dataset.slot);
+      el.onpointerdown = e => drag(e, el, filled[i]!, { slot: i });
+    }
+    for (const el of stripEl.querySelectorAll<HTMLElement>(".pill")) {
+      el.onpointerdown = e => drag(e, el, el.dataset.kind!, { strip: Number(el.dataset.strip) });
+    }
+    for (const el of tray.querySelectorAll<HTMLElement>(".pill")) {
+      el.onpointerdown = e => drag(e, el, el.dataset.kind!, {});
+    }
+  }
+
+  // Drag: the widget follows the finger. On a box: it goes there (swapping with a box it came from).
+  // On the strip: it scrolls there, where it lands among the others. Back on the widgets: it comes off.
+  // A tap: its settings.
+  function drag(e: PointerEvent, el: HTMLElement, kind: Kind, from: { slot?: number; strip?: number }): void {
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY;
+    let ghost: HTMLElement | null = null, over: Element | null = null, before: Element | null = null;
+    const target = (x: number, y: number) => document.elementFromPoint(x, y)?.closest(".slot, .strip, .tray") ?? null;
+    // Where in the strip: before the pill whose middle is past the finger (same row).
+    const stripIndex = (x: number, y: number) => {
+      const pills = [...stripEl.querySelectorAll<HTMLElement>(".pill")];
+      for (let i = 0; i < pills.length; i++) {
+        const r = pills[i].getBoundingClientRect();
+        if (y < r.bottom && (y < r.top || x < r.left + r.width / 2)) return i;
+      }
+      return pills.length;
+    };
+    const move = (m: PointerEvent) => {
+      if (!ghost) {
+        if (Math.hypot(m.clientX - x0, m.clientY - y0) < 8) return;
+        ghost = document.createElement("span");
+        ghost.className = "pill ghost-drag";
+        ghost.innerHTML = `${glyph(kind)}${esc(name(kind))}`;
+        document.body.append(ghost);
+        el.classList.add("lifted");
+        navigator.vibrate?.(8);
+      }
+      ghost.style.left = `${m.clientX}px`;
+      ghost.style.top = `${m.clientY}px`;
+      const t = target(m.clientX, m.clientY);
+      if (t !== over) {
+        over?.classList.remove("over");
+        over = t;
+        over?.classList.add("over");
+      }
+      before?.classList.remove("before");
+      before = t === stripEl ? stripEl.querySelectorAll(".pill")[stripIndex(m.clientX, m.clientY)] ?? null : null;
+      before?.classList.add("before");
+    };
+    const up = (u: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      over?.classList.remove("over");
+      before?.classList.remove("before");
+      el.classList.remove("lifted");
+      if (!ghost) {
+        if (u.type === "pointerup") openEditor(kind);
+        return;
+      }
+      ghost.remove();
+      if (u.type !== "pointerup") return;
+      const t = target(u.clientX, u.clientY);
+      if (t === stripEl) {
+        let at = stripIndex(u.clientX, u.clientY);
+        const was = from.strip ?? strip.indexOf(kind);
+        if (was >= 0) {
+          strip.splice(was, 1);
+          if (was < at) at--;
+        }
+        strip.splice(at, 0, kind);
+      } else if (t?.classList.contains("slot")) {
+        const to = Number((t as HTMLElement).dataset.slot);
+        if (from.slot !== undefined) [filled[to], filled[from.slot]] = [filled[from.slot], filled[to]];
+        else {
+          const there = filled.indexOf(kind);
+          if (there >= 0) filled[there] = null; // one box each
+          filled[to] = kind;
+        }
+      } else if (from.strip !== undefined) {
+        strip.splice(from.strip, 1); // out of the strip, anywhere else
+      } else if (from.slot !== undefined && t === tray) {
+        filled[from.slot] = null;
+      } else return;
+      drawLayout();
+      saveLayout();
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+  // ── a widget's settings: a panel from the bottom ──
+  const editor = $("#editor"), editorBack = $("#editor-back"), editorBody = $("#editor-body"), editors = $("#editors");
+  let editing: Kind | null = null; // a custom widget's id, or "new"
+  const closeEditor = () => {
+    for (const c of [...editorBody.children]) editors.append(c);
+    editor.hidden = editorBack.hidden = true;
+    editing = null;
+  };
+  $("#editor-done").onclick = closeEditor;
+  editorBack.onclick = closeEditor;
+  function openEditor(k: Kind): void {
+    closeEditor();
+    const isCustom = k === "new" || !!custom(k);
+    const panel = editors.querySelector<HTMLElement>(`[data-edit="${isCustom ? "custom" : k}"]`);
+    if (!panel) return;
+    editing = k;
+    $("#editor-title").textContent = k === "new" ? "New widget" : name(k);
+    $("#editor-icon").innerHTML = k === "new" ? glyph("text") : glyph(k);
+    editorBody.append(panel);
+    editor.hidden = editorBack.hidden = false;
+    if (k === "stocks") chips();
+    if (k === "chart") chips();
+    if (isCustom) customForm(k === "new" ? null : custom(k)!);
+  }
+  $("#widget-new").onclick = () => {
+    if (widgets().length >= 8) return toast("Eight of your own at most: delete one first");
+    openEditor("new");
+  };
+
+  // Your own widget: what it shows, its name, and what it needs.
+  const HINTS: Record<string, string> = {
+    text: "Your words, as they are.",
+    feed: "The latest headline of any RSS feed (a site, a blog, a podcast).",
+    stock: "A price and its change today, in your currency.",
+    countdown: "How long until a day: a trip, a birthday.",
+    weather: "Now, and today's low and high, somewhere else.",
+    web: "A value from any address: a JSON API (say where the value is), or a page's text. Checked every two minutes.",
+  };
+  let wType = "text";
+  const showType = (t: string) => {
+    wType = t;
+    seg("#w-type", t);
+    for (const f of document.querySelectorAll<HTMLElement>(".w-f")) f.hidden = f.dataset.for !== t;
+    $(".w-hint").textContent = HINTS[t] ?? "";
+  };
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#w-type button")) b.onclick = () => showType(b.dataset.v!);
+  const val = (id: string) => $<HTMLInputElement>(id).value.trim();
+  function customForm(w: CustomWidget | null): void {
+    showType(w?.type ?? "text");
+    $<HTMLInputElement>("#w-label").value = w?.label ?? "";
+    $<HTMLTextAreaElement>("#w-text").value = w?.text ?? "";
+    $<HTMLInputElement>("#w-feed").value = w?.type === "feed" ? w.url ?? "" : "";
+    $<HTMLInputElement>("#w-url").value = w?.type === "web" ? w.url ?? "" : "";
+    $<HTMLInputElement>("#w-path").value = w?.path ?? "";
+    $<HTMLInputElement>("#w-suffix").value = w?.suffix ?? "";
+    $<HTMLInputElement>("#w-symbol").value = w?.symbol ?? "";
+    $<HTMLInputElement>("#w-date").value = w?.date ?? "";
+    $<HTMLInputElement>("#w-place").value = w?.place ?? "";
+    $("#w-delete").hidden = !w;
+  }
+  $("#w-save").onclick = async () => {
+    const old = editing && editing !== "new" ? custom(editing) : undefined;
+    const id = old?.id ?? "ABCDEFGH".split("").find(c => !widgets().some(w => w.id === c));
+    if (!id) return toast("Eight of your own at most");
+    const w: CustomWidget = { id, type: wType as CustomWidget["type"], label: val("#w-label") };
+    if (wType === "text") w.text = $<HTMLTextAreaElement>("#w-text").value.trim();
+    if (wType === "feed") w.url = val("#w-feed");
+    if (wType === "web") { w.url = val("#w-url"); w.path = val("#w-path"); w.suffix = $<HTMLInputElement>("#w-suffix").value; }
+    if (wType === "stock") w.symbol = val("#w-symbol").toUpperCase();
+    if (wType === "countdown") w.date = val("#w-date");
+    if (wType === "weather") {
+      const g = val("#w-place") ? await geocode(val("#w-place")) : null;
+      if (!g) return toast("City not found");
+      Object.assign(w, { place: g.place, latitude: g.latitude, longitude: g.longitude });
+    }
+    if ((wType === "feed" || wType === "web") && !/^https?:\/\//.test(w.url ?? "")) return toast("An address starting with https://");
+    w.label ||= w.symbol || w.place || ({ text: "Note", feed: "Feed", countdown: "Countdown", web: "Value", stock: "Stock", weather: "Weather" } as Record<string, string>)[wType];
+    await saveDash({ widgets: [...widgets().filter(x => x.id !== id), w].sort((a, b) => a.id.localeCompare(b.id)) });
+    closeEditor();
+    // New: straight into the first empty box (or the strip, if none).
+    if (!old) {
+      const k = filled.indexOf(null);
+      if (k >= 0) filled[k] = id;
+      else strip.push(id);
+      saveLayout();
+      toast(k >= 0 ? `${w.label}: on the Dashboard` : `${w.label}: in the strip`);
+    }
+    drawLayout();
+  };
+  $("#w-delete").onclick = async () => {
+    if (!editing || editing === "new") return;
+    const id = editing;
+    filled = filled.map(k => (k === id ? null : k));
+    strip = strip.filter(k => k !== id);
+    await saveDash({ widgets: widgets().filter(w => w.id !== id) });
+    saveLayout();
+    closeEditor();
+    drawLayout();
+  };
+
+  // ── the calendar: the iPhone's own calendars (Apple, Google, Outlook, TimeTree synced) ──
+  function calendarCard(): void {
+    const p = platform();
+    const list = $("#cal-list"), button = $<HTMLButtonElement>("#cal-connect");
+    if (!p.listCalendars) {
+      button.hidden = true;
+      $("#cal-state").textContent = "The calendar comes from the phone app (on the computer: .ics links in config.json).";
+      return;
+    }
+    const show = async () => {
+      const cals = await p.listCalendars!();
+      const chosen = config().phoneCalendars ?? [];
+      button.textContent = "Connected";
+      button.classList.remove("primary");
+      button.classList.add("ghost");
+      list.innerHTML = cals.map(c => `<label class="switch"><input type="checkbox" data-id="${esc(c.id)}" ${!chosen.length || chosen.includes(c.id) ? "checked" : ""}><span></span>${esc(c.title)}</label>`).join("");
+      for (const box of list.querySelectorAll<HTMLInputElement>("input")) {
+        box.onchange = () => {
+          const ids = [...list.querySelectorAll<HTMLInputElement>("input")].filter(b => b.checked).map(b => b.dataset.id!);
+          saveDash({ phoneCalendar: true, phoneCalendars: ids.length === cals.length ? [] : ids });
+        };
+      }
+    };
+    button.onclick = async () => {
+      try {
+        await saveDash({ phoneCalendar: true, calendars: [] });
+        await show();
+      } catch (e) {
+        toast(`Calendar: ${(e as Error).message}`);
+      }
+    };
+    if (config().phoneCalendar) show().catch(() => {});
+  }
+
+  const chips = () => {
+    const stocks = config().stocks;
+    $("#stock-chips").innerHTML = stocks.map((s, k) => `<span class="chip">${esc(s)}<button data-k="${k}" aria-label="Remove">×</button></span>`).join("");
+    for (const b of document.querySelectorAll<HTMLButtonElement>("#stock-chips button")) {
+      b.onclick = () => saveDash({ stocks: config().stocks.filter((_, k) => k !== Number(b.dataset.k)) }).then(chips);
+    }
+    const chart = $<HTMLSelectElement>("#dash-chart");
+    chart.innerHTML = stocks.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+    chart.value = dsh().chart && stocks.includes(dsh().chart!) ? dsh().chart! : stocks[0] ?? "";
+  };
+  seg("#currency", config().currency ?? "EUR");
+  {
+    const k = NEWS.findIndex(([, url]) => url === config().news.url);
+    $<HTMLSelectElement>("#news-pick").value = k >= 0 ? String(k) : "custom";
+    $<HTMLInputElement>("#news-url").value = config().news.url;
+    $<HTMLElement>(".news-custom").hidden = k >= 0;
+    $<HTMLInputElement>("#place").value = config().weather.place;
+  }
+  chips();
+  $<HTMLSelectElement>("#dash-chart").onchange = () => saveDash({ dashboard: { ...dsh(), chart: $<HTMLSelectElement>("#dash-chart").value } });
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#currency button")) {
+    b.onclick = () => { seg("#currency", b.dataset.v!); saveDash({ currency: b.dataset.v! }); };
+  }
+  layoutEditor();
+  calendarCard();
+  const addStock = () => {
+    const sym = $<HTMLInputElement>("#stock-add").value.trim().toUpperCase();
+    if (!sym || config().stocks.includes(sym)) return;
+    $<HTMLInputElement>("#stock-add").value = "";
+    saveDash({ stocks: [...config().stocks, sym].slice(0, 6) }).then(chips);
+  };
+  $("#stock-add-go").onclick = addStock;
+  $<HTMLInputElement>("#stock-add").onkeydown = e => { if (e.key === "Enter") addStock(); };
+  $<HTMLSelectElement>("#news-pick").onchange = () => {
+    const v = $<HTMLSelectElement>("#news-pick").value;
+    $<HTMLElement>(".news-custom").hidden = v !== "custom";
+    if (v !== "custom") {
+      const [source, url] = NEWS[Number(v)];
+      $<HTMLInputElement>("#news-url").value = url;
+      saveDash({ news: { url, source } });
+    }
+  };
+  $<HTMLInputElement>("#news-url").onchange = () => {
+    const url = $<HTMLInputElement>("#news-url").value.trim();
+    if (url) saveDash({ news: { url, source: new URL(url).hostname.replace(/^www\./, "").split(".")[0].toUpperCase() } });
+  };
+  $<HTMLInputElement>("#place").onchange = async () => {
+    const place = $<HTMLInputElement>("#place").value.trim();
+    const weather = place ? (await geocode(place)) ?? null : null;
+    if (!weather) return toast(`${place}: not found`);
+    $<HTMLInputElement>("#place").value = weather.place;
+    await saveDash({ weather });
+    toast(`Weather: ${weather.place}`);
+  };
+
+  // The timer: any length, from here or from the assistant.
+  const TIMER_PICKS = [1, 3, 5, 10, 15, 25, 30, 45, 60];
+  $("#timer-picks").innerHTML = TIMER_PICKS.map(m => `<button class="ghost" data-m="${m}">${m}′</button>`).join("");
+  const timerView = () => {
+    const t = timer.state, s = Math.ceil(t.left / 1000);
+    $("#timer-left").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    $("#timer-state").textContent = t.done ? "Time's up" : t.running ? "Running" : t.left < t.total ? "Paused" : "Ready";
+    $("#timer-pause").textContent = t.running ? "Pause" : t.left < t.total && !t.done ? "Resume" : "Start";
+    for (const b of document.querySelectorAll<HTMLButtonElement>("#timer-picks button")) b.classList.toggle("sel", Number(b.dataset.m) * 60_000 === t.total);
+  };
+  timer.on(timerView);
+  setInterval(() => timer.state.running && timerView(), 500);
+  timerView();
+  const startTimer = (min: number) => {
+    timer.start(min * 60_000); // its countdown shows small at the top of the glasses
+    timerView();
+  };
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#timer-picks button")) b.onclick = () => startTimer(Number(b.dataset.m));
+  $("#timer-go").onclick = () => {
+    const m = Number($<HTMLInputElement>("#timer-min").value);
+    if (m > 0) startTimer(m);
+  };
+  $("#timer-pause").onclick = () => (timer.state.running ? timer.pause() : timer.start());
+  $("#timer-reset").onclick = () => timer.reset();
 
   // The navigator: where to (suggestions as you type), how, and the way on a map.
   let mode: Mode = "car";
@@ -445,6 +865,8 @@ async function setup(): Promise<void> {
   v("speech-url").value = ai.speech.url ?? "";
   v("speech-model").value = ai.speech.model ?? "";
   v("to").value = ai.translateTo;
+  $<HTMLSelectElement>("#me").value = ai.me || "it";
+  $<HTMLSelectElement>("#me").onchange = () => saveSettings({ ai: { ...config().ai, me: $<HTMLSelectElement>("#me").value } });
   // The chat model on the phone: a preset, or any GGUF on Hugging Face by its name.
   const deviceModel = $<HTMLSelectElement>("#device-model");
   const modelName = $<HTMLInputElement>("#model-name");
@@ -522,7 +944,8 @@ async function setup(): Promise<void> {
 
   const fields = () => {
     for (const [sel, card] of [["chat-provider", 0], ["speech-provider", 1]] as const) {
-      const p = v(sel).value, box = document.querySelectorAll("#ai-page .card")[card] as HTMLElement;
+      const p = v(sel).value, box = v(sel).closest(".card") as HTMLElement;
+      void card;
       (box.querySelector(".for-key") as HTMLElement).hidden = p === "local" || p === "device";
       (box.querySelector(".for-url") as HTMLElement).hidden = p !== "local";
       (box.querySelector(".for-model") as HTMLElement).hidden = p === "device";
@@ -559,7 +982,8 @@ async function setup(): Promise<void> {
         translateTo: v("to").value || "it",
         translateFrom: config().ai.translateFrom,
         search: "duckduckgo",
-        speak: config().ai.speak,
+        speak: false,
+        me: $<HTMLSelectElement>("#me").value,
       },
     });
     toast("Saved");
@@ -606,10 +1030,10 @@ async function setup(): Promise<void> {
   };
   notif();
 
-  // Spoken answers.
-  const speak = v("speak");
-  speak.checked = !!config().ai.speak;
-  speak.onchange = () => saveSettings({ ai: { ...config().ai, speak: speak.checked } });
+  $("#log-copy").onclick = async () => {
+    await navigator.clipboard.writeText(logLines.join("\n")).catch(() => {});
+    toast("Copied");
+  };
   GlyphNative.addListener("notification", n => dashboard.notify(n.app, n.title ? `${n.title}: ${n.text}` : n.text)).catch(() => {});
 
   // Back from the background: the time, and the state, again.
