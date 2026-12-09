@@ -10,12 +10,14 @@ import { dayColumn, drop, forecast, icon, short, temp } from "./draw.ts";
 let data: Awaited<ReturnType<typeof forecast>> | null = null;
 let error = "";
 let page = 0; // 0 now; 1.. the days, four a page
+let turn: -1 | 0 | 1 = 0; // the next draw is a new page: it slides in (ui.screen)
+const page_ = (ui: UI) => { const t = turn; turn = 0; return ui.screen(t); };
 
 const pages = () => 1 + Math.ceil((data?.days.length ?? 0) / 4);
 
 function draw(ui: UI) {
   const place = config().weather.place;
-  const s = ui.screen().header("Weather", data ? `${page + 1} / ${pages()}` : "");
+  const s = page_(ui).header("Weather", data ? `${page + 1} / ${pages()}` : "");
   if (!data) {
     s.text(place, 40, 50, { level: 9 });
     s.text(error || "Looking at the sky...", 40, 84, { level: error ? 8 : 12 });
@@ -93,8 +95,10 @@ export default {
   async input(gesture, ui) {
     if (gesture === "tap") {
       page = (page + 1) % pages();
+      turn = page ? 1 : -1;
       draw(ui);
     } else if (gesture === "double") {
+      if (page) turn = -1;
       page = 0;
       draw(ui);
     }

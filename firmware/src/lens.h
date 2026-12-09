@@ -20,6 +20,7 @@
 struct lens_numbers {
 	uint8_t battery;       /* %, 255 unknown */
 	uint8_t link;          /* a phone or computer is connected */
+	uint8_t lang;          /* 1 + glyphOS's language (shell/lang.h); 0 unknown (an older master) */
 	uint16_t heap_free_kb, heap_size_kb;
 	uint16_t frame_us10;   /* the time a frame takes, in 10 us */
 	uint16_t messages;     /* link messages so far */
@@ -68,5 +69,7 @@ int64_t lens_shared_now(void);
 void lens_set_own(uint8_t battery, uint8_t update);
 uint8_t lens_peer_update(void);
 int lens_peer_battery(void); /* on the master: the slave's, -1 unknown */
+/* On the master: how far ahead a change should start so the slave starts it at the same moment (ms). */
+uint16_t lens_sync_lead(void);
 
 #endif

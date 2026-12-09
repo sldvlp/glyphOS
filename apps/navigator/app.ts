@@ -107,6 +107,7 @@ function compass(s: Screen, cx: number, cy: number, r: number, toward: number | 
  */
 const MAP = { x0: 40, y0: 46, x1: 440, y1: 168 };
 let heading = 0; // the map's "up", degrees from north, kept steady (10 degree steps)
+let span = 0; // metres from you to the top of the map
 
 /** Liang-Barsky: the part of a-b inside the map's box, or null. */
 function clip(x0: number, y0: number, x1: number, y1: number): [number, number, number, number] | null {
@@ -147,7 +148,11 @@ function mapView(ui: UI, s: Screen): void {
   // Steady: a new "up" only when the way turns by more than 20 degrees, in 10 degree steps.
   const diff = ((ahead - heading + 540) % 360) - 180;
   if (Math.abs(diff) > 20) heading = Math.round(ahead / 10) * 10;
-  const span = n.mode === "foot" ? 220 : n.mode === "bike" ? 380 : 650; // metres to the top
+  // The scale from the speed: walking ~200 m to the top, in town ~1 km, at 130 on the motorway ~2.3 km.
+  const kmh = n.speed ?? (n.mode === "foot" ? 5 : n.mode === "bike" ? 15 : 30);
+  const want = Math.max(150, Math.min(2500, 120 + kmh * 17));
+  span = span ? span + (want - span) * 0.35 : want; // eased: no jump at each fix
+
   const cx = 240, cy = 150, k = (cy - MAP.y0) / span; // px per metre
   const kx = Math.cos((here[1] * Math.PI) / 180) * 111320, ky = 110540;
   const h = (heading * Math.PI) / 180, sin = Math.sin(h), cos = Math.cos(h);
@@ -164,7 +169,7 @@ function mapView(ui: UI, s: Screen): void {
     return true;
   };
   // The streets around: thin and dim (the list has room for so many lines).
-  let budget = 170;
+  let budget = 260;
   for (const road of navigation.roads) {
     for (let i = 1; i < road.length && budget > 0; i++) if (seg2(road[i - 1], road[i], 3)) budget--;
     if (budget <= 0) break;
@@ -301,7 +306,7 @@ function draw(ui: UI): void {
       s.text(names[m], x + 50, 106, { font: "small", center: true, level: on ? 0 : 8 });
     });
     s.text("choose on the phone, or ask the assistant", 320, 146, { center: true, font: "small", level: 6 });
-    s.hints(["tap", "car / bike / walk"], ["hold", "carousel"]);
+    s.hints(["tap", "car / bike / walk"]);
     ui.show(s);
     return;
   }

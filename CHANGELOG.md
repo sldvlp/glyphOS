@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.32.0 + companion 0.25.0 (2026-12-09)
+
+- No more carousel: the apps are pages after the Dashboard and Status. The left bar turns the
+  pages (tap: the next, double tap: the one before); the right bar is the page's own (an app's
+  tap, double tap and hold, now free for the apps). Left held 3 s: the Dashboard; right held 3 s:
+  the assistant.
+- Status has the quick settings that were in the carousel: brightness, head-up, turn off (right
+  bar: tap the next, hold opens it).
+- News: right bar tap / double tap move through the headlines (and on to the next or previous
+  feed), hold opens the article and closes it; in the article, tap and double tap turn its pages.
+  Only the headlines on show are translated, the article when you open it, a paragraph at a time;
+  "Translating" (and "Loading the article") shows while the model works.
+
+## 0.31.0 + companion 0.24.0 (2026-12-09)
+
+- Assistant: holding the bar to speak for more than 3 s (either bar) keeps it listening; it went
+  back to the Dashboard. Out of an app that listens: a double tap (the carousel).
+- The bars while you speak follow your voice (in decibels, up at once and down gently); they
+  hardly moved before.
+
+## 0.30.0 + companion 0.23.0 (2026-12-09)
+
+- The two lenses change together, always: a new screen (an app's frame, the carousel, the
+  brightness scale) appears on both at the same moment; until then each keeps the picture it has
+  (the right lens showed it first, the left one a moment later).
+- Brightness: both panels change level at the same moment; the setting is saved a moment later
+  (erasing flash stalled the right lens while stepping).
+- Dashboard: the next event's label is just when it is ("DOMANI  TUTTO IL GIORNO"), cut to its
+  box; the language goes to the glasses again every minute, and to the app's own preview.
+
+## 0.29.0 + companion 0.22.0 (2026-12-09)
+
+- The two lenses together in the apps too: the left arm keeps a new frame back until the right arm
+  shows it, and both put it on show at the same moment (it ran ahead before); the phone forgets an
+  image one screen later, so the frame kept on show still has all of its.
+- Updating: the same screen on both lenses: glyphOS, then each arm (left, right) with its
+  percentage and its bar, and "restarting" when it is done.
+- News: every headline and the article translated (what the model left out, again one by one;
+  the article paragraph by paragraph, from the top).
+
+## 0.28.0 + companion 0.21.0 (2026-12-09)
+
+- Assistant: "leggi le mie note" lists them and asks which ("la seconda", a title, "sì": the first);
+  one note is read at once; "sì"/"no" understood; it no longer ends with offers ("Vuoi…?").
+- Updating: scripts/ota.sh sends to both arms at once; both lenses show "glyphOS, updating" and
+  one percentage, and both restart together (--one-by-one: as before).
+- The two lenses in step: the right arm starts every change a moment ahead (the link's measured
+  time there and back), and the left one starts it at that same moment.
+- Apps turn pages as the glasses' own pages do: the page on show slides out as the next slides in
+  (Weather, News, Stocks, Notes, Notifications, the assistant's answers).
+- News: headlines in your language; the article itself to read (not just a link), translated too.
+- Stocks: three rows and hints; redrawn only when a price changes.
+- Navigator, head up: the scale follows the speed (walking close up, ~2 km at 130 km/h), more
+  streets drawn, the main roads further out when fast.
+
+## 0.27.0 + companion 0.20.0 (2026-12-09)
+
+- Both lenses always in the same language: the right arm tells the left one (over the arms' link).
+- After a restart, an app the left lens does not know yet shows as "opening", not as "Brightness".
+- Status: the label of the last log lines no longer runs into them in longer languages.
+- The assistant's errors in your language; the Assistant page says which app version answers.
+- scripts/companion.sh installs the app on the iPhone plugged in (no more old app left on it);
+  `scripts/companion.sh xcode` opens Xcode as before.
+
 ## 0.26.0 + companion 0.19.0 (2026-12-09)
 
 - The glasses in your language: the app's language (Settings → Language) goes to the glasses

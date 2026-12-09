@@ -51,7 +51,10 @@ static int resends;
 static uint8_t got_no;               /* slave: the last state's number it got */
 static uint8_t app_tab, app_count;   /* slave: the app frames it has */
 static void (*peer_cb)(uint8_t tab, uint8_t count);
-static uint8_t own_battery = 255, own_update; /* this arm's, for the other one */
+static uint8_t own_battery = 255, own_update;
+static int64_t state_sent_at;          /* master: when this state number first went */
+static uint8_t timed_no;               /* master: the state whose ack was timed */
+static int32_t rtt_ms = 30;            /* master: there and back, smoothed (ms) */ /* this arm's, for the other one */
 static atomic_t peer_battery = ATOMIC_INIT(255);
 static atomic_t peer_update, peer_update_at;
 
@@ -76,7 +79,7 @@ static void send(struct k_work *w)
 		uint8_t b[6] = {v->on, v->tab, v->page, v->switcher, v->highlight, v->changes};
 		memcpy(p + 3, b, sizeof b);
 		p[9] = n->battery;
-		p[10] = n->link;
+		p[10] = (uint8_t)((n->link ? 1 : 0) | (n->lang & 7) << 1); /* the language in the bits above */
 		sys_put_le16(n->heap_free_kb, p + 11);
 		sys_put_le16(n->heap_size_kb, p + 13);
 		sys_put_le16(n->frame_us10, p + 15);
@@ -182,7 +185,7 @@ static void received(const uint8_t *p, size_t len)
 		s.view = (struct gsys_view){.on = p[3], .tab = p[4], .page = p[5],
 					    .switcher = p[6], .highlight = p[7], .changes = p[8],
 					    .at = sys_get_le32(p + 32), .app_seq = p[41]};
-		s.numbers = (struct lens_numbers){.battery = p[9], .link = p[10],
+		s.numbers = (struct lens_numbers){.battery = p[9], .link = (uint8_t)(p[10] & 1), .lang = (uint8_t)((p[10] >> 1) & 7),
 						  .heap_free_kb = sys_get_le16(p + 11),
 						  .heap_size_kb = sys_get_le16(p + 13),
 						  .frame_us10 = sys_get_le16(p + 15),
@@ -215,6 +218,14 @@ static void received(const uint8_t *p, size_t len)
 		memcpy(seen, now_counts, sizeof seen);
 		k_mutex_lock(&lock, K_FOREVER);
 		acked_no = p[6];
+		/* The time a new state takes to reach the slave and its ack to come back. */
+		if (acked_no == state_no && timed_no != state_no && state_sent_at) {
+			timed_no = state_no;
+			int32_t t = (int32_t)(k_uptime_get() - state_sent_at);
+			if (t >= 0 && t < 500) {
+				rtt_ms = (rtt_ms * 7 + t) / 8;
+			}
+		}
 		k_mutex_unlock(&lock);
 		static uint8_t peer_tab = 0xff, peer_count;
 		if (peer_cb && (p[7] != peer_tab || p[8] != peer_count)) {
@@ -261,6 +272,7 @@ void lens_publish(const struct lens_state *s)
 	if (moved) {
 		state_no++;
 		resends = 0;
+		state_sent_at = k_uptime_get();
 	}
 	k_mutex_unlock(&lock);
 	if (moved) {
@@ -305,4 +317,12 @@ int lens_peer_battery(void)
 {
 	uint8_t b = (uint8_t)atomic_get(&peer_battery);
 	return b > 100 ? -1 : b;
+}
+
+uint16_t lens_sync_lead(void)
+{
+	/* Half there and back is the way there; the ack can wait for the slave's next packet, so most of
+	 * it, and a margin for a packet lost on the way (sent again 12 ms later). */
+	int32_t lead = rtt_ms + 20;
+	return (uint16_t)(lead < 30 ? 30 : lead > 120 ? 120 : lead);
 }

@@ -3,8 +3,8 @@
  * The glyphOS app API: what an app is, and what it can do.
  *
  * An app is a folder under apps/ with an `app.ts` whose default export is an
- * `App`. On the glasses it is one item of the carousel (a long press opens
- * it). It runs here, on the computer (later on the phone too); the glasses
+ * `App`. On the glasses it is a page after the Dashboard and Status: the left
+ * bar turns the pages, the right bar is the app's (tap, double tap, hold). It runs here, on the computer (later on the phone too); the glasses
  * only show what it draws and send back the taps made while it is on show.
  *
  *   import type { App } from "../../runtime/src/api.ts";
@@ -17,10 +17,10 @@
 import type { CfwSession, DisplayList, Expr } from "@gabrielevierti/glyph/cfw";
 
 /**
- * What the wearer does while the app is on show. A long press is the system's
- * (it opens the carousel), except in an app that talks (`talks: true`): there
- * it is "hold" (the finger stays: the microphone is on) and "release", and a
- * double tap opens the carousel.
+ * What the wearer does on the right bar while the app is on show: a tap, a double tap, a hold
+ * ("hold" when the finger has stayed, "release" when it lets go). In an app that talks
+ * (`talks: true`) the hold turns the microphone on too. Held 3 s, the right bar opens the
+ * assistant (the left one: the Dashboard).
  */
 export type Gesture = "tap" | "double" | "hold" | "release";
 export type Curve = "linear" | "smoothstep" | "inQuad" | "outQuad" | "inOutQuad" | "inCubic" | "outCubic" | "inOutCubic";
@@ -71,8 +71,12 @@ export interface Screen {
 export interface UI {
   readonly width: 640;
   readonly height: 200;
-  /** A new, empty screen. The first one of the app rises into place. */
-  screen(): Screen;
+  /**
+   * A new, empty screen. The first one of the app rises into place. `slide`: a new page, 1 the
+   * next (it comes in from the right as the one on show goes out to the left), -1 the one before:
+   * as the glasses' own pages turn. The top bar and the hints stay put.
+   */
+  screen(slide?: -1 | 0 | 1): Screen;
   /** Show it: the glasses play its motion from now on, by themselves. */
   show(screen: Screen): void;
   /** A number that moves: from `from` to `to` over `ms`, after `delay`, on the glasses' own clock. */
@@ -101,7 +105,7 @@ export interface UI {
 }
 
 export interface App {
-  /** The app's name, a few letters: the carousel and its top bar show it. */
+  /** The app's name, a few letters: its top bar shows it (in the user's language, lang.ts). */
   name: string;
   /** The app came on show: draw it. */
   start(ui: UI): void | Promise<void>;

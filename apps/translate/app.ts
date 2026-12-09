@@ -2,7 +2,7 @@
 // Live translation: whatever language is spoken, it comes up in yours (settings: "translate to");
 // what you say in yours, in the other one (settings: "translate from"), so a conversation works
 // both ways. It listens as soon as it opens: what is said above, in its language; below, the
-// translation. Tap: pause / listen. Hold: listen while you hold. Double tap: the carousel.
+// translation. Tap: pause / listen. Hold: listen while you hold. (The left bar: the other pages.)
 import type { App, UI } from "../../runtime/src/api.ts";
 import { languageName, missing, transcribe, translate } from "../../runtime/src/ai.ts";
 import { Segmenter, whenQuiet } from "../../runtime/src/audio.ts";
@@ -63,7 +63,7 @@ function draw(ui: UI): void {
     lines.slice(-2).forEach((l, i) => s.text(l, 40, 128 + i * 26, { level: 15 }));
   }
   if (error && last) s.text(ui.wrap(error, WIDTH, "small")[0] ?? "", 40, 180, { font: "small", level: 10 });
-  else if (!last) s.hints(["tap", on ? "pause" : "listen"], ["double", "carousel"]);
+  else if (!last) s.hints(["tap", on ? "pause" : "listen"], ["hold", "speak"]);
   ui.show(s);
 }
 

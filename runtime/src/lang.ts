@@ -123,6 +123,15 @@ reset|azzera|reiniciar|remettre|zurucksetzen|repor
 stop|ferma|parar|arreter|stopp|parar
 start|avvia|iniciar|demarrer|start|iniciar
 pause|pausa|pausa|pause|Pause|pausa
+listen|ascolta|escuchar|ecouter|zuhoren|ouvir
+speak|parla|hablar|parler|sprechen|falar
+previous|indietro|anterior|precedent|zuruck|anterior
+Translating|Traduco|Traduciendo|Traduction|Ubersetze|A traduzir
+Loading the article|Carico l'articolo|Cargando el articulo|Chargement de l'article|Lade den Artikel|A carregar o artigo
+close|chiudi|cerrar|fermer|schliessen|fechar
+back|indietro|atras|retour|zuruck|voltar
+chart|grafico|grafico|graphique|Diagramm|grafico
+the feed is empty|il feed e vuoto|la fuente esta vacia|le flux est vide|der Feed ist leer|o feed esta vazio
 next feed|feed dopo|otra fuente|flux suivant|nachster Feed|feed seguinte
 car / bike / walk|auto / bici / piedi|coche / bici / pie|voiture / velo / pied|Auto / Rad / Fuss|carro / bike / pe
 Left|A sinistra|A la izquierda|A gauche|Links|A esquerda
@@ -137,6 +146,13 @@ Merge|Immettiti|Incorporate|Insere-toi|Einfadeln|Entra na via
 exit|uscita|salida|sortie|Ausfahrt|saida
 THEN|POI|LUEGO|PUIS|DANN|DEPOIS
 choose on the phone, or ask the assistant|scegli sul telefono o chiedi all'assistente|elige en el telefono o pide al asistente|choisis sur le telephone ou demande a l'assistant|wahle am Telefon oder frag den Assistenten|escolhe no telefone ou pede ao assistente
+(no text)|(nessun testo)|(sin texto)|(sans texte)|(kein Text)|(sem texto)
+This device has no model of its own: pick another in the settings|Questo telefono non ha un modello suo: scegline un altro nelle impostazioni|Este telefono no tiene modelo propio: elige otro en los ajustes|Ce telephone n'a pas de modele : choisis-en un autre dans les reglages|Dieses Telefon hat kein eigenes Modell: wahle ein anderes in den Einstellungen|Este telefone nao tem modelo proprio: escolhe outro nas definicoes
+Set the address of your server in the settings|Imposta l'indirizzo del tuo server nelle impostazioni|Pon la direccion de tu servidor en los ajustes|Indique l'adresse de ton serveur dans les reglages|Gib die Adresse deines Servers in den Einstellungen an|Indica o endereco do teu servidor nas definicoes
+Add your OpenAI key in the settings|Aggiungi la tua chiave OpenAI nelle impostazioni|Anade tu clave de OpenAI en los ajustes|Ajoute ta cle OpenAI dans les reglages|Trag deinen OpenAI-Schlussel in den Einstellungen ein|Adiciona a tua chave OpenAI nas definicoes
+Add your Anthropic key in the settings|Aggiungi la tua chiave Anthropic nelle impostazioni|Anade tu clave de Anthropic en los ajustes|Ajoute ta cle Anthropic dans les reglages|Trag deinen Anthropic-Schlussel in den Einstellungen ein|Adiciona a tua chave Anthropic nas definicoes
+Add your DeepSeek key in the settings|Aggiungi la tua chiave DeepSeek nelle impostazioni|Anade tu clave de DeepSeek en los ajustes|Ajoute ta cle DeepSeek dans les reglages|Trag deinen DeepSeek-Schlussel in den Einstellungen ein|Adiciona a tua chave DeepSeek nas definicoes
+I could not finish that.|Non sono riuscito a finire.|No he podido terminar.|Je n'ai pas pu finir.|Das konnte ich nicht abschliessen.|Nao consegui terminar.
 tomorrow|domani|manana|demain|morgen|amanha
 all day|tutto il giorno|todo el dia|toute la journee|ganztags|todo o dia
 `;

@@ -115,7 +115,8 @@ export class Glasses {
   }
 
   tick(): void {
-    if (this.connected) this.link.send(time());
+    // The language again with the time (once a minute): a lens that missed it at hello follows.
+    if (this.connected) { this.link.send(language()); this.link.send(time()); }
   }
 
   private stop(): void {

@@ -62,7 +62,23 @@ static struct lens_state followed;     /* slave: the master's latest view */
 static K_MUTEX_DEFINE(follow_lock);
 static bool head_up;
 static struct prefs prefs;
-static uint8_t level = DISPLAY_LEVEL_DEFAULT; /* the panel's brightness now */
+static uint8_t level = DISPLAY_LEVEL_DEFAULT; /* the panel's brightness (the one decided) */
+/*
+ * Both panels change brightness at the same moment: the master decides a level and a moment a
+ * little ahead (the arms' link time, lens.c), the slave gets both and waits for that moment too.
+ */
+static int64_t level_at = -1; /* when `level` goes to the panel; -1: it is there */
+static void level_soon(int64_t at)
+{
+	level_at = at;
+}
+static void level_tick(int64_t now)
+{
+	if (level_at >= 0 && now >= level_at) {
+		level_at = -1;
+		display_brightness(level);
+	}
+}
 static int light_err = -ENODEV;
 static bool in_case;                       /* on power: in the case, charging */
 static int64_t last_input;
@@ -140,7 +156,7 @@ void server_update_progress(int per_mille)
 }
 
 /* 5 x 7 letters, for the update screen's words (in any of glyphOS's languages: lang.h). */
-static const char glyph_chars[] = "0123456789%ABCDEFGHIJKLMNOPQRSTUVWXYZ.' ";
+static const char glyph_chars[] = "0123456789%ABCDEFGHIJKLMNOPQRSTUVWXYZ.'- ";
 static const uint8_t glyph_rows[][7] = {
 	{0x70, 0x88, 0x98, 0xa8, 0xc8, 0x88, 0x70}, {0x20, 0x60, 0x20, 0x20, 0x20, 0x20, 0x70},
 	{0x70, 0x88, 0x08, 0x10, 0x20, 0x40, 0xf8}, {0xf8, 0x10, 0x20, 0x10, 0x08, 0x88, 0x70},
@@ -161,7 +177,8 @@ static const uint8_t glyph_rows[][7] = {
 	{0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70}, /* U */ {0x88, 0x88, 0x88, 0x88, 0x88, 0x50, 0x20}, /* V */
 	{0x88, 0x88, 0x88, 0xa8, 0xa8, 0xa8, 0x50}, /* W */ {0x88, 0x88, 0x50, 0x20, 0x50, 0x88, 0x88}, /* X */
 	{0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20}, /* Y */ {0xf8, 0x08, 0x10, 0x20, 0x40, 0x80, 0xf8}, /* Z */
-	{0, 0, 0, 0, 0, 0x60, 0x60}, /* . */ {0x20, 0x20, 0x40, 0, 0, 0, 0}, /* ' */ {0},
+	{0, 0, 0, 0, 0, 0x60, 0x60}, /* . */ {0x20, 0x20, 0x40, 0, 0, 0, 0}, /* ' */
+	{0, 0, 0, 0xf8, 0, 0, 0}, /* - */ {0},
 };
 static void fb_px(int x, int y, uint8_t level)
 {
@@ -193,23 +210,35 @@ static void fb_text(const char *t, int cx, int y, int scale, uint8_t level)
 		}
 	}
 }
-/* `pm` per mille of `which` arm's update (true: the right one); at 1000 it restarts. */
-static void update_screen(int pm, bool right)
+/* One arm's row of the update: its name and how far (or "restarting"), the bar under it. */
+static void update_row(const char *arm, int pm, int y)
 {
-	memset(fb, 0, sizeof fb);
-	fb_text(tr(pm >= 1000 ? "RESTARTING" : "UPDATING GLYPHOS"), DISPLAY_W / 2, 40, 3, 15);
-	fb_text(tr(right ? "RIGHT ARM" : "LEFT ARM"), DISPLAY_W / 2, 74, 2, 8);
-	char pct[8];
-	snprintf(pct, sizeof pct, "%d%%", (pm > 1000 ? 1000 : pm) / 10);
-	fb_text(pct, DISPLAY_W / 2, 100, 3, 12);
-	/* The bar. */
-	const int x0 = 120, w = 400, y0 = 140;
+	char line[48];
+	if (pm < 0) {
+		snprintf(line, sizeof line, "%s  --", arm);
+	} else if (pm >= 1000) {
+		snprintf(line, sizeof line, "%s  %s", arm, tr("RESTARTING"));
+	} else {
+		snprintf(line, sizeof line, "%s  %d%%", arm, pm / 10);
+	}
+	const int x0 = 120, w = 400;
+	fb_text(line, x0 + (int)strlen(line) * 6, y, 2, pm < 0 ? 6 : 13); /* left-aligned at x0 */
 	for (int x = x0; x < x0 + w; x++) {
-		uint8_t lv = x < x0 + w * pm / 1000 ? 14 : 3;
-		for (int y = y0; y < y0 + 6; y++) {
-			fb_px(x, y, lv);
+		uint8_t lv = pm >= 0 && x < x0 + w * (pm > 1000 ? 1000 : pm) / 1000 ? 14 : 3;
+		for (int yy = y + 20; yy < y + 25; yy++) {
+			fb_px(x, yy, lv);
 		}
 	}
+}
+
+/* The update, the same on both lenses: glyphOS, then each arm, left and right, with its bar. */
+static void update_screen(int left, int right)
+{
+	memset(fb, 0, sizeof fb);
+	fb_text("GLYPHOS", DISPLAY_W / 2, 18, 4, 15);
+	fb_text(tr("UPDATING"), DISPLAY_W / 2, 56, 2, 8);
+	update_row(tr("LEFT ARM"), left, 88);
+	update_row(tr("RIGHT ARM"), right, 134);
 }
 
 /* Sends the rows of fb that changed since the last frame. */
@@ -381,10 +410,18 @@ static void power_tick(void)
 	}
 	if (want != level) {
 		level = want;
-		display_brightness(level);
+		level_soon(now + lens_sync_lead());
 		publish();
 	}
 }
+
+/* The settings, kept a moment later (erasing flash stalls the frames: not while stepping). */
+static void save_prefs(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	prefs_save(&prefs);
+}
+static K_WORK_DELAYABLE_DEFINE(prefs_work, save_prefs);
 
 static void set_brightness(uint8_t l)
 {
@@ -392,10 +429,10 @@ static void set_brightness(uint8_t l)
 		l = DISPLAY_LEVEL_MAX;
 	}
 	prefs.brightness = l;
-	prefs_save(&prefs);
+	k_work_reschedule(&prefs_work, K_MSEC(1500));
 	if (l != PREFS_BRIGHTNESS_AUTO) {
 		level = l;
-		display_brightness(level);
+		level_soon(k_uptime_get() + lens_sync_lead());
 		publish();
 	}
 }
@@ -447,6 +484,7 @@ static void publish(void)
 	st.view = gsys_view(&gs);
 	st.numbers = (struct lens_numbers){.battery = pct < 0 ? 255 : (uint8_t)pct,
 			    .link = radio_connected(),
+			    .lang = (uint8_t)(shell_lang + 1),
 			    .heap_free_kb = (uint16_t)(n.heap_free < 0 ? 0 : n.heap_free / 1024),
 			    .heap_size_kb = (uint16_t)(n.heap_size < 0 ? 0 : n.heap_size / 1024),
 			    .frame_us10 = (uint16_t)(n.frame_us / 10),
@@ -463,14 +501,14 @@ static void publish(void)
 
 /* ── inputs ────────────────────────────────────────────────────────────── */
 
-/* Master: a gesture, on either arm's touch bar. */
-static void act(enum gesture g)
+/* Master: a gesture, on either arm's touch bar (left: the pages; right: the page's own). */
+static void act(enum gesture g, bool left)
 {
 	if (in_case && !gs.v.on) {
 		return; /* touched in the case: no screen */
 	}
 	last_input = k_uptime_get();
-	gsys_gesture(&gs, g, last_input);
+	gsys_gesture_arm(&gs, g, left, last_input);
 	publish();
 }
 
@@ -490,7 +528,7 @@ static void gesture(enum gesture g)
 				publish();
 			}
 		} else {
-			act(g);
+			act(g, false);
 		}
 	} else {
 		lens_gesture(g); /* the master decides, for both */
@@ -508,12 +546,19 @@ static void follow(void)
 		clock_base = st.numbers.clock_min * 60 - (uint32_t)(k_uptime_get() / 1000);
 	}
 	master_numbers = st.numbers; /* before the view: a refresh shows them */
-	if (st.numbers.brightness <= DISPLAY_LEVEL_MAX && st.numbers.brightness != level) {
-		level = st.numbers.brightness;
-		display_brightness(level);
+	/* The master's language: both lenses speak the same (and the left one keeps it too). */
+	if (st.numbers.lang) {
+		gsys_language(&gs, (uint8_t)(st.numbers.lang - 1), k_uptime_get());
 	}
 	have_master_numbers = true;
 	st.view.at = lens_master_to_local(st.view.at); /* the master's moment, on our clock */
+	if (st.numbers.brightness <= DISPLAY_LEVEL_MAX && st.numbers.brightness != level) {
+		/* At the master's moment (its view's, when the view changed with it), else at once. */
+		int64_t now = k_uptime_get();
+		int64_t at = now - (int32_t)((uint32_t)now - st.view.at);
+		level = st.numbers.brightness;
+		level_soon(at > now && at < now + 200 ? at : now);
+	}
 	gsys_follow(&gs, &st.view, k_uptime_get());
 }
 
@@ -1090,7 +1135,7 @@ static void run(void *a, void *b, void *c)
 		 */
 		static int64_t frame_began;
 		int64_t due = frame_began + GX_FRAME_MS - k_uptime_get();
-		k_timeout_t wait = gsys_animating(&gs) ? K_MSEC(due > 0 ? due : 0) : K_MSEC(IDLE_POLL_MS);
+		k_timeout_t wait = gsys_animating(&gs) || level_at >= 0 ? K_MSEC(due > 0 ? due : 0) : K_MSEC(IDLE_POLL_MS);
 		while (k_msgq_get(&events, &ev, wait) == 0) {
 			wait = K_NO_WAIT;
 			k_mutex_lock(&lock, K_FOREVER);
@@ -1114,7 +1159,7 @@ static void run(void *a, void *b, void *c)
 				for (int g = GESTURE_TAP; g <= GESTURE_HOME; g++) {
 					for (atomic_val_t n = atomic_set(&slave_gestures[g], 0); n > 0; n--) {
 						LOG_INF("%s on the left arm", gesture_name((enum gesture)g));
-						act((enum gesture)g);
+						act((enum gesture)g, true);
 					}
 				}
 			}
@@ -1175,18 +1220,19 @@ static void run(void *a, void *b, void *c)
 			atomic_set(&update_pm, -1);
 			pm = -1;
 		}
-		bool right = board_is_right();
+		/* Both arms (scripts/ota.sh sends to both at once): each one's progress, on both lenses. */
 		uint8_t peer = lens_peer_update();
-		if (pm < 0 && peer) {
-			pm = (peer - 1) * 10;
-			right = !right;
+		int other = peer ? (peer - 1) * 10 : -1;
+		int left = board_is_right() ? other : pm, right = board_is_right() ? pm : other;
+		if (pm < 0 && other >= 0) {
+			pm = other;
 		}
 		if (pm >= 0) {
 			updating = true;
-			int key = pm / 10 + (right ? 1000 : 0);
+			int key = (left + 10) / 10 * 1000 + (right + 10) / 10;
 			if (key != update_drawn) {
 				update_drawn = key;
-				update_screen(pm, right);
+				update_screen(left, right);
 				push(c0);
 			}
 			k_mutex_unlock(&lock);
@@ -1198,6 +1244,8 @@ static void run(void *a, void *b, void *c)
 			memset(sums, 0xff, sizeof sums);
 			gsys_screen(&gs, true, now);
 		}
+		gs.sync_ms = board_is_right() ? lens_sync_lead() : 0;
+		level_tick(now);
 		uint32_t lead_ms = MIN(drawn_us / 1000, 150u);
 		bool drew = gsys_frame(&gs, now + lead_ms, fb, &moving);
 		if (gsys_overlay(&gs, now, fb, drew) || drew) {

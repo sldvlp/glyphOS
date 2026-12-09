@@ -1,23 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// News: the headlines of your feeds (set in the phone app, News), one feed after the other.
-//   List: tap the next headline (after the last, the next feed), double tap reads it.
-//   Reading: tap the next page (after the last, the next headline), double tap back to the list.
+// News: the headlines of your feeds (set in the phone app, News), in your language; the article
+// itself to read, translated when you open it. All on the right bar (the left one: the other pages):
+//   Headlines: tap the next, double tap the one before (from the first: the feed before; after
+//              the last: the next feed), hold opens the article.
+//   Article:   tap the next page, double tap the one before, hold back to the headlines.
+// Translating with the model on the phone takes a moment: "Translating" shows meanwhile.
 // The Dashboard's News widget shows one of these feeds (its panel picks which); the assistant
 // reads them out ("le notizie del Post").
 import type { App, UI } from "../../runtime/src/api.ts";
 import { takeIntent } from "../../runtime/src/intent.ts";
-import { headlines, newsFeeds, type Feed, type Headline } from "../../runtime/src/news.ts";
+import { uiLang } from "../../runtime/src/lang.ts";
+import { article, headlines, newsFeeds, translateAll, type Feed, type Headline } from "../../runtime/src/news.ts";
 
-const ROWS = 3, LINES = 4, WIDTH = 560, MAX = 10;
+const ROWS = 3, LINES = 4, WIDTH = 560, MAX = 12;
 let feed = 0;
 let items: Headline[] = [];
+let titles: string[] = []; // the headlines as shown: translated once done (those on show first)
 let sel = 0;
 let error = "";
 let loading = false;
 let reading: Headline | null = null;
+let readingTitle = "";
+let body: string[] = []; // the article's paragraphs (translated as you go)
 let pages: string[][] = [];
 let page = 0;
+let fetching = false; // the article on its way
+let translating = 0; // translations under way (the model on the phone is slow: shown)
 let view: UI | null = null;
+let turn: -1 | 0 | 1 = 0; // the next draw is a new page: it slides in
 
 const feeds = (): Feed[] => newsFeeds();
 const ago = (d?: Date) => {
@@ -26,47 +36,118 @@ const ago = (d?: Date) => {
   return m < 1 ? "NOW" : m < 60 ? `${m} MIN` : m < 1440 ? `${Math.floor(m / 60)} H` : `${Math.floor(m / 1440)} D`;
 };
 
-async function load(ui: UI, k: number): Promise<void> {
+/** In your language, shown while it is done. */
+async function translated(texts: string[]): Promise<string[]> {
+  translating++;
+  if (view) draw(view);
+  try { return await translateAll(texts, uiLang()); } catch { return texts; } finally { translating--; }
+}
+
+/** The headlines around the one chosen, in your language (only those: the rest when you get there). */
+async function translateNear(): Promise<void> {
+  const mine = items;
+  const first = Math.max(0, Math.min(sel - 1, items.length - ROWS));
+  const want = [...Array(ROWS + 1).keys()].map(i => first + i).filter(k => k < items.length && titles[k] === items[k].title);
+  if (!want.length) return;
+  const done = await translated(want.map(k => items[k].title));
+  if (items !== mine) return;
+  want.forEach((k, i) => (titles[k] = done[i]));
+  if (view && !reading) draw(view);
+}
+
+async function load(ui: UI, k: number, last = false): Promise<void> {
   const all = feeds();
   if (!all.length) { items = []; draw(ui); return; }
   feed = ((k % all.length) + all.length) % all.length;
   loading = true;
   error = "";
-  sel = 0;
   draw(ui);
   try {
     items = (await headlines(all[feed].url)).slice(0, MAX);
+    titles = items.map(i => i.title);
   } catch (e) {
     items = [];
+    titles = [];
     error = (e as Error).message === "fetch failed" ? "no connection" : (e as Error).message;
   }
+  sel = last ? Math.max(0, items.length - 1) : 0;
   loading = false;
-  if (view) draw(view, 1);
+  if (view) draw(view);
+  void translateNear();
 }
 
-function open(ui: UI, h: Headline): void {
-  reading = h;
-  const title = ui.wrap(h.title, WIDTH);
-  const body = h.summary && h.summary !== h.title ? ui.wrap(h.summary, WIDTH) : [];
-  const lines = [...title.map(t => `\u0001${t}`), ...body];
+function paginate(ui: UI): void {
+  const lines = [...ui.wrap(readingTitle, WIDTH).map(t => `\u0001${t}`), ...body.flatMap(p => ui.wrap(p, WIDTH))];
   pages = [];
   for (let i = 0; i < lines.length; i += LINES) pages.push(lines.slice(i, i + LINES));
+  if (!pages.length) pages = [[`\u0001${readingTitle}`]];
+  page = Math.min(page, pages.length - 1);
+}
+
+async function open(ui: UI, k: number): Promise<void> {
+  const h = items[k];
+  reading = h;
+  readingTitle = titles[k] ?? h.title;
+  body = [];
   page = 0;
+  fetching = !!h.link;
+  paginate(ui);
+  turn = 1;
+  draw(ui);
+  // The article itself (its text, not the link), then in your language, a paragraph at a time from
+  // the top: what you are reading first.
+  let text = h.summary && h.summary !== h.title ? [h.summary] : [];
+  if (h.link) {
+    try { text = await article(h.link); } catch { /* the feed's summary, then */ }
+  }
+  if (reading !== h) return;
+  fetching = false;
+  body = text;
+  paginate(ui);
+  if (view) draw(view);
+  if (readingTitle === h.title) {
+    const [t] = await translated([h.title]);
+    if (reading !== h) return;
+    readingTitle = t;
+    paginate(ui);
+  }
+  for (let i = 0; i < text.length; i++) {
+    const [done] = await translated([text[i]]);
+    if (reading !== h) return;
+    body = body.map((p, j) => (j === i ? done : p));
+    paginate(ui);
+    if (view) draw(view);
+  }
+  if (view) draw(view);
+}
+
+/** "Translating" and three dots, at the top right, while the model works. */
+function busy(ui: UI, s: ReturnType<UI["screen"]>, word: string): void {
+  const w = ui.measure(word, "small");
+  const x = 600 - w - 40;
+  s.text(word, x, 16, { font: "small", level: 9, fixed: true });
+  for (let i = 0; i < 3; i++) s.box(x + w + 8 + i * 9, ui.wave(24, 18, 900, { phase: -i * 150 }), 4, 4, { fill: 12, radius: 2 });
 }
 
 function draw(ui: UI, dir = 0): void {
   const all = feeds();
   const name = all[feed]?.source ?? "News";
+  const s = ui.screen(turn);
+  turn = 0;
   if (reading) {
-    const s = ui.screen().header(name.slice(0, 24), pages.length > 1 ? `${page + 1} / ${pages.length}` : ago(reading.date));
+    s.header(name.slice(0, 24), translating || fetching ? " " : pages.length > 1 ? `${page + 1} / ${pages.length}` : ago(reading.date));
+    if (fetching) busy(ui, s, "Loading the article");
+    else if (translating) busy(ui, s, "Translating");
     pages[page].forEach((l, i) => {
       const title = l.startsWith("\u0001");
-      s.text(title ? l.slice(1) : l, dir ? ui.move(40 + dir * 36, 40, 300, { delay: i * 40, curve: "outCubic" }) : 40, 48 + i * 30, { level: title ? 15 : 11 });
+      s.text(title ? l.slice(1) : l, 40, 48 + i * 30, { level: title ? 15 : 11 });
     });
+    s.hints(["tap", "next"], ["double", "previous"], ["hold", "close"]);
     ui.show(s);
     return;
   }
-  const s = ui.screen().header(name.slice(0, 24), all.length > 1 ? `FEED ${feed + 1} / ${all.length}` : items.length ? `${sel + 1} / ${items.length}` : "");
+  s.header(name.slice(0, 24), translating ? " " : items.length ? `${sel + 1} / ${items.length}` : "");
+  if (translating) busy(ui, s, "Translating");
   if (!all.length) {
     s.text("No feeds yet", 320, 70, { center: true });
     s.text("add them in the phone app: News", 320, 104, { center: true, font: "small", level: 7 });
@@ -78,13 +159,14 @@ function draw(ui: UI, dir = 0): void {
   } else {
     const first = Math.max(0, Math.min(sel - 1, items.length - ROWS));
     items.slice(first, first + ROWS).forEach((h, i) => {
-      const k = first + i, y = 42 + i * 47, on = k === sel;
-      if (on) s.box(30, ui.move(y - 2 + dir * 12, y - 2, 200, { curve: "outCubic" }), 580, 44, { fill: 2, border: 12, radius: 10 });
-      const lines = ui.wrap(h.title, 440);
+      const k = first + i, y = 42 + i * 44, on = k === sel;
+      if (on) s.box(30, ui.move(y - 2 + dir * 12, y - 2, 200, { curve: "outCubic" }), 580, 42, { fill: 2, border: 12, radius: 10 });
+      const lines = ui.wrap(titles[k] ?? h.title, 440);
       s.text(lines[0] + (lines.length > 1 ? "..." : ""), 44, y + 1, { level: on ? 15 : 8 });
       s.text(ago(h.date), 596, y + 4, { font: "small", right: true, level: on ? 9 : 5 });
-      if (lines[1]) s.text(ui.wrap(lines.slice(1).join(" "), 470, "small")[0] ?? "", 44, y + 24, { font: "small", level: on ? 9 : 5 });
+      if (lines[1]) s.text(ui.wrap(lines.slice(1).join(" "), 470, "small")[0] ?? "", 44, y + 23, { font: "small", level: on ? 9 : 5 });
     });
+    s.hints(["tap", "next"], ["double", "previous"], ["hold", "open"]);
   }
   ui.show(s);
 }
@@ -100,20 +182,20 @@ export default {
     ui.every(10 * 60_000, () => { if (!reading) void load(ui, feed); });
   },
   input(gesture, ui) {
+    if (gesture === "release") return;
     if (reading) {
-      if (gesture === "double") { reading = null; draw(ui); return; }
-      if (page + 1 < pages.length) { page++; draw(ui, 1); return; }
-      reading = null;
-      if (sel + 1 < items.length) sel++;
-      draw(ui, 1);
+      if (gesture === "hold") { reading = null; turn = -1; draw(ui); void translateNear(); return; }
+      if (gesture === "tap" && page + 1 < pages.length) { page++; turn = 1; draw(ui); }
+      else if (gesture === "double" && page > 0) { page--; turn = -1; draw(ui); }
       return;
     }
+    if (gesture === "hold" && items[sel]) { void open(ui, sel); return; }
     if (gesture === "tap") {
-      if (!items.length || sel + 1 >= items.length) void load(ui, feed + 1);
-      else { sel++; draw(ui, 1); }
-    } else if (gesture === "double" && items[sel]) {
-      open(ui, items[sel]);
-      draw(ui);
+      if (!items.length || sel + 1 >= items.length) { turn = 1; void load(ui, feed + 1); }
+      else { sel++; draw(ui, 1); void translateNear(); }
+    } else if (gesture === "double") {
+      if (sel === 0) { turn = -1; void load(ui, feed - 1, true); }
+      else { sel--; draw(ui, -1); void translateNear(); }
     }
   },
   stop() {

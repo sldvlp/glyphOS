@@ -13,6 +13,8 @@ let reading: Notice | null = null;
 let pages: string[][] = [];
 let page = 0;
 let view: UI | null = null;
+let turn: -1 | 0 | 1 = 0; // the next draw is a new page: it slides in (ui.screen)
+const page_ = (ui: UI) => { const t = turn; turn = 0; return ui.screen(t); };
 let off: (() => void) | null = null;
 
 const ago = (at: number) => {
@@ -23,12 +25,12 @@ const ago = (at: number) => {
 function draw(ui: UI, dir = 0): void {
   const list = notices.list;
   if (reading) {
-    const s = ui.screen().header(reading.app.slice(0, 26), pages.length > 1 ? `${page + 1} / ${pages.length}` : ago(reading.at).toUpperCase());
+    const s = page_(ui).header(reading.app.slice(0, 26), pages.length > 1 ? `${page + 1} / ${pages.length}` : ago(reading.at).toUpperCase());
     pages[page].forEach((l, i) => s.text(l, dir ? ui.move(40 + dir * 36, 40, 300, { delay: i * 40, curve: "outCubic" }) : 40, 48 + i * 30, { level: 15 }));
     ui.show(s);
     return;
   }
-  const s = ui.screen().header("Notifications", list.length ? `${sel + 1} / ${list.length}` : "");
+  const s = page_(ui).header("Notifications", list.length ? `${sel + 1} / ${list.length}` : "");
   if (!list.length) {
     s.text("All clear", 320, 70, { center: true });
     s.text("the phone's notifications come here as they arrive", 320, 104, { center: true, font: "small", level: 7 });
@@ -66,9 +68,10 @@ export default {
   input(gesture, ui) {
     const list = notices.list;
     if (reading) {
-      if (gesture === "double" || page + 1 >= pages.length) { reading = null; draw(ui); return; }
+      if (gesture === "double" || page + 1 >= pages.length) { reading = null; turn = -1; draw(ui); return; }
       page++;
-      draw(ui, 1);
+      turn = 1;
+      draw(ui);
       return;
     }
     if (!list.length) return;
@@ -80,6 +83,7 @@ export default {
       for (let i = 0; i < lines.length; i += LINES) pages.push(lines.slice(i, i + LINES));
       if (!pages.length) pages = [["(no text)"]];
       page = 0;
+      turn = 1;
       draw(ui);
     }
   },

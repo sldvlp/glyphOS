@@ -116,6 +116,7 @@ class Navigation {
   roads: LonLat[][] = [];
 
   private roadsAt: LonLat | null = null;
+  private roadsFast = false;
   /**
    * The streets around where you are (the glasses' map shows ~650 m ahead at most): every kind of
    * street within ~1 km, loaded again when you have moved 400 m.
@@ -123,9 +124,14 @@ class Navigation {
   private async loadRoads(at?: LonLat): Promise<void> {
     const c = at ?? (this.state.position ? [this.state.position.longitude, this.state.position.latitude] as LonLat : this.line[0]);
     if (!c) return;
-    if (this.roadsAt && dist(this.roadsAt, c) < 400 && this.roads.length) return;
+    // Fast (a motorway): the main roads only, further out, since the map shows more.
+    const fast = (this.state.speed ?? 0) > 70;
+    if (this.roadsAt && dist(this.roadsAt, c) < (fast ? 1200 : 400) && this.roads.length && this.roadsFast === fast) return;
     this.roadsAt = c;
-    const q = `[out:json][timeout:12];way[highway~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|pedestrian|motorway_link|trunk_link|primary_link|secondary_link)$"](around:1000,${c[1]},${c[0]});out geom;`;
+    this.roadsFast = fast;
+    const kinds = fast ? "motorway|trunk|primary|secondary|motorway_link|trunk_link" :
+      "motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|pedestrian|motorway_link|trunk_link|primary_link|secondary_link";
+    const q = `[out:json][timeout:12];way[highway~"^(${kinds})$"](around:${fast ? 3500 : 1000},${c[1]},${c[0]});out geom;`;
     try {
       const r = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(q)}`);
       if (!r.ok) { this.roadsAt = null; return; }

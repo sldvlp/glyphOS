@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # glyphOS companion: the app for iPhone, Android and Apple-silicon Macs.
 #
-#   scripts/companion.sh            # iPhone (and the Mac): builds, opens Xcode
+#   scripts/companion.sh            # iPhone: builds, and installs it on the iPhone plugged in
+#                                   # (no iPhone on the cable: opens Xcode, press Run there)
+#   scripts/companion.sh xcode      # iPhone: builds, opens Xcode (Run there)
 #   scripts/companion.sh android    # Android: builds, opens Android Studio
 #
 # In Xcode: pick your team under Signing & Capabilities once, then a device:
@@ -9,6 +11,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../companion"
 target="${1:-ios}"
+open_only=0
+if [ "$target" = xcode ]; then target=ios; open_only=1; fi
 
 # llama.cpp for the iPhone (Qwen on the phone): its release xcframework, once (about 100 MB).
 fw=native/glyph-native/ios/Frameworks
@@ -80,4 +84,21 @@ open(p, "w").write(s)
 PY
 fi
 
+if [ "$target" = ios ] && [ "$open_only" = 0 ]; then
+  # The iPhone on the cable (or on the same Wi-Fi, paired in Xcode once): built and installed
+  # here, so the phone always runs what was just built (an old app left on it looked like bugs).
+  udid=$(xcrun xctrace list devices 2>/dev/null | awk '/== Devices ==/{d=1;next} /== Simulators ==/{d=0} d && /iPhone/' \
+    | head -1 | grep -oE '\(([0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9a-f]{40})\)$' | tr -d '()' || true)
+  if [ -n "$udid" ]; then
+    version=$(node -p "require('./package.json').version")
+    echo "installing glyphOS app $version on the iPhone ($udid)..."
+    if npx cap run ios --target "$udid"; then
+      echo "done: the app on the iPhone is $version (its splash and Settings say so)."
+      exit 0
+    fi
+    echo "could not install it from here: opening Xcode (press Run there)."
+  else
+    echo "no iPhone found: opening Xcode. Plug the iPhone in and press Run there."
+  fi
+fi
 npx cap open "$target"

@@ -94,15 +94,26 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
                        host: { listen(on: boolean): void; open(app: string): void; apps?(): string[] } = { listen() {}, open() {} }): UI {
   // Images the screen on show uses; the rest are evicted, so the glasses' cache never fills.
   let shown = new Set<string>();
+  let goingOut = new Set<string>();
   let first = true;
+  // What the screen on show drew (not its fixed top bar and hints): a page change slides it out.
+  type Op = { kind: "text" | "box" | "line"; args: any[] };
+  let onShow: Op[] = [];
+  const opsOf = new WeakMap<Screen, Op[]>();
   const used = new WeakMap<Screen, Set<string>>();
   const ui: UI = {
     width: 640,
     height: 200,
     session,
-    screen(): Screen {
+    screen(slide: -1 | 0 | 1 = 0): Screen {
       // The glasses' canvas is 640 x 200 with no screen buffer: a list starts from black.
       const list = new DisplayList().clear(0);
+      const ops: Op[] = [];
+      // A new page (slide 1: the next, -1: the one before): the page on show slides out one way as
+      // this one slides in from the other, as the glasses' own pages do (Dashboard, Status).
+      const SLIDE = 420;
+      const glide = (from: number, to: number) => E.progress(SLIDE, 0).curve("inOutCubic" as any).lerp(from, to).toInt();
+      let X: (x: Coord) => Coord = x => x;
       const keys = new Set<string>();
       // The app's first screen rises into place, as the glasses' own pages do when you look up.
       const rise = first ? E.progress(RISE_MS, 0).curve("outCubic" as any).lerp(20, 0).toInt() : null;
@@ -116,6 +127,7 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
       const scr: Screen = {
         list,
         text(raw: string, x: Coord, y: Coord, o: TextOptions = {}) {
+          if (!o.fixed) { ops.push({ kind: "text", args: [raw, x, y, o] }); x = X(x); if (o.clip) o = { ...o, clip: { ...o.clip, x: X(o.clip.x) } }; }
           const font = o.font ?? "text";
           const text = ascii(tr(raw));
           const w = measure(text, font);
@@ -132,12 +144,17 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
           }
           return scr;
         },
-        box(x: Coord, y: Coord, width: number, height: number, style = {}) {
+        box(x: Coord, y: Coord, width: number, height: number, style: { fill?: number; border?: number; radius?: number; clip?: TextOptions["clip"] } = {}) {
+          ops.push({ kind: "box", args: [x, y, width, height, style] });
+          x = X(x);
+          if (style.clip) style = { ...style, clip: { ...style.clip, x: X(style.clip.x) } };
           list.roundRect(x, Y(y), width, height, { fill: style.fill ?? 15, border: style.border, radius: style.radius ?? 0 },
             style.clip ? { clip: clipOf(style.clip) as any } : {});
           return scr;
         },
         line(x0: Coord, y0: Coord, x1: Coord, y1: Coord, level = 15) {
+          ops.push({ kind: "line", args: [x0, y0, x1, y1, level] });
+          x0 = X(x0); x1 = X(x1);
           list.line(x0, Y(y0), x1, Y(y1), level);
           return scr;
         },
@@ -163,12 +180,26 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
         },
       };
       used.set(scr, keys);
+      opsOf.set(scr, ops);
+      if (slide && onShow.length) {
+        // The page on show, going out; then this one coming in (what is drawn next).
+        const out = glide(0, -slide * 640);
+        X = x => add(x, out);
+        for (const op of onShow) (scr as any)[op.kind](...op.args);
+        ops.length = 0;
+        const inn = glide(slide * 640, 0);
+        X = x => add(x, inn);
+      }
       return scr;
     },
     show(screen: Screen) {
       session.present(screen.list);
+      onShow = opsOf.get(screen) ?? [];
       const now = used.get(screen) ?? new Set<string>();
-      for (const key of shown) if (!now.has(key)) session.evict(key);
+      // Forgotten one screen later: the left lens keeps the screen before on show until the right
+      // one shows this one (the two start it at the same moment), and it still needs its images.
+      for (const key of goingOut) if (!now.has(key)) session.evict(key);
+      goingOut = new Set([...shown].filter(k => !now.has(k)));
       shown = now;
     },
     move(from: number, to: number, ms: number, o: { delay?: number; curve?: Curve } = {}) {

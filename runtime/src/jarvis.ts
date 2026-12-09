@@ -72,6 +72,12 @@ const S = {
   timerLeft: { it: "Mancano {m}.", en: "{m} left.", es: "Quedan {m}.", fr: "Il reste {m}.", de: "Noch {m}.", pt: "Faltam {m}." },
   noTimer: { it: "Nessun timer in corso.", en: "No timer running.", es: "No hay temporizador.", fr: "Aucun minuteur en cours.", de: "Kein Timer läuft.", pt: "Nenhum temporizador ativo." },
   noted: { it: "Annotato: «{n}».", en: "Noted: \"{n}\".", es: "Anotado: «{n}».", fr: "Noté : « {n} ».", de: "Notiert: „{n}“.", pt: "Anotado: «{n}»." },
+  noteList: { it: "Hai {n} note: {l}. Quale leggo?", en: "You have {n} notes: {l}. Which one?", es: "Tienes {n} notas: {l}. ¿Cuál leo?", fr: "Tu as {n} notes : {l}. Laquelle ?", de: "Du hast {n} Notizen: {l}. Welche?", pt: "Tens {n} notas: {l}. Qual leio?" },
+  noNotesYet: { it: "Non hai ancora note.", en: "You have no notes yet.", es: "Aún no tienes notas.", fr: "Tu n'as pas encore de notes.", de: "Du hast noch keine Notizen.", pt: "Ainda não tens notas." },
+  noteText: { it: "«{t}»: {b}", en: "\"{t}\": {b}", es: "«{t}»: {b}", fr: "« {t} » : {b}", de: "„{t}“: {b}", pt: "«{t}»: {b}" },
+  okWhat: { it: "Ok. Dimmi cosa ti serve.", en: "OK. Tell me what you need.", es: "Vale. Dime qué necesitas.", fr: "D'accord. Dis-moi ce qu'il te faut.", de: "Okay. Sag mir, was du brauchst.", pt: "Ok. Diz-me o que precisas." },
+  cancelled: { it: "Va bene, lascio stare.", en: "OK, never mind.", es: "Vale, lo dejo.", fr: "D'accord, je laisse.", de: "Okay, lassen wir das.", pt: "Ok, deixo estar." },
+  noSuchNote: { it: "Non ho capito quale: dimmi il titolo o il numero.", en: "I didn't get which: say its title or number.", es: "No entendí cuál: dime el título o el número.", fr: "Je n'ai pas compris laquelle : dis le titre ou le numéro.", de: "Welche? Sag den Titel oder die Nummer.", pt: "Não percebi qual: diz o título ou o número." },
   noNote: { it: "Non trovo una nota su {n}.", en: "I can't find a note about {n}.", es: "No encuentro una nota sobre {n}.", fr: "Je ne trouve pas de note sur {n}.", de: "Keine Notiz zu {n} gefunden.", pt: "Não encontro uma nota sobre {n}." },
   going: { it: "Calcolo il percorso per {p}.", en: "Working out the way to {p}.", es: "Calculo la ruta a {p}.", fr: "Je calcule l'itinéraire vers {p}.", de: "Ich berechne den Weg nach {p}.", pt: "A calcular o caminho para {p}." },
   navOff: { it: "Navigazione terminata.", en: "Navigation stopped.", es: "Navegación terminada.", fr: "Navigation arrêtée.", de: "Navigation beendet.", pt: "Navegação terminada." },
@@ -297,6 +303,30 @@ async function weather(q: string, l: Lang): Promise<Done> {
 /** Text to keep from a dictated note: "prendi nota che domani..." → "domani...". */
 const NOTE = /^(?:prendi (?:una )?nota(?: che| di)?|scrivi (?:una )?nota(?: che)?|nuova nota|annota(?: che)?|segna(?:ti)?(?: che)?|aggiungi (?:una )?nota|take (?:a )?note(?: that)?|make a note(?: that)?|note that|write down|new note|toma nota(?: de que)?|anota(?: que)?|nueva nota|prends note(?: que)?|note que|nouvelle note|notiere(?:,? dass)?|neue notiz|schreib auf|toma nota|tomar nota|nova nota|anota aí)[:,]?\s+(.+)$/i;
 
+const YES = /^(s[iì]|ok|okay|certo|vai|dai|yes|yeah|yep|sure|claro|vale|oui|ouais|ja|jawohl|sim|va bene|perfetto|esatto|giusto)\b/;
+const NO = /^(no|nope|non|lascia stare|annulla|niente|nein|non merci|nao|não)\b/;
+const ORDINAL: [RegExp, number][] = [
+  [/\b(prim[oa]|first|primer[oa]?|premi[eè]re?|erste|1)\b/, 0], [/\b(second[oa]|second|segund[oa]|deuxi[eè]me|zweite|2)\b/, 1],
+  [/\b(terz[oa]|third|tercer[oa]?|troisi[eè]me|dritte|terceir[oa]|3)\b/, 2], [/\b(quart[oa]|fourth|cuart[oa]|quatri[eè]me|vierte|4)\b/, 3],
+  [/\b(quint[oa]|fifth|quint[oa]|cinqui[eè]me|f[uü]nfte|5)\b/, 4], [/\b(ultim[oa]|last|[uú]ltim[oa]|derni[eè]re?|letzte)\b/, -1],
+];
+/** A note's text for an answer: plain, short (the Notes app has it whole). */
+const noteBody = (b: string) => b.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/^#+\s*/gm, "").replace(/\s*\n\s*/g, ". ").replace(/\.\s*\./g, ".").trim();
+
+/**
+ * What the assistant asked and waits for ("Quale leggo?"): the next answer is read against it,
+ * for a couple of minutes. A "sì" with nothing asked is just a yes.
+ */
+let pending: { kind: "note"; titles: string[]; at: number } | null = null;
+
+async function readNoteNamed(title: string, l: Lang): Promise<Done> {
+  const n = noteNamed(await loadNotes(), title);
+  if (!n) return { answer: say("noNote", l, { n: title }) };
+  setIntent("Notes", { note: n.title });
+  const body = noteBody(n.body);
+  return { answer: say("noteText", l, { t: n.title, b: body.length > 220 ? body.slice(0, 217) + "…" : body || "—" }), open: "Notes" };
+}
+
 /**
  * glyphOS's own commands: done here, answered in `l`. null: not one of them (a question for the
  * model). `apps`: the glasses' apps by name.
@@ -316,8 +346,34 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
     return { answer: say(named === l ? "same" : "locked", l) };
   }
 
-  // Greetings, thanks, small talk.
   const bare = f.replace(/[!.?,]+/g, "").trim();
+
+  // An answer to what it just asked.
+  if (pending && Date.now() - pending.at < 120_000) {
+    const p = pending;
+    if (NO.test(bare)) { pending = null; return { answer: say("cancelled", l) }; }
+    const byName = p.titles.find(t => q.includes(t.toLowerCase()));
+    const ord = ORDINAL.find(([re]) => re.test(bare));
+    const k = byName ? p.titles.indexOf(byName) : ord ? (ord[1] < 0 ? p.titles.length - 1 : ord[1]) : YES.test(bare) ? 0 : -2;
+    if (k >= 0 && k < p.titles.length) { pending = null; return readNoteNamed(p.titles[k], l); }
+    if (bare.split(" ").length <= 3) return { answer: say("noSuchNote", l) };
+    pending = null; // something else: a new question
+  }
+  // A yes or a no with nothing asked.
+  if (YES.test(bare) && bare.split(" ").length <= 2) return { answer: say("okWhat", l) };
+  if (NO.test(bare) && bare.split(" ").length <= 2) return { answer: say("cancelled", l) };
+
+  // The notes: which there are, one read out.
+  if (/\b(note|nota|notes|appunti|notas|notizen)\b/.test(q) && !NOTE.test(raw) && /\b(leggi|leggimi|leggere|vedere|mi leggi|quali|che|elenca|mostra|mostrami|dimmi|ho|le mie|my|read|list|which|what|lee|léeme|mis|lis|mes|quelles|lies|meine|welche|lê|minhas|quais)\b/.test(q) && !/\b(su|sul|sulla|about|sobre|sur|über)\b .+/.test(q)) {
+    const all = await loadNotes();
+    if (!all.length) return { answer: say("noNotesYet", l) };
+    if (all.length === 1) return readNoteNamed(all[0].title, l);
+    const titles = all.slice(0, 8).map(n => n.title);
+    pending = { kind: "note", titles, at: Date.now() };
+    return { answer: say("noteList", l, { n: all.length, l: titles.map((t, i) => `${i + 1}. ${t}`).join(", ") }) };
+  }
+
+  // Greetings, thanks, small talk.
   if (/^(ciao|hi|hello|hey|salve|buongiorno|buonasera|buon pomeriggio|hola|buenos dias|buenas|bonjour|bonsoir|salut|hallo|guten (morgen|tag|abend)|servus|ola|oi|bom dia|boa tarde|boa noite|yo)( (glyph|jarvis|a te|tutti))?$/.test(bare)) return { answer: say("hello", l) };
   if (/^(grazie( mille)?|thanks|thank you|thx|gracias|merci|danke( schon)?|obrigad[oa]|perfetto|ok grazie|top)$/.test(bare)) return { answer: say("thanks", l) };
   if (/^(come (stai|va)|tutto bene|how are you|how's it going|como estas|que tal|comment (ca va|vas-tu)|ca va|wie geht'?s( dir)?|como estas|tudo bem)$/.test(bare)) return { answer: say("fine", l) };
@@ -385,8 +441,7 @@ export async function command(question: string, l: Lang, apps: string[]): Promis
   if (readNote) {
     const n = noteNamed(await loadNotes(), readNote[1]) ?? findNotes(await loadNotes(), readNote[1])[0];
     if (!n) return { answer: say("noNote", l, { n: readNote[1] }) };
-    setIntent("Notes", { note: n.title });
-    return { answer: say("opening", l, { a: `«${n.title}»` }), open: "Notes" };
+    return readNoteNamed(n.title, l);
   }
 
   // Open an app: "apri il meteo", "note", "vai alla home".
@@ -443,6 +498,8 @@ export function cleanAnswer(answer: string): string {
     .replace(/\*\*|__|^#+\s*/gm, "")
     .replace(/\s+/g, " ")
     .trim();
+  // No offers at the end ("Vuoi leggerla?", "Would you like…?"): it answers, it does not ask.
+  a = a.replace(/\s*(?:vuoi|posso|desideri|ti serve|preferisci|devo|do you want|would you like|shall i|should i|want me|can i|quieres|puedo|deseas|veux-tu|voulez-vous|souhaites|möchtest|soll ich|willst du|queres|posso)\b[^.!?]*\?\s*$/i, "").trim();
   // A lone word that is not an answer ("type", "function", "null", "get_weather").
   if (/^[\w_]+[.!]?$/.test(a) && (/_/.test(a) || /^(type|function|name|arguments|null|undefined|none|tool|json|object|string|true|false|assistant|user|system)$/i.test(a))) a = "";
   if (/^[^\p{L}\p{N}]*$/u.test(a)) a = "";

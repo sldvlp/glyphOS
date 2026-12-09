@@ -9,7 +9,7 @@ import { config } from "../../runtime/src/config.ts";
 import { platform } from "../../runtime/src/platform.ts";
 import { Dashboard } from "../../runtime/src/dashboard.ts";
 import { Glasses } from "../../runtime/src/glasses.ts";
-import { L2 } from "../../runtime/src/link.ts";
+import { L2, language } from "../../runtime/src/link.ts";
 import { navigation, routeOptions, suggest, type Mode, type Place, type RouteOption } from "../../runtime/src/nav.ts";
 import { NavMap } from "./navmap.ts";
 import { timer } from "../../runtime/src/timer.ts";
@@ -68,6 +68,7 @@ glasses.onLog = log;
 const dashLens = new Lens(document.querySelector("#dash-preview") as HTMLCanvasElement);
 const previewReady = dashLens.load().then(() => {
   dashLens.keepTicking();
+  dashLens.host(language()); // the preview in the app's language, as the glasses
   for (const m of dashboard.messages()) dashLens.host(m); // what was sent before it was ready
   dashLens.stand(0);
 }).catch(() => {});
@@ -958,6 +959,8 @@ async function setup(): Promise<void> {
 
   // ── the assistant, typed ──
   const chatEl = $("#chat");
+  // Which app answers: the version built (an old app left on the phone answered like the old one).
+  $("#ask-build").textContent = `glyphOS app ${__APP_VERSION__}`;
   const bubble = (cls: string, text: string) => {
     const el = document.createElement("div");
     el.className = cls;
@@ -1159,6 +1162,7 @@ async function setup(): Promise<void> {
     await saveSettings({ ai: { ...config().ai, me: l, translateTo: l } });
     setLanguage(l);
     void glasses.languageChanged();
+    dashLens.host(language());
     dashboard.refresh();
     toast(t("Saved"));
   };

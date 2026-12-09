@@ -315,6 +315,96 @@ async def flash_arm(address, name, build, args):
     return False
 
 
+PROGRESS = {}
+
+
+def bars():
+    parts = []
+    for arm in sorted(PROGRESS):
+        done, total = PROGRESS[arm]
+        k = int(20 * done / total) if total else 20
+        parts.append(f"{arm} [{'█' * k}{'·' * (20 - k)}] {100 * done // max(total, 1):3d}%")
+    sys.stdout.write("\r    " + "   ".join(parts))
+    sys.stdout.flush()
+
+
+async def stage_arm(arm, address, name, build, args):
+    """Sends the build to one arm and marks it for install, without restarting it: (client, ok, sent)."""
+    client = await connect(address)
+    before = await states(client)
+    todo = [b for b in build if args.force or not any(s.hash == b.hash and s.active for s in before)]
+    if not todo:
+        return client, True, False
+    for b in todo:
+        PROGRESS[arm] = (0, len(b.data))
+        async for done in client.upload(b.data, slot=b.index, first_timeout_s=60):
+            PROGRESS[arm] = (done, len(b.data))
+            bars()
+        staged = await states(client)
+        if not any(s.hash == b.hash and not s.active for s in staged):
+            say(f"\n    {RED}{arm}: the image is not in the second slot{OFF}")
+            return client, False, True
+        r = await client.request(ImageStatesWrite(hash=b.hash, confirm=True))
+        marked = await states(client)
+        if error(r) or not any(s.hash == b.hash and (s.pending or s.permanent) for s in marked):
+            say(f"\n    {RED}{arm}: the arm did not mark it for install{OFF}")
+            return client, False, True
+    return client, True, True
+
+
+async def flash_together(arms, order, build, args):
+    """
+    Both arms at once (glyphOS on both): the build goes to each at the same time, both lenses show
+    the update together; only when both have it, marked, do both restart, together. If either
+    fails, neither restarts: nothing changed.
+    """
+    say(f"{BOLD}both arms at once{OFF}: " + ", ".join(arms[a][1] for a in order))
+    t0 = time.monotonic()
+    staged = await asyncio.gather(*(stage_arm(a, arms[a][0], arms[a][1], build, args) for a in order),
+                                  return_exceptions=True)
+    say(f"  {time.monotonic() - t0:.0f} s")
+    clients = [x[0] for x in staged if not isinstance(x, BaseException)]
+    failed = [a for a, x in zip(order, staged) if isinstance(x, BaseException) or not x[1]]
+    for a, x in zip(order, staged):
+        if isinstance(x, BaseException):
+            say(f"    {RED}{a}: {why(x)}{OFF}")
+    if failed:
+        for c in clients:
+            try:
+                await c.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+        say(f"{RED}stopped: {', '.join(failed)} did not take it; neither arm restarts, nothing changed.{OFF}")
+        return False
+    if not any(x[2] for x in staged):
+        say(f"    {GREEN}both already run this build{OFF} (--force to flash it again)")
+        for c in clients:
+            await c.disconnect()
+        return True
+    say(f"    {GREEN}both have it, marked for install{OFF}: restarting both (do not take them out of power now)")
+    for c in clients:
+        try:
+            await c.request(ResetWrite(), timeout_s=5)
+        except Exception:  # noqa: BLE001 - the arm may go before it answers
+            pass
+    for c in clients:
+        try:
+            await c.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
+    if args.no_wait:
+        return True
+    ok = True
+    for a in order:
+        back = await came_back(a)
+        if back:
+            say(f"    {GREEN}{back}: glyphOS is running{OFF}")
+        else:
+            say(f"    {RED}{a} did not come back as glyphOS: scripts/ota.sh list{OFF}")
+            ok = False
+    return ok
+
+
 async def cmd_flash(args):
     path = args.build or newest_build()
     if args.net_core:
@@ -340,6 +430,11 @@ async def cmd_flash(args):
         say("(scripts/ota.sh flash <Even's update zip>); if it does not, only SWD recovers the arm.")
         if input("Go on? Type yes: ").strip() != "yes":
             return 1
+    if len(order) == 2 and all(arms[a][1].startswith("glyphOS") for a in order) and not args.one_by_one:
+        ok = await flash_together(arms, order, build, args)
+        if ok:
+            say(f"{GREEN}done.{OFF} Both arms restart with the new build (the splash says its version).")
+        return 0 if ok else 1
     ok = True
     for arm in order:
         address, name, _ = arms[arm]
@@ -383,6 +478,7 @@ def main():
             s.add_argument("--net-core", action="store_true", help="the network core too (NOT on real glasses)")
             s.add_argument("--yes", action="store_true", help="do not ask before replacing Even's firmware")
             s.add_argument("--no-wait", action="store_true", help="do not wait for the arm to come back")
+            s.add_argument("--one-by-one", action="store_true", help="one arm after the other (as for Even's firmware)")
     args = p.parse_args()
     run = {"list": cmd_list, "flash": cmd_flash, "reset": cmd_reset}[args.cmd]
     try:

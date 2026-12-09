@@ -55,6 +55,10 @@ static void send2(struct gsys *s, uint8_t type, uint8_t value)
 
 static void present(struct gsys *s, struct gx_ctx *c, int64_t now)
 {
+	/* The leader: from a moment just ahead, the follower's too (it gets the news in time). */
+	if (s->port.right && s->port.paired && s->sync_ms) {
+		now += s->sync_ms;
+	}
 	s->showing = c;
 	s->presented_at = now;
 	s->v.at = (uint32_t)now;
@@ -312,10 +316,15 @@ static void draw_placeholder(struct gsys *s, int64_t now)
 	struct gx_dl d;
 	gx_dl_begin(&d, m->list, MENU_LIST_CAP);
 	gx_dl_clear(&d, 0, NULL);
-	const char *name = item_name(s, s->v.tab);
+	/* An app this lens does not know yet (its list comes later, after a restart): no name, not
+	 * whatever item has that number here ("Brightness" showed for an app). */
+	bool known = s->v.tab <= s->apps;
+	const char *name = known ? item_name(s, s->v.tab) : "";
 	bar(s, &d, tr("APP"), NULL);
 	struct gx_move rise = gx_slide(gx_progress(420, 0), GX_EASE_OUT_CUBIC, 0, 14, 0, 0);
-	tile(s, &d, s->v.tab, W / 2, 44, &rise, 15, true);
+	if (known) {
+		tile(s, &d, s->v.tab, W / 2, 44, &rise, 15, true);
+	}
 	gx_dl_text(&d, &m->glyphs, f, name, W / 2 - gx_text_width(f, name) / 2, 122, &rise, 15, NULL);
 	const char *line = tr(s->host ? "OPENING" : "NO PHONE OR COMPUTER CONNECTED");
 	gx_dl_text(&d, &m->glyphs, sm, line, W / 2 - gx_text_width(sm, line) / 2, 160, &rise, 6, NULL);
@@ -550,6 +559,21 @@ static bool app_on_show(const struct gsys *s)
 	return s->v.app_seq > 0 && s->app_count > 0;
 }
 
+/* The follower: the frame kept back goes on show (its root), if there is one. */
+static void apply_root(struct gsys *s)
+{
+	if (s->root_pending && s->app) {
+		s->app->root = s->pending_root;
+		s->root_pending = false;
+	}
+}
+
+/* The follower: the leader shows our newest frame (or a later one): ours may go on show. */
+static bool leader_caught_up(const struct gsys *s)
+{
+	return (uint8_t)(s->v.app_seq - s->app_count) < 128;
+}
+
 static void show_app(struct gsys *s, int64_t now)
 {
 	if (s->v.on && !s->v.switcher && app_on_show(s)) {
@@ -594,6 +618,7 @@ static void begin_app(struct gsys *s, uint8_t tab, int64_t now)
 	bool was_showing = s->showing == s->app;
 	s->app_tab = tab;
 	s->app_count = s->app_shown = 0;
+	s->root_pending = false;
 	if (s->port.right) {
 		s->v.app_seq = 0;
 		s->v.changes++;
@@ -624,6 +649,7 @@ static void hold(struct gsys *s, bool on);
 static void select_tab(struct gsys *s, uint8_t tab, int64_t now)
 {
 	hold(s, false);
+	s->app_holding = false;
 	if (s->port.right && tab > s->apps) { /* the leader knows the apps; the follower shows what it shows */
 		tab = 0;
 	}
@@ -751,52 +777,106 @@ void gsys_assist(struct gsys *s, int64_t now)
 	}
 }
 
-/* The carousel's choice. */
-static void menu_select(struct gsys *s, int64_t now)
+/*
+ * The pages, one after the other: the Dashboard, Status, then each app. The left bar turns them
+ * (tap: the next, double tap: the one before); the right bar is the page's own.
+ */
+static void turn_page(struct gsys *s, int dir, int64_t now)
 {
-	uint8_t n = items(s);
+	int total = SHELL_PAGES + s->apps;
+	int pos = s->v.tab == 0 ? s->v.page : SHELL_PAGES + s->v.tab - 1;
+	int to = ((pos + dir) % total + total) % total;
+	hold(s, false);
 	s->v.switcher = 0;
-	if (s->v.highlight == n - 1) {
-		screen_off(s, now);
-	} else if (s->v.highlight == n - 3) {
+	if (to < SHELL_PAGES) {
+		if (s->v.tab == 0 && s->home && s->showing == s->home) {
+			use_shell(s);
+			if (shell_turn(to, dir)) {
+				present(s, s->home, now);
+			}
+			s->v.page = (uint8_t)shell_page();
+			s->v.highlight = 0;
+			s->v.changes++;
+			return;
+		}
+		s->v.page = (uint8_t)to;
+		s->v.highlight = 0;
+		select_tab(s, 0, now);
+		return;
+	}
+	select_tab(s, (uint8_t)(to - SHELL_PAGES + 1), now);
+}
+
+/* Status's quick settings: brightness, head-up, off (the right bar: tap the next, hold opens). */
+#define STATUS_CHOICES 3
+static void status_open(struct gsys *s, int64_t now)
+{
+	switch (s->v.highlight % STATUS_CHOICES) {
+	case 0:
 		s->v.switcher = SW_BRIGHT;
 		s->v.highlight = s->bright_step;
 		s->v.changes++;
 		draw_bright(s, now);
-	} else if (s->v.highlight == n - 2) {
+		break;
+	case 1:
 		s->v.switcher = SW_CALIBRATE;
 		s->v.highlight = CAL_AHEAD;
 		s->v.changes++;
 		draw_calibrate(s, now);
-	} else {
-		select_tab(s, s->v.highlight, now);
+		break;
+	default:
+		s->v.highlight = 0;
+		screen_off(s, now);
+		break;
+	}
+}
+
+static void status_choose(struct gsys *s, int dir, int64_t now)
+{
+	s->v.highlight = (uint8_t)((s->v.highlight + STATUS_CHOICES + dir) % STATUS_CHOICES);
+	s->v.changes++;
+	use_shell(s);
+	shell_set_choice(s->v.highlight);
+	if (s->home && s->showing == s->home && shell_redraw()) {
+		present(s, s->home, now);
 	}
 }
 
 void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 {
+	gsys_gesture_arm(s, g, false, now);
+}
+
+void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
+{
 	if (g == GESTURE_HOME) {
-		/* The left bar held 3 s: the Dashboard, from anywhere (an app that talks too), unless this
-		 * press already chose an app in the carousel. */
+		/* The left bar held 3 s: the Dashboard, from anywhere. (The right one's: the assistant.) */
 		s->menu_armed = false;
 		if (s->home_block || !s->v.on || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
 			return;
 		}
-		hold(s, false); /* talking (an app's hold): stopped, home wins (the right bar's is the assistant's) */
+		/* Talking (holding the right bar while the assistant listens): no reason to leave. */
+		if (s->holding) {
+			return;
+		}
 		s->v.switcher = 0;
-		s->v.tab = 0xff; /* shown afresh, even if it was the Dashboard under the carousel */
+		s->v.page = 0;
+		s->v.highlight = 0;
+		s->v.tab = 0xff; /* shown afresh */
 		select_tab(s, 0, now);
 		return;
 	}
 	if (g == GESTURE_RELEASE) {
 		s->home_block = false;
 		s->menu_let_go = true;
-		hold(s, false); /* the end of a hold to talk */
-		if (s->menu_armed) {
-			s->menu_armed = false; /* the carousel, held and let go before 3 s: its choice */
-			if (s->v.on && s->v.switcher == SW_MENU) {
-				menu_select(s, now);
-			}
+		if (left) {
+			return;
+		}
+		if (s->holding) {
+			hold(s, false); /* the end of a hold to talk */
+		} else if (s->app_holding) {
+			s->app_holding = false;
+			send2(s, L2_INPUT, (uint8_t)GESTURE_RELEASE); /* an app's hold, let go */
 		}
 		return;
 	}
@@ -815,53 +895,46 @@ void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 		bright_gesture(s, g, now);
 		return;
 	}
-	if (s->v.switcher) {
-		uint8_t n = items(s);
-		s->prev_highlight = s->v.highlight;
-		if (g == GESTURE_TAP) {
-			s->v.highlight = (uint8_t)((s->v.highlight + 1) % n);
-		} else if (g == GESTURE_DOUBLE_TAP) {
-			s->v.highlight = (uint8_t)((s->v.highlight + n - 1) % n);
-		} else if (!s->menu_let_go) {
-			/*
-			 * The press that opened the carousel, reported again (the touch controller can): as
-			 * before, chosen when let go, and held on to 3 s, the Dashboard.
-			 */
-			s->menu_armed = true;
-			return;
-		} else {
-			/* A new hold in the carousel: chosen now (no need to let go); holding on does not go home. */
-			s->home_block = true;
-			menu_select(s, now);
-			return;
+	if (s->v.switcher) { /* the carousel (no more): closed */
+		s->v.switcher = 0;
+		s->v.changes++;
+		show_tab(s, now);
+		return;
+	}
+	if (left) {
+		/* The left bar: the pages. A long press there is the start of a hold home (3 s). */
+		if (g == GESTURE_TAP || g == GESTURE_DOUBLE_TAP) {
+			turn_page(s, g == GESTURE_TAP ? 1 : -1, now);
 		}
-		draw_menu(s, now, false);
-		return;
-	}
-	/* An app that talks (L2_BEGIN's flag): hold to talk, and the carousel on a double tap. */
-	bool talks = s->v.tab != 0 && s->app_tab == s->v.tab && (s->app_flags & 1);
-	if (talks && g == GESTURE_LONG_PRESS) {
-		hold(s, true);
-		return;
-	}
-	if (g == GESTURE_LONG_PRESS || (talks && g == GESTURE_DOUBLE_TAP)) {
-		hold(s, false);
-		s->menu_let_go = false; /* until let go, a long press again is this same press (below) */
-		s->v.switcher = 1;
-		s->v.highlight = s->prev_highlight = s->v.tab;
-		draw_menu(s, now, true);
 		return;
 	}
 	if (s->v.tab == 0) {
-		int dir = g == GESTURE_TAP ? 1 : -1;
-		use_shell(s);
-		if (s->showing == s->home &&
-		    shell_turn((shell_page() + dir + SHELL_PAGES) % SHELL_PAGES, dir)) {
-			present(s, s->home, now);
+		if (s->v.page == 1) { /* Status: its quick settings */
+			if (g == GESTURE_LONG_PRESS) {
+				status_open(s, now);
+			} else {
+				status_choose(s, g == GESTURE_TAP ? 1 : -1, now);
+			}
+			return;
 		}
-		s->v.page = (uint8_t)shell_page();
-		s->v.changes++;
-	} else if (s->port.right) {
+		/* The Dashboard: the right bar turns the pages too (nothing else to do there). */
+		if (g == GESTURE_TAP || g == GESTURE_DOUBLE_TAP) {
+			turn_page(s, g == GESTURE_TAP ? 1 : -1, now);
+		}
+		return;
+	}
+	/* An app: the right bar is all its own. An app that talks: held, the microphone on. */
+	bool talks = s->app_tab == s->v.tab && (s->app_flags & 1);
+	if (g == GESTURE_LONG_PRESS) {
+		if (talks) {
+			hold(s, true);
+		} else if (s->port.right && !s->app_holding) {
+			s->app_holding = true;
+			send2(s, L2_INPUT, (uint8_t)GESTURE_LONG_PRESS);
+		}
+		return;
+	}
+	if (s->port.right) {
 		send2(s, L2_INPUT, (uint8_t)g);
 	}
 }
@@ -914,13 +987,8 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 	}
 	case L2_LANG:
 		/* [language]: glyphOS's own screens in it (lang.h); the firmware keeps it. */
-		if (len >= 2 && m[1] < LANG_COUNT && m[1] != shell_lang) {
-			shell_lang = m[1];
-			if (s->port.set_lang) {
-				s->port.set_lang(s->port.user, m[1]);
-			}
-			s->dash_dirty = true;
-			dash_refresh(s, now);
+		if (len >= 2) {
+			gsys_language(s, m[1], now);
 		}
 		return true;
 	case L2_TIME:
@@ -996,6 +1064,14 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 	if (!s->app) {
 		return false;
 	}
+	/* The follower keeps a new frame's root back until the leader shows that frame (below). */
+	if (!s->port.right && (m[0] & 127) == 27 && len >= 3 && s->app_tab) {
+		apply_root(s); /* an older one still waiting: it goes now, this one waits */
+		s->pending_root = (uint16_t)(m[1] | m[2] << 8);
+		s->root_pending = true;
+		s->pending_at = now;
+		return true;
+	}
 	bool ok = gx_apply(s->app, m, len);
 	if (ok && (m[0] & 127) == 28 && s->app_tab) {
 		s->app_count++;
@@ -1008,16 +1084,16 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 			if (s->port.report) {
 				s->port.report(s->port.user, s->app_tab, s->app_count);
 			}
-			/* The leader shows the app: our newest frame, now (from the leader's moment if it
-			 * already shows this one). */
-			if (s->v.app_seq && s->v.tab == s->app_tab && s->v.on && !s->v.switcher) {
-				bool same = s->app_count == s->v.app_seq;
-				uint32_t leader = s->v.at;
-				show_app(s, now);
-				s->v.at = leader;
-				int64_t at = widen(leader, now);
-				if (same && at <= now) {
-					s->presented_at = at;
+			/* The leader already shows this frame (it did not wait for us): on show now, from the
+			 * leader's moment. Otherwise it waits for the leader's word (gsys_follow). */
+			if (leader_caught_up(s)) {
+				apply_root(s);
+				if (s->v.app_seq && s->v.tab == s->app_tab && s->v.on && !s->v.switcher) {
+					uint32_t leader = s->v.at;
+					show_app(s, now);
+					s->v.at = leader;
+					int64_t at = widen(leader, now);
+					s->presented_at = at > now + 250 ? now : at;
 				}
 			}
 		}
@@ -1042,6 +1118,19 @@ static void dash_refresh(struct gsys *s, int64_t now)
 	if (shell_redraw()) {
 		present(s, s->home, now);
 	}
+}
+
+void gsys_language(struct gsys *s, uint8_t lang, int64_t now)
+{
+	if (lang >= LANG_COUNT || lang == shell_lang) {
+		return;
+	}
+	shell_lang = lang;
+	if (s->port.set_lang) {
+		s->port.set_lang(s->port.user, lang);
+	}
+	s->dash_dirty = true;
+	dash_refresh(s, now);
 }
 
 struct gsys_view gsys_view(const struct gsys *s)
@@ -1092,6 +1181,7 @@ static void follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 	}
 	if (v->tab == 0 && s->home) {
 		use_shell(s);
+		shell_set_choice(v->page == 1 ? v->highlight : 0);
 		if (v->page != s->v.page) {
 			int dir = (v->page - s->v.page + SHELL_PAGES) % SHELL_PAGES == 1 ? 1 : -1;
 			if (shell_turn(v->page, dir)) {
@@ -1113,6 +1203,10 @@ void gsys_follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 	follow(s, v, now);
 	s->v.at = v->at;
 	(void)was_app;
+	if (!s->port.right && s->root_pending && leader_caught_up(s)) {
+		apply_root(s); /* the leader shows the frame we kept back */
+		seq_before = (uint8_t)(v->app_seq - 1);
+	}
 	if (v->on && v->tab && !v->switcher && v->app_seq != seq_before && app_on_show(s)) {
 		present(s, s->app, now); /* the leader shows a new frame of the app: so do we */
 		s->v.at = v->at;
@@ -1121,10 +1215,11 @@ void gsys_follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 	if (v->at == before) {
 		return;
 	}
-	/* The leader's moment, not ours: the same frame on both lenses. */
+	/* The leader's moment, not ours: the same frame on both lenses (a moment just ahead: both
+	 * start it then; late, we catch up). */
 	int64_t at = widen(v->at, now);
-	if (at > now) {
-		at = now;
+	if (at > now + 250) {
+		at = now; /* a moment too far ahead: the clocks disagree, not a wait */
 	}
 	if (s->v.on && s->showing) {
 		s->presented_at = at;
@@ -1167,6 +1262,12 @@ bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 	if (s->port.right && s->app_count != s->app_shown) {
 		leader_try(s, now); /* a frame waiting for the follower: not for ever */
 	}
+	if (!s->port.right && s->root_pending && now - s->pending_at > FOLLOWER_WAIT_MS) {
+		apply_root(s); /* the leader never said: the counts went apart; ours, rather than stuck */
+		if (s->v.on && !s->v.switcher && app_on_show(s)) {
+			present(s, s->app, now);
+		}
+	}
 	/* The right lens refreshes Home (the time, the numbers, the ticker); the left one follows it. */
 	if (s->port.right && s->showing == s->home && s->home && !s->animating) {
 		use_shell(s);
@@ -1187,6 +1288,15 @@ bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 		memset(fb, 0, (size_t)W / 2 * H);
 		s->animating = false;
 		return true;
+	}
+	/*
+	 * Not yet: what is on show changes at its moment, on both lenses at once (the leader chose a
+	 * moment just ahead, the follower waits for the same one). Until then the panel keeps the
+	 * picture it has: the new one never shows on one lens first.
+	 */
+	if (now < s->presented_at && !s->closing) {
+		*moving = true;
+		return false;
 	}
 	if (s->showing == s->home) {
 		use_shell(s);

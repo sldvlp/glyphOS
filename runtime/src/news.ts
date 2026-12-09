@@ -57,3 +57,73 @@ function decode(s: string): string {
 export function sourceOf(url: string): string {
   try { return new URL(url).hostname.replace(/^(www|feeds?|rss|xml\d?)\./, "").split(".")[0].toUpperCase(); } catch { return "RSS"; }
 }
+
+// ── the article itself, and in the user's language ─────────────────────────────
+
+const articles = new Map<string, string[]>();
+
+/** An article's text, as paragraphs: the page fetched, its main text kept (not menus and footers). */
+export async function article(url: string): Promise<string[]> {
+  const kept = articles.get(url);
+  if (kept) return kept;
+  const r = await fetch(url, { headers: UA });
+  if (!r.ok) throw new Error(`article: ${r.status}`);
+  let html = await r.text();
+  html = html.replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|figure)\b[\s\S]*?<\/\1>/gi, " ");
+  const main = /<article\b[\s\S]*?<\/article>/i.exec(html)?.[0] ?? /<main\b[\s\S]*?<\/main>/i.exec(html)?.[0] ?? html;
+  const paras = [...main.matchAll(/<(p|h2|h3|li)\b[^>]*>([\s\S]*?)<\/\1>/gi)]
+    .map(m => decode(m[2]))
+    .filter(t => t.length > 50 && !/cookie|newsletter|abbonati|subscribe|iscriviti|javascript|copyright|©/i.test(t));
+  const out: string[] = [];
+  let total = 0;
+  for (const p of paras) {
+    if (out.includes(p)) continue;
+    out.push(p);
+    total += p.length;
+    if (total > 5000) break;
+  }
+  if (!out.length) throw new Error("article: no text found");
+  articles.set(url, out);
+  return out;
+}
+
+const translations = new Map<string, string>();
+
+/**
+ * Texts in `to` (a language code), by the assistant's model, several at once; each kept. A text
+ * already in `to`, or one the model could not do, stays as it was.
+ */
+export async function translateAll(texts: string[], to: string): Promise<string[]> {
+  const { chat, languageName, missing } = await import("./ai.ts");
+  const { languageOf, notIn } = await import("./jarvis.ts");
+  if (missing("chat")) return texts;
+  const target = to as Parameters<typeof notIn>[1];
+  const key = (t: string) => `${to}|${t}`;
+  const need = texts.filter(t => t.trim() && !translations.has(key(t)) && languageOf(t) !== to);
+  const one = async (t: string) => {
+    const answer = await chat(
+      `You are a translator. Translate the user's text into ${languageName(to)}. Reply with the translation only: no quotes, no notes.`,
+      [{ role: "user", content: t }],
+    ).catch(() => "");
+    const out = answer.replace(/^["“]|["”]$/g, "").trim();
+    if (out && !notIn(out, target)) translations.set(key(t), out);
+  };
+  // The short ones (headlines) a few at a time, numbered; what comes back missing or still in
+  // another language, one by one; the long ones (an article's paragraphs) one by one.
+  const short = need.filter(t => t.length <= 220), long = need.filter(t => t.length > 220);
+  for (let i = 0; i < short.length; i += 5) {
+    const batch = short.slice(i, i + 5);
+    const answer = await chat(
+      `You are a translator. Translate each numbered text into ${languageName(to)}. ` +
+        `Answer with the same numbers, one per line ("1. ..."), the translation only, nothing else.`,
+      [{ role: "user", content: batch.map((t, k) => `${k + 1}. ${t.replace(/\s+/g, " ")}`).join("\n") }],
+    ).catch(() => "");
+    for (const m of answer.matchAll(/^\s*(\d+)[.)]\s*(.+)$/gm)) {
+      const k = Number(m[1]) - 1, out = m[2].trim();
+      if (batch[k] && out && !notIn(out, target) && out !== batch[k]) translations.set(key(batch[k]), out);
+    }
+    for (const t of batch) if (!translations.has(key(t))) await one(t);
+  }
+  for (const t of long) await one(t);
+  return texts.map(t => translations.get(key(t)) ?? t);
+}

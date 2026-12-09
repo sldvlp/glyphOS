@@ -47,6 +47,7 @@ struct shell_state {
 	const struct glyphos_dash *dash; /* the Dashboard's lines (shell_set_dash) */
 	bool sweep_due;  /* Status just came in: its dials sweep at the next redraw */
 	int minute; /* the minute on screen, to redraw when it turns */
+	int choice; /* Status: the quick setting chosen (brightness, head-up, off) */
 	uint32_t list_len;
 };
 /* One per lens: the glasses use one, the simulator (tools/glyphsim) two. */
@@ -187,14 +188,21 @@ static void page_status(struct gx_dl *d, const struct gx_move *m, uint32_t delay
 		}
 		stat(d, tr(names[i]), v[i], x, y, m, VALUE);
 	}
-	/* The phone's last log lines. */
-	gx_dl_fill(d, gx_mx(m, M), gx_my(m, 134), gx_px(W - 2 * M), gx_px(1), 3);
-	label(d, tr("LAST"), M, 140, m, LABEL);
-	for (int i = 1; dash && i < dash->count[DASH_INFO] && i < 3; i++) {
-		char out[DASH_TEXT + 4];
-		gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, dash->line[DASH_INFO][i], W - 2 * M - 50, out, sizeof out), M + 50, 140 + (i - 1) * 17, m,
-			   (uint8_t)(i == 1 ? 11 : 6), NULL);
+	/* The quick settings: brightness, head-up, off. The right bar: tap the next, hold opens it. */
+	gx_dl_fill(d, gx_mx(m, M), gx_my(m, 132), gx_px(W - 2 * M), gx_px(1), 3);
+	static const char *const what[3] = {"Brightness", "Head-up", "Turn off"};
+	int x = M;
+	for (int i = 0; i < 3; i++) {
+		const char *t = tr(what[i]);
+		int w = gx_text_width(SMALL, t) + 28;
+		bool on = i == sh.choice;
+		struct gx_rr pill = {.fill = on ? 15 : 0, .border = on ? 15 : 5, .radius = 13, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, x), gx_my(m, 142), (uint16_t)w, 26, &pill, NULL);
+		gx_dl_text(d, &sh.glyphs, SMALL, t, x + 14, 147, m, on ? 0 : 9, NULL);
+		x += w + 12;
 	}
+	const char *hint = tr("HOLD TO OPEN");
+	label(d, hint, W - M - gx_text_width(SMALL, hint), 148, m, 5);
 }
 
 /* ── the Dashboard ─────────────────────────────────────────────────────── */
@@ -658,7 +666,9 @@ static void place_draw(struct gx_dl *d, char kind, int x, int y, int w, int h, c
 			field(dash->line[DASH_CALENDAR][0], 0, a, sizeof a);
 			field(dash->line[DASH_CALENDAR][0], 1, b, sizeof b);
 			upper(a);
-			snprintf(lab, sizeof lab, "%s  %s", tr("NEXT"), a);
+			/* When ("DOMANI  TUTTO IL GIORNO", "10:30"), cut to the box: no "NEXT" before it. */
+			char cut[DASH_TEXT + 4];
+			snprintf(lab, sizeof lab, "%s", fit(SMALL, a, w - 4, cut, sizeof cut));
 			place_text(d, lab, b, x, y, w, h, m, VALUE, false);
 		} else {
 			place_text(d, tr("NEXT"), tr("Nothing coming up"), x, y, w, h, m, 6, false);
@@ -977,6 +987,11 @@ bool shell_turn(int to, int dir)
 int shell_page(void)
 {
 	return sh.page;
+}
+
+void shell_set_choice(int k)
+{
+	sh.choice = k;
 }
 
 void shell_set_page(int page)

@@ -86,6 +86,8 @@ bool shell_redraw(void); /* the current page, still */
 /* The page on show (0 = Status). shell_set_page() before shell_enter() chooses it. */
 int shell_page(void);
 void shell_set_page(int page);
+/* Status: which quick setting is chosen (0 brightness, 1 head-up, 2 off). */
+void shell_set_choice(int k);
 bool shell_goto(int page);
 /* App tabs after the pages: the page indicator counts them. */
 void shell_set_apps(int apps);

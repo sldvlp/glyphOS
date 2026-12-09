@@ -90,8 +90,22 @@ struct gsys {
 	uint8_t app_tab;                           /* the tab the app context holds (L2_BEGIN), 0 none */
 	uint8_t app_count;                         /* its frames (28) received */
 	uint8_t app_shown;                         /* of them, the one on show */
+	/*
+	 * The follower: the newest frame's root, kept back until the leader says it shows that frame
+	 * (so the left lens never runs ahead of the right one), then put on show at the leader's moment.
+	 */
+	uint16_t pending_root;
+	bool root_pending;
+	bool app_holding; /* an app (one that does not talk) told of a hold, not yet of its release */
+	int64_t pending_at; /* since when (a frame the leader never shows, counts gone apart: not for ever) */
 	uint8_t peer_tab, peer_count;              /* leader: what the follower has */
 	int64_t waiting_since;                     /* leader: a frame waits for the follower since */
+	/*
+	 * Leader: how far ahead a change starts (ms), so that the follower, told over the arms' link,
+	 * starts it at the very same moment: the link's measured time there and back, and a margin
+	 * (firmware/src/lens.c). 0: at once (one lens, the simulator).
+	 */
+	uint16_t sync_ms;
 	uint8_t bright_step;                       /* the brightness screen's step (0 automatic) */
 	uint8_t app_flags;                         /* L2_BEGIN's: bit 0 the app takes the long press (hold to talk) */
 	bool holding;                              /* a hold to talk is on */
@@ -112,11 +126,16 @@ void gsys_init(struct gsys *s, const struct gsys_port *port);
 /* Inputs. Each may change what is shown. */
 void gsys_head(struct gsys *s, bool up, int64_t now);
 void gsys_gesture(struct gsys *s, enum gesture g, int64_t now);
+/* A gesture on one arm's bar: the left one turns the pages (Dashboard, Status, the apps), the
+ * right one is the page's own (an app's taps and holds; Status's quick settings). */
+void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now);
 /* One link v2 message from the host. Returns false if it was refused. */
 bool gsys_host_message(struct gsys *s, const uint8_t *msg, size_t len, int64_t now);
 
 /* The other lens: what it shows, and showing the same. */
 struct gsys_view gsys_view(const struct gsys *s);
+/* glyphOS's own screens in another language (lang.h): kept (port.set_lang), the Dashboard redrawn. */
+void gsys_language(struct gsys *s, uint8_t lang, int64_t now);
 /*
  * The follower shows what `v` says, timed as the leader timed it: v->at is
  * on the follower's own clock (the program converts it), so an animation runs

@@ -2,9 +2,10 @@
 // The assistant. Hold the bar and speak; let go and it answers on the glasses. It can search the
 // web, read a page, add to your notes, your calendar and your reminders, and start the Navigator.
 // Who listens and who answers: the settings (ChatGPT, Claude, DeepSeek, a model at home, the phone's own).
-// Tap: the next page of a long answer. Double tap: the carousel. It can say the answers too (settings).
+// Tap: the next page of a long answer. (The left bar: the other pages.) It can say the answers too (settings).
 import type { App, UI } from "../../runtime/src/api.ts";
 import { chat, missing, transcribe, translate, type Tool, type Turn } from "../../runtime/src/ai.ts";
+import { tr } from "../../runtime/src/lang.ts";
 import { cleanAnswer, command, lang, languageOf, notIn, offTopic, say, systemPrompt, userTurn } from "../../runtime/src/jarvis.ts";
 import { concat, level, whenQuiet } from "../../runtime/src/audio.ts";
 import { config } from "../../runtime/src/config.ts";
@@ -20,7 +21,8 @@ let heard = "";
 let lines: string[] = [];
 let page = 0;
 let doing = "";
-let loudness = 0;
+let loudness = 0; // as the bars were last drawn
+let voice = 0; // as it is now (smoothed)
 let error = "";
 let parts: Int16Array[] = [];
 let history: Turn[] = [];
@@ -62,19 +64,21 @@ let side: string[] = []; // the answer beside a one-day weather card
 const textPages = () => (card?.days.length === 1 && lines.length && !restAfterSide ? 0 : Math.max(card ? 0 : 1, Math.ceil(lines.length / LINES)));
 let restAfterSide = false;
 
+let turn: -1 | 0 | 1 = 0; // the next draw is a new page of the answer: it slides in
 function draw(ui: UI): void {
-  const s = ui.screen();
+  const s = ui.screen(turn);
+  turn = 0;
   if (state === "idle") {
     s.header("Assistant", "");
     s.text("Hold the bar and ask", 320, 70, { center: true, level: 15 });
     s.text(history.length ? "it remembers this conversation" : "search, notes, calendar, the way somewhere", 320, 104, { center: true, level: 6, font: "small" });
-    s.hints(["hold", "talk"], ["double", "carousel"]);
+    s.hints(["hold", "talk"]);
   } else if (state === "listening" || state === "sending") {
     s.header("Listening", "");
     // A wave that follows your voice: thin bars swinging up and down, taller in the middle and
     // as you speak louder (the glasses move them on their own).
     const BARS = 45, cy = 104, gap = 10, x0 = 320 - ((BARS - 1) * gap) / 2;
-    const loud = Math.min(1, 0.12 + loudness * 1.6);
+    const loud = Math.min(1, 0.08 + loudness * 0.95);
     for (let i = 0; i < BARS; i++) {
       const k = Math.abs(i - (BARS - 1) / 2) / ((BARS - 1) / 2); // 0 in the middle, 1 at the ends
       const reach = Math.max(2, Math.round((1 - k * k) * 46 * loud));
@@ -126,13 +130,13 @@ function draw(ui: UI): void {
         dayColumn(s, ui, d, x, 145, 44);
       });
     }
-    s.hints(...([pages > 1 ? ["tap", "more"] : null, ["hold", "ask again"], ["double", "carousel"]].filter(Boolean) as [string, string][]));
+    s.hints(...([pages > 1 ? ["tap", "more"] : null, ["hold", "ask again"]].filter(Boolean) as [string, string][]));
   } else {
     const pages = cardPages + textPages();
     s.header("Assistant", pages > 1 ? `${page + 1} / ${pages}` : "");
     const p = page - cardPages;
     lines.slice(p * LINES, p * LINES + LINES).forEach((l, i) => s.text(l, 40, 50 + i * 30, { level: 15 }));
-    s.hints(...([pages > 1 ? ["tap", "more"] : null, ["hold", "ask again"], ["double", "carousel"]].filter(Boolean) as [string, string][]));
+    s.hints(...([pages > 1 ? ["tap", "more"] : null, ["hold", "ask again"]].filter(Boolean) as [string, string][]));
   }
   ui.show(s);
 }
@@ -238,7 +242,7 @@ async function think(ui: UI, question: string): Promise<void> {
   } catch (e) {
     state = "error";
     error = (e as Error).message;
-    for (const k of assistantLink.heard) k({ question, answer: error, error: true });
+    for (const k of assistantLink.heard) k({ question, answer: tr(error), error: true });
     if (view) draw(view);
   }
 }
@@ -262,6 +266,7 @@ export default {
     if (gesture === "hold") {
       parts = [];
       loudness = 0;
+      voice = 0;
       handsFree = false;
       heldAt = Date.now();
       state = "listening";
@@ -283,6 +288,7 @@ export default {
       });
     } else if (gesture === "tap" && state === "answer") {
       page = (page + 1) % Math.max(1, cardPages + textPages());
+      turn = page ? 1 : -1;
       draw(ui);
     }
   },
@@ -291,9 +297,12 @@ export default {
     heardAt = Date.now();
     parts.push(pcm);
     // The voice bar, but not too often: every frame drawn is Bluetooth the speech also needs.
-    const l = level(pcm);
-    if (state === "listening" && Math.abs(l - loudness) > 0.08 && heardAt - drawnAt > 300) {
-      loudness = l;
+    // How loud, as the ear hears it (decibels): a voice moves the bars, the room's hum hardly.
+    const rms = level(pcm) * 8000;
+    const l = Math.max(0, Math.min(1, (20 * Math.log10(rms + 1) - 42) / 30));
+    voice = Math.max(l, voice * 0.8); // up at once, down gently
+    if (state === "listening" && Math.abs(voice - loudness) > 0.1 && heardAt - drawnAt > 250) {
+      loudness = voice;
       drawnAt = heardAt;
       draw(ui);
     }

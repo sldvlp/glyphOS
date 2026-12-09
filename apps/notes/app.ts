@@ -16,6 +16,8 @@ let reading: Note | null = null;
 let pages: string[][] = [];
 let page = 0;
 let view: UI | null = null;
+let turn: -1 | 0 | 1 = 0; // the next draw is a new page: it slides in (ui.screen)
+const page_ = (ui: UI) => { const t = turn; turn = 0; return ui.screen(t); };
 
 function paginate(ui: UI, n: Note): string[][] {
   const lines = n.body.split(/\n/)
@@ -34,7 +36,7 @@ function open(ui: UI, n: Note): void {
 
 function draw(ui: UI, dir = 0): void {
   if (reading) {
-    const s = ui.screen().header(reading.title.slice(0, 30), pages.length > 1 ? `${page + 1} / ${pages.length}` : reading.tags.map(t => `#${t}`).join(" ").slice(0, 24));
+    const s = page_(ui).header(reading.title.slice(0, 30), pages.length > 1 ? `${page + 1} / ${pages.length}` : reading.tags.map(t => `#${t}`).join(" ").slice(0, 24));
     pages[page].forEach((line, i) => {
       const x = dir ? ui.move(40 + dir * 36, 40, 300, { delay: i * 40, curve: "outCubic" }) : 40;
       s.text(line, x, 48 + i * 30, { level: line.startsWith("- ") ? 12 : 15 });
@@ -45,7 +47,7 @@ function draw(ui: UI, dir = 0): void {
     ui.show(s);
     return;
   }
-  const s = ui.screen().header("Notes", notes.length ? `${sel + 1} / ${notes.length}` : "");
+  const s = page_(ui).header("Notes", notes.length ? `${sel + 1} / ${notes.length}` : "");
   if (!notes.length) {
     s.text("No notes yet", 320, 70, { center: true });
     s.text(platform().kind === "mobile" ? "write them in the app, or ask the assistant" : "~/Documents/glyphOS/notes.md", 320, 104, { center: true, font: "small", level: 7 });
@@ -99,14 +101,15 @@ export default {
   },
   input(gesture, ui) {
     if (reading) {
-      if (gesture === "double" || page + 1 >= pages.length) { reading = null; draw(ui); return; }
+      if (gesture === "double" || page + 1 >= pages.length) { reading = null; turn = -1; draw(ui); return; }
       page++;
-      draw(ui, 1);
+      turn = 1;
+      draw(ui);
       return;
     }
     if (!notes.length) return;
     if (gesture === "tap") { sel = (sel + 1) % notes.length; draw(ui, 1); }
-    else if (gesture === "double") { open(ui, notes[sel]); draw(ui); }
+    else if (gesture === "double") { open(ui, notes[sel]); turn = 1; draw(ui); }
   },
   stop() {
     view = null;

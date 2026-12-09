@@ -222,7 +222,7 @@ static void act(enum gesture g, int from)
 	if (g == GESTURE_HOME && from == MASTER) {
 		gsys_assist(&lenses[MASTER].sys, now_ms()); /* as the glasses: the right bar, the assistant */
 	} else {
-		gsys_gesture(&lenses[MASTER].sys, g, now_ms());
+		gsys_gesture_arm(&lenses[MASTER].sys, g, from == SLAVE, now_ms());
 	}
 	follow();
 }
@@ -558,6 +558,14 @@ static int check_paging(void)
 	return blanks || lit[0] || lit[1] ? 1 : 0;
 }
 
+/* The Assistant on show as an app that talks (its frames' flag), and a hold to talk begun. */
+static void s_hold_in_talking_app(struct gsys *g)
+{
+	static const uint8_t begin[] = {0x06, 1, 1};
+	gsys_host_message(g, begin, sizeof begin, now_ms());
+	gsys_gesture(g, GESTURE_LONG_PRESS, now_ms());
+}
+
 /* --check-home: the 3 s hold, and the carousel choosing when let go. */
 static void press(int ms)
 {
@@ -598,36 +606,54 @@ static int check_home(void)
 	struct gsys *g = &lenses[MASTER].sys, *l = &lenses[SLAVE].sys;
 	int bad = 0;
 #define EXPECT(what, cond) do { bool ok_ = (cond); printf("%s %s\n", ok_ ? "ok  " : "FAIL", what); bad += !ok_; } while (0)
-	press(900);
-	EXPECT("a hold opens the carousel, letting go keeps it", g->v.switcher == 1 && l->v.switcher == 1);
-	press(900);
-	EXPECT("held in the carousel: its choice at once (Home)", g->v.switcher == 0 && g->v.tab == 0);
-	press(900);
-	act(GESTURE_TAP, MASTER);
-	press(900);
-	EXPECT("next item, held: Brightness", g->v.switcher == 3);
-	act(GESTURE_TAP, MASTER); /* leave it */
-	press(900); /* closes the brightness */
-	press(900); /* the carousel again */
-	act(GESTURE_TAP, MASTER);
-	press(3300);
-	EXPECT("held on in the carousel: chosen at once, and no Dashboard after", g->v.switcher == 3);
-	press(900); /* closes the brightness */
-	EXPECT("back on the Dashboard", g->v.switcher == 0 && g->v.tab == 0 && g->v.on);
-	EXPECT("the left lens too", l->v.switcher == 0 && l->v.tab == 0 && l->v.on);
-	/* The touch controller reports the long press twice in one press: still home at 3 s. */
-	act(GESTURE_LONG_PRESS, MASTER);
-	act(GESTURE_LONG_PRESS, MASTER);
-	act(GESTURE_HOME, SLAVE); /* the left bar: the Dashboard */
-	act(GESTURE_RELEASE, MASTER);
-	EXPECT("a long press reported twice, held 3 s: the Dashboard", g->v.switcher == 0 && g->v.tab == 0);
-	/* The right bar held 3 s: the Assistant, listening. */
 	static const uint8_t tabs[] = {0x02, 2, 9, 'A','s','s','i','s','t','a','n','t', 5, 'T','i','m','e','r'};
 	gsys_host_message(g, tabs, sizeof tabs, now_ms());
 	gsys_host_message(l, tabs, sizeof tabs, now_ms());
+	/* The left bar turns the pages: the Dashboard, Status, the apps. */
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("left tap: Status", g->v.tab == 0 && g->v.page == 1);
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("left tap: the first app", g->v.tab == 1);
+	EXPECT("the left lens too", l->v.tab == 1);
+	act(GESTURE_TAP, SLAVE);
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("after the last app: the Dashboard again", g->v.tab == 0 && g->v.page == 0);
+	act(GESTURE_DOUBLE_TAP, SLAVE);
+	EXPECT("left double tap: the one before (the last app)", g->v.tab == 2);
+	/* No carousel: a long press on the right bar is the app's. */
+	press(900);
+	EXPECT("right hold in an app: no carousel, still the app", g->v.tab == 2 && g->v.switcher == 0);
+	/* Status: the quick settings on the right bar. */
+	act(GESTURE_TAP, SLAVE); /* the Dashboard */
+	act(GESTURE_TAP, SLAVE); /* Status */
+	act(GESTURE_TAP, MASTER);
+	EXPECT("Status, right tap: the next quick setting (head-up)", g->v.page == 1 && g->v.highlight == 1);
+	act(GESTURE_DOUBLE_TAP, MASTER);
+	EXPECT("right double tap: the one before (brightness)", g->v.highlight == 0);
+	act(GESTURE_LONG_PRESS, MASTER);
+	EXPECT("right hold: brightness opens", g->v.switcher == 3);
+	EXPECT("on the left lens too", l->v.switcher == 3);
+	act(GESTURE_RELEASE, MASTER);
+	act(GESTURE_LONG_PRESS, MASTER); /* closes it */
+	act(GESTURE_RELEASE, MASTER);
+	EXPECT("closed: Status again", g->v.switcher == 0 && g->v.tab == 0 && g->v.page == 1);
+	/* The left bar held 3 s, from an app: the Dashboard. */
+	act(GESTURE_TAP, SLAVE);
+	act(GESTURE_LONG_PRESS, SLAVE);
+	act(GESTURE_HOME, SLAVE);
+	act(GESTURE_RELEASE, SLAVE);
+	EXPECT("left held 3 s in an app: the Dashboard", g->v.tab == 0 && g->v.page == 0);
+	/* The right bar held 3 s: the Assistant, listening. */
 	press(3300);
 	EXPECT("right bar held 3 s: the Assistant", g->v.tab == 1 && g->v.switcher == 0);
 	act(GESTURE_TAP, MASTER);
+	/* In the Assistant, held to talk for long: it keeps listening, it does not go home. */
+	s_hold_in_talking_app(g);
+	EXPECT("held in the Assistant: listening", g->holding);
+	act(GESTURE_HOME, SLAVE);
+	act(GESTURE_HOME, MASTER);
+	EXPECT("held to talk for long: still the Assistant", g->v.tab == 1);
+	act(GESTURE_RELEASE, MASTER);
 	return bad ? 1 : 0;
 }
 
