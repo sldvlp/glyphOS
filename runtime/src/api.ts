@@ -3,8 +3,8 @@
  * The glyphOS app API: what an app is, and what it can do.
  *
  * An app is a folder under apps/ with an `app.ts` whose default export is an
- * `App`. On the glasses it is a page after the Dashboard and Status: the left
- * bar turns the pages, the right bar is the app's (tap, double tap, hold). It runs here, on the computer (later on the phone too); the glasses
+ * `App`. On the glasses it has a page after the Dashboard and Status (held, it opens the app);
+ * open, both bars are the app's (tap, double tap, hold). It runs here, on the computer (later on the phone too); the glasses
  * only show what it draws and send back the taps made while it is on show.
  *
  *   import type { App } from "../../runtime/src/api.ts";
@@ -17,10 +17,10 @@
 import type { CfwSession, DisplayList, Expr } from "@gabrielevierti/glyph/cfw";
 
 /**
- * What the wearer does on the right bar while the app is on show: a tap, a double tap, a hold
- * ("hold" when the finger has stayed, "release" when it lets go). In an app that talks
- * (`talks: true`) the hold turns the microphone on too. Held 3 s, the right bar opens the
- * assistant (the left one: the Dashboard).
+ * What the wearer does on either bar while the app is on show: a tap or a double tap. The long
+ * press is never the app's: the right bar held is Juno, glyphOS's assistant, listening over the
+ * app; the left bar held goes back to the app's page. ("hold" and "release" stay in the type for
+ * old apps; the glasses no longer send them.)
  */
 export type Gesture = "tap" | "double" | "hold" | "release";
 export type Curve = "linear" | "smoothstep" | "inQuad" | "outQuad" | "inOutQuad" | "inCubic" | "outCubic" | "inOutCubic";
@@ -117,8 +117,8 @@ export interface App {
   stop?(): void;
   /** It needs a computer (it runs programs or reads the Mac): not in the phone app. */
   desktop?: boolean;
-  /** Hold to talk: the long press is the app's, and the microphone's sound comes to `audio`. */
+  /** It listens (Translate, Transcribe): the microphone turned off when it goes (on with ui.listen). */
   talks?: boolean;
-  /** The glasses' microphone: 16 kHz mono, 20 ms at a time, while it is on (hold, or ui.listen). */
+  /** The glasses' microphone: 16 kHz mono, 20 ms at a time, while it is on (ui.listen). */
   audio?(pcm: Int16Array, ui: UI): void;
 }

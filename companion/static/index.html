@@ -144,10 +144,10 @@
         </div>
       </section>
 
-      <section data-panel="Assistant">
+      <section data-panel="Juno">
         <div class="card">
-          <h2>Ask</h2>
-          <p class="dim">Hold the right touch bar 2 seconds, anywhere, and speak. Or write here: the answer comes on the glasses and here.</p>
+          <h2>Juno</h2>
+          <p class="dim">Hold the right touch bar, anywhere, and speak: Juno answers over what is on the lenses. Or write here: the answer comes here, and on the glasses.</p>
           <div class="chat" id="chat"></div>
           <p class="dim build" id="ask-build"></p>
           <form class="row ask" id="ask-form"><input id="ask-text" placeholder="Ask anything…" autocomplete="off" enterkeyhint="send"><button class="primary" id="ask-go">Send</button></form>
@@ -160,6 +160,12 @@
           <div class="search">
             <input id="nav-to" placeholder="A place, an address..." autocomplete="off" autocorrect="off" spellcheck="false">
             <ul id="nav-suggest" class="suggest" hidden></ul>
+          </div>
+          <div class="favs" id="nav-favs"></div>
+          <div class="nav-save" id="nav-save" hidden>
+            <p class="dim">Save as: <b id="nav-save-what"></b></p>
+            <div class="seg"><button data-name="Home">Home</button><button data-name="Work">Work</button><button data-name="Gym">Gym</button></div>
+            <form class="row" id="nav-save-form"><input id="nav-save-name" placeholder="Another name…" autocomplete="off"><button class="primary">Save</button></form>
           </div>
           <div class="seg modes"><button data-mode="car" class="sel">Car</button><button data-mode="bike">Bike</button><button data-mode="foot">Walk</button></div>
           <div class="map" id="nav-map"></div>

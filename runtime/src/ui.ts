@@ -85,7 +85,17 @@ export function wrap(text: string, width: number, font: Font = "text"): string[]
   return lines;
 }
 
-const RISE_MS = 420;
+const RISE_MS = 300;
+/** Characters stay on the glasses from screen to screen, up to this much of their cache (64 KB). */
+const CHAR_BUDGET = 28 * 1024;
+const rendered = new Map<string, { levels: Uint8Array; width: number; height: number }>();
+/** A character's picture, made once. */
+function charImage(font: Font, ch: string) {
+  const key = `${font}:${ch}`;
+  let r = rendered.get(key);
+  if (!r) { r = render(ch, font); rendered.set(key, r); }
+  return r;
+}
 const add = (a: Coord, b: Coord): Coord =>
   typeof a === "number" && typeof b === "number" ? a + b : typeof a === "number" ? (b as any).add(a) : (a as any).add(b);
 
@@ -95,6 +105,10 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
   // Images the screen on show uses; the rest are evicted, so the glasses' cache never fills.
   let shown = new Set<string>();
   let goingOut = new Set<string>();
+  // The characters the glasses hold, newest use last, and what they take: a page change sends
+  // only the letters it has not drawn before (they were evicted and sent again at every page).
+  const chars = new Map<string, number>();
+  let charBytes = 0;
   let first = true;
   // What the screen on show drew (not its fixed top bar and hints): a page change slides it out.
   type Op = { kind: "text" | "box" | "line"; args: any[] };
@@ -111,7 +125,7 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
       const ops: Op[] = [];
       // A new page (slide 1: the next, -1: the one before): the page on show slides out one way as
       // this one slides in from the other, as the glasses' own pages do (Dashboard, Status).
-      const SLIDE = 420;
+      const SLIDE = 300;
       const glide = (from: number, to: number) => E.progress(SLIDE, 0).curve("inOutCubic" as any).lerp(from, to).toInt();
       let X: (x: Coord) => Coord = x => x;
       const keys = new Set<string>();
@@ -139,7 +153,7 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
           // so new text costs a few bytes of list, not a new image (a timer, a new slide).
           let dx = shift;
           for (const ch of text) {
-            if (ch !== " ") list.image(image(`char:${font}:${ch}`, render(ch, font)), add(x, dx), at.y, style, opts);
+            if (ch !== " ") list.image(image(`char:${font}:${ch}`, charImage(font, ch)), add(x, dx), at.y, style, opts);
             dx += measure(ch, font) + fonts[font].spacing;
           }
           return scr;
@@ -196,9 +210,29 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
       session.present(screen.list);
       onShow = opsOf.get(screen) ?? [];
       const now = used.get(screen) ?? new Set<string>();
+      for (const key of now) {
+        if (!key.startsWith("char:")) continue;
+        const size = chars.get(key);
+        if (size === undefined) {
+          const r = rendered.get(key.slice(5))!;
+          const b = 16 + (((r.width + 1) >> 1) * r.height + 15 & -16);
+          chars.set(key, b);
+          charBytes += b;
+        } else { chars.delete(key); chars.set(key, size); } // used again: the newest
+      }
       // Forgotten one screen later: the left lens keeps the screen before on show until the right
       // one shows this one (the two start it at the same moment), and it still needs its images.
-      for (const key of goingOut) if (!now.has(key)) session.evict(key);
+      // Characters stay, unless they fill the cache: then the ones unused longest go.
+      for (const key of goingOut) if (!now.has(key) && !key.startsWith("char:")) session.evict(key);
+      if (charBytes > CHAR_BUDGET) {
+        for (const [key, b] of chars) {
+          if (charBytes <= CHAR_BUDGET * 0.75) break;
+          if (now.has(key) || shown.has(key)) continue;
+          session.evict(key);
+          chars.delete(key);
+          charBytes -= b;
+        }
+      }
       goingOut = new Set([...shown].filter(k => !now.has(k)));
       shown = now;
     },

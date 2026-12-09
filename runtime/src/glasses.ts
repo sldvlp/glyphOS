@@ -11,6 +11,7 @@ import { timer } from "./timer.ts";
 import { Session } from "./session.ts";
 import { makeUI } from "./ui.ts";
 import { AdpcmDecoder } from "./audio.ts";
+import { juno } from "./juno.ts";
 
 const GESTURES: Record<number, Gesture> = { 1: "tap", 2: "double", 3: "hold", 4: "release" };
 type Timers = Set<ReturnType<typeof setInterval>>;
@@ -43,6 +44,7 @@ export class Glasses {
     this.name = name;
     this.link = link;
     this.loader = loader;
+    juno.attach(this);
     // The timer: its countdown small at the top of every screen (the glasses count it themselves).
     // Rung: it blinks there, the screen comes on, and the Dashboard says so.
     // Rung: the Timer comes on show, the whole screen saying so, until a tap stops it; then back
@@ -79,7 +81,8 @@ export class Glasses {
 
   /** (Re)loads the apps: on a computer a fresh module instance for these glasses (node-apps.ts). */
   async load(): Promise<string[]> {
-    this.apps = await this.loader(this.name);
+    // Juno is not a tab: it is over everything (the right bar held, anywhere).
+    this.apps = (await this.loader(this.name)).filter(a => a.app.name !== "Assistant");
     return this.apps.map(a => a.app.name);
   }
 
@@ -181,6 +184,7 @@ export class Glasses {
         await this.start(msg[1]);
         break;
       case L2.INPUT: {
+        if (msg[1] >= 6 && msg[1] <= 9) { juno.input(msg[1], this); break; }
         const g = GESTURES[msg[1]];
         const r = this.running;
         if (g && r?.app.input) {
@@ -191,6 +195,7 @@ export class Glasses {
       case L2.AUDIO: {
         const r = this.running;
         const pcm = this.adpcm.decode(msg);
+        if (pcm && juno.audio(pcm)) break; // Juno listening: its, not the app's
         if (pcm && r?.app.audio) {
           try { r.app.audio(pcm, r.ui); } catch (e) { console.error(e); }
         }

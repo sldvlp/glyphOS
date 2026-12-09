@@ -13,7 +13,9 @@ WORK=${WORK:-$HERE/work}
 P=auto; [ "${1:-}" = pristine ] && P=always
 VERSION=$(sed -n 's/.*GLYPHOS_VERSION "\(.*\)".*/\1/p' "$HERE/shell/version.h")
 cd "$(dirname "$ZEPHYR_BASE")"
-west build -p "$P" -b nrf5340dk_nrf5340_cpuapp -d "$WORK/build" "$HERE/firmware"
+# The image says its version too (MCUboot's header): the lenses show it while it is coming in.
+west build -p "$P" -b nrf5340dk_nrf5340_cpuapp -d "$WORK/build" "$HERE/firmware" -- \
+  -DCONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION="\"$VERSION+0\""
 mkdir -p "$HERE/out"
 cp "$WORK/build/zephyr/dfu_application.zip" "$HERE/out/glyphos-${VERSION}_dfu_application.zip"
 ls -la "$HERE/out/glyphos-${VERSION}_dfu_application.zip"

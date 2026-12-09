@@ -37,14 +37,15 @@ export function missing(kind: "chat" | "speech"): string | null {
 
 // ── speech ───────────────────────────────────────────────────────────────────
 
-export interface Transcript { text: string; language?: string }
+/** error: why nothing was heard, when the recognizer failed (not when nothing was said). */
+export interface Transcript { text: string; language?: string; error?: string }
 
 export async function transcribe(pcm: Int16Array, language?: string): Promise<Transcript> {
   const s = ai().speech;
   if (s.provider === "device") {
     const lang = language ?? s.language ?? "auto";
     const r = await platform().deviceTranscribe!(wav(pcm), lang);
-    return { text: r.text.trim(), language: r.language || (lang === "auto" ? undefined : lang.slice(0, 2)) };
+    return { text: r.text.trim(), language: r.language || (lang === "auto" ? undefined : lang.slice(0, 2)), error: r.error };
   }
   const base = s.provider === "local" ? s.url!.replace(/\/$/, "") : "https://api.openai.com/v1";
   const model = s.model || (s.provider === "local" ? "Systran/faster-whisper-small" : "gpt-transcribe");

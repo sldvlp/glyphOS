@@ -1,70 +1,89 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Stocks: your watchlist (set in the phone app, Stocks), price and change today.
-//   List: tap the next one, double tap its last five days drawn.
-//   Chart: tap the next one, double tap back to the list.
+// Stocks: your watchlist (set in the phone app, Stocks, or by Juno: "aggiungi Apple alla borsa").
+//   Tap: the next stock. Double tap: its next page: the list, its last five days drawn, the company.
 // The Dashboard's Stocks widget shows some of these (its panel picks which), the Chart widget one.
+// Quick: the last prices are drawn at once (the Dashboard fetched them), then kept fresh; a screen is
+// drawn again only when what it shows changed.
 import type { App, UI } from "../../runtime/src/api.ts";
 import { config } from "../../runtime/src/config.ts";
-import { money, pct, quote, shortName, type Quote } from "../../runtime/src/stocks.ts";
+import { uiLang } from "../../runtime/src/lang.ts";
+import { about, type About } from "../../runtime/src/company.ts";
+import { amount, lastQuote, money, pct, price, quote, shortName, type Quote } from "../../runtime/src/stocks.ts";
+import { takeIntent } from "../../runtime/src/intent.ts";
 
 const ROWS = 3;
-let quotes = new Map<string, Quote | string>(); // a quote, or why there is none
+type View = "list" | "chart" | "info";
+const quotes = new Map<string, Quote | string>(); // a quote, or why there is none
+const abouts = new Map<string, About | "loading" | "none">();
 let sel = 0;
-let chart = false;
+let page: View = "list";
 let view: UI | null = null;
 let turn: -1 | 0 | 1 = 0; // the next draw is a new page: it slides in (ui.screen)
 const page_ = (ui: UI) => { const t = turn; turn = 0; return ui.screen(t); };
 
 const list = () => config().stocks;
+const NEXT: Record<View, View> = { list: "chart", chart: "info", info: "list" };
+const HINT: Record<View, string> = { list: "chart", chart: "company", info: "list" };
 
 let shownKey = "";
+/** What the screen on show depends on: drawn again only when it changed. */
+function keyOf(): string {
+  const syms = list();
+  const q = quotes.get(syms[sel]);
+  const one = (s: string) => { const v = quotes.get(s); return typeof v === "object" ? `${price(v.price)}${v.change.toFixed(1)}` : String(v); };
+  if (page === "list") return `${page}${sel}|${syms.map(one).join("|")}`;
+  const a = abouts.get(syms[sel]);
+  return `${page}${sel}|${one(syms[sel])}|${typeof q === "object" ? q.points.length : 0}|${typeof a === "object" ? a.summary?.length ?? 0 : a}`;
+}
+
 async function refresh(): Promise<void> {
   await Promise.all(list().map(async s => {
     try { quotes.set(s, await quote(s)); } catch (e) { if (!quotes.has(s)) quotes.set(s, (e as Error).message); }
   }));
-  // Drawn again only when a price changed (a new screen each minute made the list jump).
-  const key = list().map(s => { const q = quotes.get(s); return typeof q === "object" ? `${q.price.toFixed(2)}${q.change.toFixed(1)}` : String(q); }).join("|");
-  if (view && key !== shownKey) { shownKey = key; draw(view); }
+  redraw();
+}
+
+function redraw(): void {
+  if (view && keyOf() !== shownKey) draw(view);
+}
+
+/** The company's page needs who it is: fetched once, when first shown. */
+function wantAbout(sym: string): void {
+  if (abouts.has(sym)) return;
+  abouts.set(sym, "loading");
+  const q = quotes.get(sym);
+  about(sym, uiLang(), typeof q === "object" ? q.longName : undefined)
+    .then(a => { abouts.set(sym, a); redraw(); })
+    .catch(() => { abouts.set(sym, "none"); redraw(); });
 }
 
 function draw(ui: UI, dir = 0): void {
   const syms = list();
   sel = Math.min(sel, Math.max(0, syms.length - 1));
+  shownKey = keyOf();
   if (!syms.length) {
     ui.show(ui.screen().header("Stocks", "").text("No stocks yet", 320, 70, { center: true })
-      .text("add them in the phone app: Stocks", 320, 104, { center: true, font: "small", level: 7 }));
+      .text("add them in the phone app, or ask Juno", 320, 104, { center: true, font: "small", level: 7 }));
     return;
   }
-  const q = quotes.get(syms[sel]);
-  if (chart && q && typeof q !== "string") {
-    const s = page_(ui).header(q.name, `${sel + 1} / ${syms.length}`);
-    const num = money(q).replace(/[^\d.]/g, "");
-    s.text(num, 40, 46, { font: "digits", level: 15 });
-    s.text(q.currency === "USD" ? "USD" : q.currency, 48 + ui.measure(num, "digits"), 70, { font: "small", level: 9 });
-    s.text(`${pct(q.change)} TODAY`, 600, 52, { font: "small", right: true, level: q.change >= 0 ? 15 : 9 });
-    const pts = q.points.slice(-60);
-    if (pts.length > 1) {
-      const lo = Math.min(...pts), hi = Math.max(...pts);
-      const x0 = 40, w = 560, y0 = 100, h = 70;
-      const y = (v: number) => Math.round(y0 + h - (hi > lo ? ((v - lo) / (hi - lo)) * h : h / 2));
-      s.box(x0, y0 + h + 2, w, 1, { fill: 3 });
-      for (let i = 1; i < pts.length; i++) {
-        const xa = Math.round(x0 + ((i - 1) / (pts.length - 1)) * w), xb = Math.round(x0 + (i / (pts.length - 1)) * w);
-        s.line(xa, y(pts[i - 1]), xb, y(pts[i]), 15);
-      }
-      s.text("5 DAYS", 600, 72, { font: "small", right: true, level: 5 });
-    }
-    s.hints(["tap", "next"], ["double", "back"]);
+  const sym = syms[sel];
+  const q = quotes.get(sym);
+  if (page !== "list" && q && typeof q !== "string") {
+    const s = page_(ui).header(page === "info" ? shortName(sym) : q.name, `${sel + 1} / ${syms.length}`);
+    if (page === "chart") chart(s, ui, q);
+    else info(s, ui, q, sym);
+    s.hints(["tap", "next"], ["double", HINT[page]]);
     ui.show(s);
     return;
   }
+  if (page !== "list") page = "list"; // no prices yet for it: the list
   const s = page_(ui).header("Stocks", `${sel + 1} / ${syms.length}`);
   const first = Math.max(0, Math.min(sel - 1, syms.length - ROWS));
-  s.hints(["tap", "next"], ["double", "chart"]);
+  s.hints(["tap", "next"], ["double", HINT.list]);
   syms.slice(first, first + ROWS).forEach((sym, i) => {
     const k = first + i, y = 48 + i * 40, on = k === sel;
     const v = quotes.get(sym);
-    if (on) s.box(30, ui.move(y - 3 + dir * 10, y - 3, 200, { curve: "outCubic" }), 580, 32, { fill: 2, border: 12, radius: 8 });
+    if (on) s.box(30, dir ? ui.move(y - 3 + dir * 10, y - 3, 140, { curve: "outCubic" }) : y - 3, 580, 32, { fill: 2, border: 12, radius: 8 });
     s.text(shortName(sym), 44, y, { level: on ? 15 : 9 });
     if (!v) s.text("...", 596, y, { right: true, level: 6 });
     else if (typeof v === "string") s.text("NO DATA", 596, y + 4, { font: "small", right: true, level: 6 });
@@ -76,20 +95,82 @@ function draw(ui: UI, dir = 0): void {
   ui.show(s);
 }
 
+/** Its price, big, and the last five days as a line. */
+function chart(s: ReturnType<UI["screen"]>, ui: UI, q: Quote): void {
+  const num = money(q).replace(/[^\d.]/g, "");
+  s.text(num, 40, 46, { font: "digits", level: 15 });
+  s.text(q.currency, 48 + ui.measure(num, "digits"), 70, { font: "small", level: 9 });
+  s.text(`${pct(q.change)} TODAY`, 600, 52, { font: "small", right: true, level: q.change >= 0 ? 15 : 9 });
+  // At most 48 points: the shape is the same, the list a third of the size.
+  const all = q.points;
+  const step = Math.max(1, Math.ceil(all.length / 48));
+  const pts = all.filter((_, i) => i % step === 0 || i === all.length - 1);
+  if (pts.length > 1) {
+    const lo = Math.min(...pts), hi = Math.max(...pts);
+    const x0 = 40, w = 560, y0 = 100, h = 70;
+    const y = (v: number) => Math.round(y0 + h - (hi > lo ? ((v - lo) / (hi - lo)) * h : h / 2));
+    s.box(x0, y0 + h + 2, w, 1, { fill: 3 });
+    for (let i = 1; i < pts.length; i++) {
+      const xa = Math.round(x0 + ((i - 1) / (pts.length - 1)) * w), xb = Math.round(x0 + (i / (pts.length - 1)) * w);
+      s.line(xa, y(pts[i - 1]), xb, y(pts[i]), 15);
+    }
+    s.text("5 DAYS", 600, 72, { font: "small", right: true, level: 5 });
+  }
+}
+
+/** The company: its name, the day's and the year's range, the volume, its sector, who it is. */
+function info(s: ReturnType<UI["screen"]>, ui: UI, q: Quote, sym: string): void {
+  wantAbout(sym);
+  const a = abouts.get(sym);
+  const name = (typeof a === "object" ? a.name : q.longName) ?? q.name;
+  const right = `${money(q)}  ${pct(q.change)}`;
+  const room = 560 - ui.measure(right) - 20;
+  let shown = name;
+  while (shown.length > 3 && ui.measure(shown) > room) shown = shown.slice(0, -1);
+  s.text(shown === name ? name : `${shown.trimEnd()}...`, 40, 42, { level: 15 });
+  s.text(right, 600, 42, { right: true, level: q.change >= 0 ? 15 : 10 });
+  const facts: string[] = [];
+  if (q.dayLow != null && q.dayHigh != null) facts.push(`DAY ${price(q.dayLow)}-${price(q.dayHigh)}`);
+  if (q.yearLow != null && q.yearHigh != null) facts.push(`52W ${price(q.yearLow)}-${price(q.yearHigh)}`);
+  if (q.volume) facts.push(`VOL ${amount(q.volume)}`);
+  s.text(facts.join("   "), 40, 74, { font: "small", level: 9 });
+  const where = [typeof a === "object" ? a.industry ?? a.sector : undefined, q.exchange].filter(Boolean).join("  ·  ");
+  if (where) s.text(where.toUpperCase(), 40, 96, { font: "small", level: 6 });
+  if (a === "loading" || a === undefined) s.text("...", 40, 118, { level: 6 });
+  else if (typeof a === "object" && a.summary) {
+    ui.wrap(a.summary, 560).slice(0, 2).forEach((l, i) => s.text(l, 40, 118 + i * 27, { level: 12 }));
+  }
+}
+
 export default {
   name: "Stocks",
   async start(ui) {
     view = ui;
-    chart = false;
+    page = "list";
+    // Juno: "mostrami Apple" opens it on that stock, on its company page.
+    const want = takeIntent("Stocks");
+    if (typeof want?.symbol === "string") {
+      const k = list().indexOf(want.symbol);
+      if (k >= 0) { sel = k; page = want.view === "chart" ? "chart" : "info"; }
+    }
+    // The prices already fetched (the Dashboard's widget, the last time): on show at once.
+    await Promise.all(list().map(async s => { if (!quotes.has(s)) { const q = await lastQuote(s); if (q) quotes.set(s, q); } }));
     draw(ui);
-    await refresh();
+    void refresh();
     ui.every(60_000, () => void refresh());
   },
   input(gesture, ui) {
     const n = list().length;
     if (!n) return;
-    if (gesture === "tap") { sel = (sel + 1) % n; if (chart) turn = 1; draw(ui, chart ? 0 : 1); }
-    else if (gesture === "double") { chart = !chart; turn = chart ? 1 : -1; draw(ui); }
+    if (gesture === "tap") {
+      sel = (sel + 1) % n;
+      if (page !== "list") turn = 1;
+      draw(ui, page === "list" ? 1 : 0);
+    } else if (gesture === "double") {
+      page = NEXT[page];
+      turn = page === "list" ? -1 : 1;
+      draw(ui);
+    }
   },
   stop() {
     view = null;

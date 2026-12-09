@@ -9,6 +9,29 @@ export interface Feed { url: string; source: string }
 export interface Headline { title: string; link: string; summary: string; date?: Date }
 
 /** The News app's feeds (the widget's own one too, if it is not among them). */
+/** Feeds known by name: the phone's News page offers them, Juno finds them ("aggiungi il Post alle notizie"). */
+export const KNOWN_FEEDS: [string, string, string][] = [
+  ["ANSA", "https://www.ansa.it/sito/ansait_rss.xml", "ANSA (Italia)"],
+  ["Il Post", "https://www.ilpost.it/feed/", "Il Post"],
+  ["Corriere", "https://xml2.corriereobjects.it/rss/homepage.xml", "Corriere della Sera"],
+  ["Repubblica", "https://www.repubblica.it/rss/homepage/rss2.0.xml", "la Repubblica"],
+  ["Sole 24 Ore", "https://www.ilsole24ore.com/rss/italia.xml", "Il Sole 24 Ore"],
+  ["BBC", "https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World"],
+  ["Guardian", "https://www.theguardian.com/world/rss", "The Guardian"],
+  ["Verge", "https://www.theverge.com/rss/index.xml", "The Verge"],
+  ["Ars", "https://feeds.arstechnica.com/arstechnica/index", "Ars Technica"],
+  ["HN", "https://hnrss.org/frontpage", "Hacker News"],
+];
+
+/** A topic as a feed: Google News' search, in the user's language ("Formula 1", "Milano"). */
+export function topicFeed(topic: string, lang = "it"): Feed {
+  const region = ({ it: "IT", en: "US", es: "ES", fr: "FR", de: "DE", pt: "PT" } as Record<string, string>)[lang] ?? "US";
+  return {
+    url: `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&hl=${lang}&gl=${region}&ceid=${region}:${lang}`,
+    source: topic[0].toUpperCase() + topic.slice(1),
+  };
+}
+
 export function newsFeeds(): Feed[] {
   const c = config();
   const list = [...(c.newsFeeds ?? [])];

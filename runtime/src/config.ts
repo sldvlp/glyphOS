@@ -38,6 +38,8 @@ export interface Config {
   newsFeeds?: { url: string; source: string }[];
   /** The Stocks widget's symbols (some of the Stocks app's `stocks`); unset: all of them. */
   stocksShown?: string[];
+  /** Saved places (the Navigator's favourites): "Casa", "Lavoro", "Palestra"... and where they are. */
+  places?: { name: string; detail?: string; at: [number, number] }[];
   /**
    * The Dashboard's right side (two places) and its bottom strip, as the phone sets them:
    * places: calendar | notifications | weather | stocks | chart | news | none;
@@ -96,6 +98,7 @@ export const DEFAULT_CONFIG: Required<Config> = {
   news: { url: "https://www.ansa.it/sito/ansait_rss.xml", source: "ANSA" },
   newsFeeds: [],
   stocksShown: [],
+  places: [],
   weather: { place: "Milano", latitude: 45.4642, longitude: 9.19 },
   dashboard: {
     strip: "ticker", chart: "",
@@ -127,4 +130,24 @@ export function setConfig(c: Config): void {
   // `ai` as a whole from the settings would lose what they never set (the language the user speaks:
   // without it the recognizer guessed, and English won).
   current = { ...DEFAULT_CONFIG, ...c, ai: { ...DEFAULT_CONFIG.ai, ...(c.ai ?? {}) } };
+}
+
+// ── changed from inside (Juno: "add Apple to the stocks", "the news from ANSA") ──────────────
+
+let saver: ((c: Required<Config>) => Promise<void>) | null = null;
+const listeners = new Set<() => void>();
+/** Where the settings are kept (the phone app's storage, config.json): set by the platform. */
+export function setConfigSaver(save: (c: Required<Config>) => Promise<void>): void {
+  saver = save;
+}
+/** Told whenever the settings change from inside (the phone's pages, the Dashboard redraw). */
+export function onConfig(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+/** The settings, changed and kept: what Juno changes, the phone shows and the Dashboard draws. */
+export async function updateConfig(patch: Config): Promise<void> {
+  setConfig({ ...current, ...patch });
+  await saver?.(current).catch(e => console.error(e));
+  for (const f of listeners) { try { f(); } catch (e) { console.error(e); } }
 }

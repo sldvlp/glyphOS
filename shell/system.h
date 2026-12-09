@@ -97,6 +97,7 @@ struct gsys {
 	uint16_t pending_root;
 	bool root_pending;
 	bool app_holding; /* an app (one that does not talk) told of a hold, not yet of its release */
+	bool hold_left;   /* the hold (talking, or an app's) is on the left bar */
 	int64_t pending_at; /* since when (a frame the leader never shows, counts gone apart: not for ever) */
 	uint8_t peer_tab, peer_count;              /* leader: what the follower has */
 	int64_t waiting_since;                     /* leader: a frame waits for the follower since */
@@ -119,6 +120,16 @@ struct gsys {
 	bool menu_armed;                           /* carousel: held, selects when let go (unless held to home) */
 	bool host;                                 /* a host said hello */
 	struct glyphos_dash dash;                  /* the Dashboard's lines, from the host */
+	/* Juno, the assistant, over whatever is on show (L2_JUNO): its panel, drawn by gsys_overlay. */
+	uint8_t juno;                              /* 0 none, 1 listening, 2 thinking, 3 answer, 4 error */
+	uint8_t juno_level;                        /* the voice, listening (0-255) */
+	uint8_t juno_page, juno_pages;
+	uint8_t juno_n;                            /* lines */
+	char juno_lines[3][64];
+	int juno_h;                                /* the panel's height as last drawn, 0 none */
+	int juno_drawn;                            /* the moment last drawn (its animation's step) */
+	bool juno_dirty;
+	bool juno_hold;                            /* the right bar held: Juno listening */
 };
 
 void gsys_init(struct gsys *s, const struct gsys_port *port);
@@ -136,6 +147,8 @@ bool gsys_host_message(struct gsys *s, const uint8_t *msg, size_t len, int64_t n
 struct gsys_view gsys_view(const struct gsys *s);
 /* glyphOS's own screens in another language (lang.h): kept (port.set_lang), the Dashboard redrawn. */
 void gsys_language(struct gsys *s, uint8_t lang, int64_t now);
+/* Juno's panel moving (listening, thinking): frames due even with nothing else moving. */
+bool gsys_overlay_moving(const struct gsys *s);
 /*
  * The follower shows what `v` says, timed as the leader timed it: v->at is
  * on the follower's own clock (the program converts it), so an animation runs

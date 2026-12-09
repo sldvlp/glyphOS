@@ -156,7 +156,7 @@ void server_update_progress(int per_mille)
 }
 
 /* 5 x 7 letters, for the update screen's words (in any of glyphOS's languages: lang.h). */
-static const char glyph_chars[] = "0123456789%ABCDEFGHIJKLMNOPQRSTUVWXYZ.'- ";
+static const char glyph_chars[] = "0123456789%ABCDEFGHIJKLMNOPQRSTUVWXYZ.'-v ";
 static const uint8_t glyph_rows[][7] = {
 	{0x70, 0x88, 0x98, 0xa8, 0xc8, 0x88, 0x70}, {0x20, 0x60, 0x20, 0x20, 0x20, 0x20, 0x70},
 	{0x70, 0x88, 0x08, 0x10, 0x20, 0x40, 0xf8}, {0xf8, 0x10, 0x20, 0x10, 0x08, 0x88, 0x70},
@@ -178,7 +178,7 @@ static const uint8_t glyph_rows[][7] = {
 	{0x88, 0x88, 0x88, 0xa8, 0xa8, 0xa8, 0x50}, /* W */ {0x88, 0x88, 0x50, 0x20, 0x50, 0x88, 0x88}, /* X */
 	{0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20}, /* Y */ {0xf8, 0x08, 0x10, 0x20, 0x40, 0x80, 0xf8}, /* Z */
 	{0, 0, 0, 0, 0, 0x60, 0x60}, /* . */ {0x20, 0x20, 0x40, 0, 0, 0, 0}, /* ' */
-	{0, 0, 0, 0xf8, 0, 0, 0}, /* - */ {0},
+	{0, 0, 0, 0xf8, 0, 0, 0}, /* - */ {0, 0, 0x88, 0x88, 0x88, 0x50, 0x20}, /* v */ {0},
 };
 static void fb_px(int x, int y, uint8_t level)
 {
@@ -210,35 +210,41 @@ static void fb_text(const char *t, int cx, int y, int scale, uint8_t level)
 		}
 	}
 }
-/* One arm's row of the update: its name and how far (or "restarting"), the bar under it. */
-static void update_row(const char *arm, int pm, int y)
+/* The version coming in (its image's header), "v0.34.0"; empty until the first chunk. */
+static char update_version[16];
+void server_update_version(int major, int minor, int revision)
 {
-	char line[48];
-	if (pm < 0) {
-		snprintf(line, sizeof line, "%s  --", arm);
-	} else if (pm >= 1000) {
-		snprintf(line, sizeof line, "%s  %s", arm, tr("RESTARTING"));
-	} else {
-		snprintf(line, sizeof line, "%s  %d%%", arm, pm / 10);
-	}
-	const int x0 = 120, w = 400;
-	fb_text(line, x0 + (int)strlen(line) * 6, y, 2, pm < 0 ? 6 : 13); /* left-aligned at x0 */
-	for (int x = x0; x < x0 + w; x++) {
-		uint8_t lv = pm >= 0 && x < x0 + w * (pm > 1000 ? 1000 : pm) / 1000 ? 14 : 3;
-		for (int yy = y + 20; yy < y + 25; yy++) {
-			fb_px(x, yy, lv);
-		}
+	if (major || minor || revision) {
+		snprintf(update_version, sizeof update_version, "v%d.%d.%d", major, minor, revision);
 	}
 }
 
-/* The update, the same on both lenses: glyphOS, then each arm, left and right, with its bar. */
+/*
+ * The update, the same on both lenses: "GLYPHOS v0.34.0", what is happening, one bar for both
+ * arms, and under it each arm's own: "L 45%   R 40%" ("L --" for one not updating).
+ */
 static void update_screen(int left, int right)
 {
 	memset(fb, 0, sizeof fb);
-	fb_text("GLYPHOS", DISPLAY_W / 2, 18, 4, 15);
-	fb_text(tr("UPDATING"), DISPLAY_W / 2, 56, 2, 8);
-	update_row(tr("LEFT ARM"), left, 88);
-	update_row(tr("RIGHT ARM"), right, 134);
+	char title[32];
+	snprintf(title, sizeof title, "GLYPHOS%s%s", update_version[0] ? " " : "", update_version);
+	fb_text(title, DISPLAY_W / 2, 26, 4, 15);
+	bool done = (left < 0 || left >= 1000) && (right < 0 || right >= 1000);
+	fb_text(tr(done ? "RESTARTING" : "UPDATING"), DISPLAY_W / 2, 70, 2, 8);
+	int n = (left >= 0) + (right >= 0);
+	int pm = n ? ((left >= 0 ? MIN(left, 1000) : 0) + (right >= 0 ? MIN(right, 1000) : 0)) / n : 0;
+	const int x0 = 100, w = 440, y0 = 104;
+	for (int x = x0; x < x0 + w; x++) {
+		uint8_t lv = x < x0 + w * pm / 1000 ? 14 : 3;
+		for (int y = y0; y < y0 + 8; y++) {
+			fb_px(x, y, lv);
+		}
+	}
+	char l[16], r[16], both[40];
+	if (left < 0) snprintf(l, sizeof l, "L --"); else snprintf(l, sizeof l, "L %d%%", MIN(left, 1000) / 10);
+	if (right < 0) snprintf(r, sizeof r, "R --"); else snprintf(r, sizeof r, "R %d%%", MIN(right, 1000) / 10);
+	snprintf(both, sizeof both, "%s      %s", l, r);
+	fb_text(both, DISPLAY_W / 2, 128, 2, 12);
 }
 
 /* Sends the rows of fb that changed since the last frame. */
@@ -1135,7 +1141,8 @@ static void run(void *a, void *b, void *c)
 		 */
 		static int64_t frame_began;
 		int64_t due = frame_began + GX_FRAME_MS - k_uptime_get();
-		k_timeout_t wait = gsys_animating(&gs) || level_at >= 0 ? K_MSEC(due > 0 ? due : 0) : K_MSEC(IDLE_POLL_MS);
+		k_timeout_t wait = gsys_animating(&gs) || gsys_overlay_moving(&gs) || level_at >= 0 ? K_MSEC(due > 0 ? due : 0)
+									      : K_MSEC(IDLE_POLL_MS);
 		while (k_msgq_get(&events, &ev, wait) == 0) {
 			wait = K_NO_WAIT;
 			k_mutex_lock(&lock, K_FOREVER);
@@ -1185,7 +1192,7 @@ static void run(void *a, void *b, void *c)
 		 * a few seconds after the last touch, e.g. coming back from an app with the head down);
 		 * the carousel and the settings screens after a while.
 		 */
-		if (board_is_right() && gs.v.on && !head_up && !gsys_calibrating(&gs)) {
+		if (board_is_right() && gs.v.on && !head_up && !gsys_calibrating(&gs) && !gs.juno) {
 			bool in_app = gs.v.tab != 0 && !gs.v.switcher;
 			int64_t limit = gs.v.switcher ? IDLE_CLOSE_MS : DASH_IDLE_MS;
 			if (!in_app && now - last_input > limit) {

@@ -22,6 +22,7 @@
 #include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt_callbacks.h>
 
 void server_update_progress(int per_mille); /* server.c: the lens shows the update */
+void server_update_version(int major, int minor, int revision); /* server.c: which version comes */
 
 /* An update coming in (scripts/ota.sh): how far, for the lens, instead of stuttering frames. */
 static enum mgmt_cb_return upload_chunk(uint32_t event, enum mgmt_cb_return prev, int32_t *rc, uint16_t *group,
@@ -32,6 +33,11 @@ static enum mgmt_cb_return upload_chunk(uint32_t event, enum mgmt_cb_return prev
 		const struct img_mgmt_upload_check *u = data;
 		unsigned long long total = u->action->size;
 		size_t at = u->req->off + u->req->img_data.len;
+		/* The first chunk: MCUboot's header (magic 0x96f3b83d), the version at byte 20. */
+		const uint8_t *h = u->req->img_data.value;
+		if (u->req->off == 0 && u->req->img_data.len >= 24 && h[0] == 0x3d && h[1] == 0xb8 && h[2] == 0xf3 && h[3] == 0x96) {
+			server_update_version(h[20], h[21], h[22] | h[23] << 8);
+		}
 		if (total) {
 			server_update_progress((int)(at * 1000ULL / total));
 		}

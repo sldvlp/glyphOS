@@ -326,3 +326,15 @@ button.danger { color: #ff8a7a; border-color: #5a2a24; margin-top: 12px; }
 .chips.pick .chip.sel { background: var(--green); color: #000; border-color: var(--green); }
 .suggest li.wait { pointer-events: none; opacity: 0.6; }
 .build { margin-top: 8px; font-size: 11px; letter-spacing: 0.08em; color: var(--green-3); }
+
+/* The Navigator's saved places: chips under the search. */
+.favs { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; }
+.favs .fav { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line); background: #000; color: var(--green); font-size: 14px; }
+.favs .fav.add { color: var(--green-3); border-style: dashed; }
+.favs .fav.del { border-color: #e66; color: #f88; }
+.nav-save { margin: 8px 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; display: grid; gap: 10px; }
+.nav-save p { margin: 0; }
+.nav-save .row input { flex: 1; min-width: 0; }
+
+/* Juno's chat: a mail drafted, its button. */
+.chat .chat-link { display: inline-block; margin-top: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--green); color: var(--green); text-decoration: none; font-size: 14px; }

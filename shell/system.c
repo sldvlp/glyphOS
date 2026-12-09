@@ -102,6 +102,7 @@ static void use_shell(struct gsys *s)
 {
 	shell_use(s->port.instance);
 	shell_set_dash(&s->dash);
+	shell_set_apps(s->apps, &s->names[0][0], GSYS_NAME_MAX + 1);
 	glyphos_list_buf = s->home_list;
 }
 
@@ -111,6 +112,14 @@ static bool open_home(struct gsys *s, int64_t now, int page)
 		s->home = new_ctx(s->port.right, 64 * 1024);
 		s->home_list = gx_alloc(GLYPHOS_LIST_CAP);
 		if (!s->home || !s->home_list) {
+			/* Not both: neither (a context without its list buffer drew through a null pointer). */
+			if (s->home) {
+				gx_reset(s->home);
+				gx_free(s->home);
+			}
+			gx_free(s->home_list);
+			s->home = NULL;
+			s->home_list = NULL;
 			return false;
 		}
 	} else {
@@ -636,7 +645,22 @@ static void show_tab(struct gsys *s, int64_t now)
 		release_home(s);
 	}
 	if (s->v.tab == 0) {
-		open_home(s, now, s->v.page);
+		/* The app's memory back first: Home's is the largest, and the app draws afresh when it
+		 * opens again (the phone starts it over, L2_BEGIN). */
+		if (s->app) {
+			if (s->showing == s->app) {
+				s->showing = NULL;
+			}
+			gx_reset(s->app);
+			gx_free(s->app);
+			s->app = NULL;
+			s->app_tab = 0;
+			s->app_count = s->app_shown = 0;
+			s->root_pending = false;
+		}
+		if (!open_home(s, now, s->v.page)) {
+			draw_placeholder(s, now);
+		}
 	} else if (app_on_show(s)) {
 		present(s, s->app, now);
 	} else {
@@ -645,6 +669,9 @@ static void show_tab(struct gsys *s, int64_t now)
 }
 
 static void hold(struct gsys *s, bool on);
+static void juno_listen(struct gsys *s, bool on);
+static int juno_height(const struct gsys *s);
+static void go_back(struct gsys *s, int64_t now);
 
 static void select_tab(struct gsys *s, uint8_t tab, int64_t now)
 {
@@ -748,66 +775,88 @@ static void hold(struct gsys *s, bool on)
 }
 
 /*
- * The right touch bar held 3 s: the assistant, listening while the bar is held (from anywhere:
- * an app, the carousel, the Dashboard). Its tab is the app called "Assistant"; without one, home.
+ * Juno, listening while the right bar is held (from anywhere: an app, a page, the Dashboard): the
+ * microphone on, and the host told (6; 7 when let go). Juno answers over what is on show.
  */
+static void juno_listen(struct gsys *s, bool on)
+{
+	if (s->juno_hold == on) {
+		return;
+	}
+	s->juno_hold = on;
+	s->holding = on;
+	s->hold_left = false;
+	if (s->port.listen) {
+		s->port.listen(s->port.user, on);
+	}
+	if (s->port.right) {
+		send2(s, L2_INPUT, on ? 6 : 7);
+	}
+}
+
+/* Back: an app to its page; the pages to the Dashboard. */
+static void go_back(struct gsys *s, int64_t now)
+{
+	s->app_holding = false;
+	s->v.switcher = 0;
+	s->v.highlight = 0;
+	s->v.page = s->v.tab ? (uint8_t)(SHELL_PAGES + s->v.tab - 1) : 0;
+	s->v.tab = 0xff; /* shown afresh */
+	select_tab(s, 0, now);
+}
+
+/* The right touch bar held 3 s (the screen was off at the long press): Juno, listening. */
 void gsys_assist(struct gsys *s, int64_t now)
 {
 	s->menu_armed = false;
 	if (s->home_block || s->holding || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
-		return; /* already talking */
+		return; /* already listening */
 	}
 	if (!s->v.on) {
 		screen_on(s, now);
 	}
-	int tab = 0;
-	for (int i = 0; i < s->apps; i++) {
-		if (tr_any(s->names[i], "Assistant")) {
-			tab = i + 1;
-		}
-	}
-	s->v.switcher = 0;
-	if (s->v.tab != tab) {
-		select_tab(s, (uint8_t)tab, now);
-	} else {
-		show_tab(s, now);
-	}
-	if (tab) {
-		hold(s, true); /* the microphone, and "hold" to the app: it listens until the bar is let go */
-	}
+	juno_listen(s, true);
 }
 
 /*
- * The pages, one after the other: the Dashboard, Status, then each app. The left bar turns them
- * (tap: the next, double tap: the one before); the right bar is the page's own.
+ * The pages, one after the other: the Dashboard, Status, then a page for each app (its tile and a
+ * glance at it; held, it opens). Tap: the next, double tap: the one before. In an app, the left
+ * bar goes back to the app's page.
  */
 static void turn_page(struct gsys *s, int dir, int64_t now)
 {
-	int total = SHELL_PAGES + s->apps;
-	int pos = s->v.tab == 0 ? s->v.page : SHELL_PAGES + s->v.tab - 1;
-	int to = ((pos + dir) % total + total) % total;
 	hold(s, false);
 	s->v.switcher = 0;
-	if (to < SHELL_PAGES) {
-		if (s->v.tab == 0 && s->home && s->showing == s->home) {
-			use_shell(s);
-			if (shell_turn(to, dir)) {
-				present(s, s->home, now);
-			}
-			s->v.page = (uint8_t)shell_page();
-			s->v.highlight = 0;
-			s->v.changes++;
-			return;
-		}
-		s->v.page = (uint8_t)to;
-		s->v.highlight = 0;
+	s->v.highlight = 0;
+	if (s->v.tab != 0) { /* out of the app, to its page */
+		s->v.page = (uint8_t)(SHELL_PAGES + s->v.tab - 1);
 		select_tab(s, 0, now);
 		return;
 	}
-	select_tab(s, (uint8_t)(to - SHELL_PAGES + 1), now);
+	if (s->home && s->showing == s->home) {
+		use_shell(s);
+		int total = SHELL_PAGES + s->apps;
+		if (shell_turn(((s->v.page + dir) % total + total) % total, dir)) {
+			present(s, s->home, now);
+		}
+		s->v.page = (uint8_t)shell_page();
+		s->v.changes++;
+		return;
+	}
+	show_tab(s, now);
 }
 
-/* Status's quick settings: brightness, head-up, off (the right bar: tap the next, hold opens). */
+/* An app's page held: the app. */
+static bool open_app_page(struct gsys *s, int64_t now)
+{
+	if (s->v.tab != 0 || s->v.page < SHELL_PAGES || s->v.page >= SHELL_PAGES + s->apps) {
+		return false;
+	}
+	select_tab(s, (uint8_t)(s->v.page - SHELL_PAGES + 1), now);
+	return true;
+}
+
+/* Status's quick settings: brightness, head-up, off (the right bar: tap the next, double tap opens). */
 #define STATUS_CHOICES 3
 static void status_open(struct gsys *s, int64_t now)
 {
@@ -850,27 +899,28 @@ void gsys_gesture(struct gsys *s, enum gesture g, int64_t now)
 void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 {
 	if (g == GESTURE_HOME) {
-		/* The left bar held 3 s: the Dashboard, from anywhere. (The right one's: the assistant.) */
+		/*
+		 * The left bar held 3 s: as held (go_back), unless that same press already went back.
+		 * Not while Juno listens. (The right bar's: Juno, gsys_assist.)
+		 */
 		s->menu_armed = false;
-		if (s->home_block || !s->v.on || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
+		if (s->home_block || s->holding || !s->v.on || s->v.switcher == SW_CALIBRATE || s->v.switcher == SW_BRIGHT) {
 			return;
 		}
-		/* Talking (holding the right bar while the assistant listens): no reason to leave. */
-		if (s->holding) {
-			return;
-		}
-		s->v.switcher = 0;
-		s->v.page = 0;
-		s->v.highlight = 0;
-		s->v.tab = 0xff; /* shown afresh */
-		select_tab(s, 0, now);
+		go_back(s, now);
 		return;
 	}
 	if (g == GESTURE_RELEASE) {
 		s->home_block = false;
 		s->menu_let_go = true;
-		if (left) {
+		if (s->juno_hold) {
+			if (!left) {
+				juno_listen(s, false); /* Juno: what was said, to the host */
+			}
 			return;
+		}
+		if (left != s->hold_left && (s->holding || s->app_holding)) {
+			return; /* the other bar let go, not the one holding */
 		}
 		if (s->holding) {
 			hold(s, false); /* the end of a hold to talk */
@@ -901,39 +951,48 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 		show_tab(s, now);
 		return;
 	}
-	if (left) {
-		/* The left bar: the pages. A long press there is the start of a hold home (3 s). */
-		if (g == GESTURE_TAP || g == GESTURE_DOUBLE_TAP) {
-			turn_page(s, g == GESTURE_TAP ? 1 : -1, now);
+	/*
+	 * Juno on show (thinking, its answer, listening hands-free): a tap is Juno's (the next page of
+	 * the answer, or away), whatever is under it.
+	 */
+	if (s->juno && !s->juno_hold && (g == GESTURE_TAP || g == GESTURE_DOUBLE_TAP)) {
+		if (s->port.right) {
+			send2(s, L2_INPUT, g == GESTURE_TAP ? 8 : 9);
+		}
+		return;
+	}
+	if (g == GESTURE_LONG_PRESS) {
+		if (!left) {
+			juno_listen(s, true); /* the right bar held, anywhere: Juno, until it is let go */
+		} else {
+			go_back(s, now); /* the left one: back (an app to its page, the pages to the Dashboard) */
+			s->home_block = true; /* held on to 3 s: not back again */
 		}
 		return;
 	}
 	if (s->v.tab == 0) {
-		if (s->v.page == 1) { /* Status: its quick settings */
-			if (g == GESTURE_LONG_PRESS) {
-				status_open(s, now);
+		if (left) {
+			/* The left bar on the pages: tap the next, double tap the one before. */
+			turn_page(s, g == GESTURE_TAP ? 1 : -1, now);
+			return;
+		}
+		if (s->v.page == 1) { /* Status: its quick settings, tap the next, double tap opens it */
+			if (g == GESTURE_TAP) {
+				status_choose(s, 1, now);
 			} else {
-				status_choose(s, g == GESTURE_TAP ? 1 : -1, now);
+				status_open(s, now);
 			}
 			return;
 		}
-		/* The Dashboard: the right bar turns the pages too (nothing else to do there). */
-		if (g == GESTURE_TAP || g == GESTURE_DOUBLE_TAP) {
-			turn_page(s, g == GESTURE_TAP ? 1 : -1, now);
+		/* An app's page: a tap opens the app, a double tap the page before. */
+		if (g == GESTURE_TAP && open_app_page(s, now)) {
+			return;
 		}
+		/* The Dashboard: the right bar turns the pages too. */
+		turn_page(s, g == GESTURE_TAP ? 1 : -1, now);
 		return;
 	}
-	/* An app: the right bar is all its own. An app that talks: held, the microphone on. */
-	bool talks = s->app_tab == s->v.tab && (s->app_flags & 1);
-	if (g == GESTURE_LONG_PRESS) {
-		if (talks) {
-			hold(s, true);
-		} else if (s->port.right && !s->app_holding) {
-			s->app_holding = true;
-			send2(s, L2_INPUT, (uint8_t)GESTURE_LONG_PRESS);
-		}
-		return;
-	}
+	/* An app: taps and double taps, on either bar, are its own. */
 	if (s->port.right) {
 		send2(s, L2_INPUT, (uint8_t)g);
 	}
@@ -1025,6 +1084,35 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		 * up again); not in the middle of a page turn: then, right after it. */
 		s->dash_dirty = true;
 		dash_refresh(s, now);
+		return true;
+	}
+	case L2_JUNO: {
+		int was_h = s->juno_h;
+		s->juno = len > 1 ? m[1] : 0;
+		s->juno_level = len > 2 ? m[2] : 0;
+		s->juno_page = len > 3 ? m[3] : 0;
+		s->juno_pages = len > 4 ? m[4] : 0;
+		s->juno_n = 0;
+		memset(s->juno_lines, 0, sizeof s->juno_lines);
+		for (size_t i = 5, k = 0; i < len && s->juno_n < 3; i++) {
+			if (m[i] == '\n') {
+				s->juno_n++;
+				k = 0;
+			} else if (k + 1 < sizeof s->juno_lines[0]) {
+				s->juno_lines[s->juno_n][k++] = (char)m[i];
+			}
+		}
+		if (len > 5 && s->juno_n < 3 && s->juno_lines[s->juno_n][0]) {
+			s->juno_n++;
+		}
+		s->juno_dirty = true;
+		if (s->juno && !s->v.on && s->port.right) {
+			screen_on(s, now); /* an answer, with the screen off (the head down): on */
+		}
+		/* Gone, or smaller: what is under it drawn again. */
+		if (was_h && (!s->juno || juno_height(s) < was_h) && s->showing) {
+			s->animating = true;
+		}
 		return true;
 	}
 	case L2_BADGE:
@@ -1183,7 +1271,8 @@ static void follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 		use_shell(s);
 		shell_set_choice(v->page == 1 ? v->highlight : 0);
 		if (v->page != s->v.page) {
-			int dir = (v->page - s->v.page + SHELL_PAGES) % SHELL_PAGES == 1 ? 1 : -1;
+			int total = SHELL_PAGES + s->apps;
+			int dir = (v->page - s->v.page + total) % total == 1 ? 1 : -1;
 			if (shell_turn(v->page, dir)) {
 				present(s, s->home, now);
 			}
@@ -1362,7 +1451,7 @@ static void badge_px(uint8_t *fb, int x, int y, uint8_t level)
 	*b = (x & 1) ? (uint8_t)((*b & 0xF0) | level) : (uint8_t)((*b & 0x0F) | level << 4);
 }
 
-bool gsys_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
+static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 {
 	if (!s->badge_end && !s->badge_left) {
 		if (s->badge_drawn != -1 && s->badge_drawn != 0) {
@@ -1431,4 +1520,150 @@ bool gsys_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 		s->badge_drawn = -3 - (int)((now / 500) % 2); /* blinking: drawn again each half second */
 	}
 	return true;
+}
+
+/* ── Juno's panel ───────────────────────────────────────────────────────── */
+
+/*
+ * Juno over whatever is on show: a black panel along the bottom, "JUNO" and what it does in small
+ * capitals, then its words (up to three lines, the host wrapped them). Listening: bars that follow
+ * the voice; thinking: three dots; its answer: the lines, "1/2" when there are pages.
+ */
+#define JUNO_X0 24
+#define JUNO_X1 (W - 24)
+#define JUNO_BOTTOM (H - 4)
+
+static int juno_height(const struct gsys *s)
+{
+	if (!s->juno) {
+		return 0;
+	}
+	if (s->juno == 1 || s->juno == 2) {
+		return 52;
+	}
+	return 34 + (s->juno_n ? s->juno_n : 1) * 28;
+}
+
+static int ov_text(uint8_t *fb, const struct gx_font *f, const char *t, int x, int y, uint8_t level, int x_max)
+{
+	for (; *t; t++) {
+		int w = 0, h = 0;
+		const uint8_t *px = f->lookup((uint8_t)*t, &w, &h);
+		if (!px) {
+			px = f->lookup(' ', &w, &h);
+			if (!px) {
+				continue;
+			}
+		}
+		if (x + w > x_max) {
+			break;
+		}
+		int stride = (w + 1) / 2;
+		for (int r = 0; r < h; r++) {
+			for (int c = 0; c < w; c++) {
+				uint8_t b = px[r * stride + c / 2];
+				uint8_t v = (c & 1) ? (b & 15) : (b >> 4);
+				if (v) {
+					badge_px(fb, x + c, y + r, (uint8_t)((v * level + 7) / 15));
+				}
+			}
+		}
+		x += w + f->spacing;
+	}
+	return x;
+}
+
+bool gsys_overlay_moving(const struct gsys *s)
+{
+	return s->v.on && (s->juno == 1 || s->juno == 2);
+}
+
+static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
+{
+	int h = juno_height(s);
+	if (!h || !s->v.on || s->closing || !s->showing) {
+		s->juno_h = 0;
+		return false;
+	}
+	int step = (int)(now / 70); /* the animation's steps */
+	if (!drew && !s->juno_dirty && !(gsys_overlay_moving(s) && step != s->juno_drawn)) {
+		return false;
+	}
+	s->juno_dirty = false;
+	s->juno_drawn = step;
+	s->juno_h = h;
+	int y0 = JUNO_BOTTOM - h;
+	/* The panel: black, a thin border with its corners cut. */
+	for (int y = y0; y < JUNO_BOTTOM; y++) {
+		for (int x = JUNO_X0; x < JUNO_X1; x++) {
+			bool edge = y == y0 || y == JUNO_BOTTOM - 1 || x == JUNO_X0 || x == JUNO_X1 - 1;
+			int cx = x < JUNO_X0 + 3 ? JUNO_X0 + 3 - x : x > JUNO_X1 - 4 ? x - (JUNO_X1 - 4) : 0;
+			int cy = y < y0 + 3 ? y0 + 3 - y : y > JUNO_BOTTOM - 4 ? y - (JUNO_BOTTOM - 4) : 0;
+			if (cx + cy > 3) {
+				continue; /* outside the cut corner */
+			}
+			badge_px(fb, x, y, edge || cx + cy == 3 ? 5 : 0);
+		}
+	}
+	/* "JUNO", a dot before it (bright while listening), and what it does. */
+	uint8_t dot = s->juno == 1 ? 15 : 9;
+	for (int y = -3; y <= 3; y++) {
+		for (int x = -3; x <= 3; x++) {
+			if (x * x + y * y <= 9) {
+				badge_px(fb, JUNO_X0 + 18 + x, y0 + 15 + y, dot);
+			}
+		}
+	}
+	int x = ov_text(fb, &glyphos_font_small, "JUNO", JUNO_X0 + 28, y0 + 7, 12, JUNO_X1);
+	const char *what = s->juno == 1 ? tr("LISTENING") : s->juno == 2 ? tr("THINKING") : s->juno == 4 ? tr("ERROR") : "";
+	if (*what) {
+		ov_text(fb, &glyphos_font_small, what, x + 12, y0 + 7, 6, JUNO_X1);
+	}
+	if (s->juno_pages > 1) {
+		char p[12];
+		snprintf(p, sizeof p, "%u/%u", s->juno_page + 1, s->juno_pages);
+		ov_text(fb, &glyphos_font_small, p, JUNO_X1 - 16 - gx_text_width(&glyphos_font_small, p), y0 + 7, 7, JUNO_X1);
+	}
+	if (s->juno == 1) {
+		/* The voice: bars swinging, taller in the middle and as the voice is louder. */
+		const int bars = 31, gap = 8, cx = (JUNO_X0 + JUNO_X1) / 2 + 60, cy = y0 + 28;
+		int loud = 3 + s->juno_level * 16 / 255;
+		for (int i = 0; i < bars; i++) {
+			int k = i - bars / 2;
+			int reach = loud * (bars / 2 + 1 - (k < 0 ? -k : k)) / (bars / 2 + 1);
+			int wob = (step * (3 + i % 4) + i * 5) % 8;
+			int hh = 1 + reach * (wob < 4 ? wob + 4 : 12 - wob) / 8;
+			int bx = cx + k * gap;
+			for (int y = cy - hh; y <= cy + hh; y++) {
+				badge_px(fb, bx, y, k > -6 && k < 6 ? 15 : 10);
+				badge_px(fb, bx + 1, y, k > -6 && k < 6 ? 15 : 10);
+			}
+		}
+	} else if (s->juno == 2) {
+		/* Thinking: three dots, one after the other brighter. */
+		for (int i = 0; i < 3; i++) {
+			uint8_t lv = (step / 4) % 3 == i ? 15 : 5;
+			int bx = (JUNO_X0 + JUNO_X1) / 2 + 40 + i * 16, by = y0 + 30;
+			for (int y = -3; y <= 3; y++) {
+				for (int xx = -3; xx <= 3; xx++) {
+					if (xx * xx + y * y <= 9) {
+						badge_px(fb, bx + xx, by + y, lv);
+					}
+				}
+			}
+		}
+	} else {
+		for (int i = 0; i < s->juno_n; i++) {
+			ov_text(fb, &glyphos_font_text, s->juno_lines[i], JUNO_X0 + 16, y0 + 28 + i * 28, s->juno == 4 ? 11 : 15,
+				JUNO_X1 - 8);
+		}
+	}
+	return true;
+}
+
+bool gsys_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
+{
+	bool j = juno_overlay(s, now, fb, drew);
+	bool b = badge_overlay(s, now, fb, drew || j);
+	return j || b;
 }

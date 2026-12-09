@@ -48,6 +48,8 @@ struct shell_state {
 	bool sweep_due;  /* Status just came in: its dials sweep at the next redraw */
 	int minute; /* the minute on screen, to redraw when it turns */
 	int choice; /* Status: the quick setting chosen (brightness, head-up, off) */
+	const char *names; /* the apps' names (gsys's table: `stride` bytes each), a page each after Status */
+	int stride;
 	uint32_t list_len;
 };
 /* One per lens: the glasses use one, the simulator (tools/glyphsim) two. */
@@ -201,7 +203,7 @@ static void page_status(struct gx_dl *d, const struct gx_move *m, uint32_t delay
 		gx_dl_text(d, &sh.glyphs, SMALL, t, x + 14, 147, m, on ? 0 : 9, NULL);
 		x += w + 12;
 	}
-	const char *hint = tr("HOLD TO OPEN");
+	const char *hint = tr("DOUBLE TAP TO OPEN");
 	label(d, hint, W - M - gx_text_width(SMALL, hint), 148, m, 5);
 }
 
@@ -836,8 +838,187 @@ static void page_dash(struct gx_dl *d, const struct gx_move *m)
 	ticker(d, m);
 }
 
+/* A closed outline through `n` points, 2 px. */
+static void outline(struct gx_dl *d, const int (*pt)[2], int n, uint8_t level, const struct gx_move *m)
+{
+	for (int i = 0; i < n; i++) {
+		seg(d, pt[i][0], pt[i][1], pt[(i + 1) % n][0], pt[(i + 1) % n][1], level, m);
+	}
+}
+
+/* An app's picture, drawn (about 48 px around cx, cy); false: no picture for it (its letters then). */
+static bool app_icon(struct gx_dl *d, const char *nm, int cx, int cy, const struct gx_move *m)
+{
+	const uint8_t L = 15;
+	if (tr_any(nm, "Assistant")) { /* a four-pointed star and a small one */
+		const int p[8][2] = {{cx - 4, cy - 24}, {cx + 2, cy - 6}, {cx + 20, cy}, {cx + 2, cy + 6},
+				     {cx - 4, cy + 24}, {cx - 10, cy + 6}, {cx - 28, cy}, {cx - 10, cy - 6}};
+		outline(d, p, 8, L, m);
+		const int q[4][2] = {{cx + 18, cy - 24}, {cx + 22, cy - 18}, {cx + 18, cy - 12}, {cx + 14, cy - 18}};
+		outline(d, q, 4, L, m);
+		return true;
+	}
+	if (tr_any(nm, "Navigator")) { /* an arrow, pointing ahead */
+		const int p[4][2] = {{cx - 20, cy + 2}, {cx + 20, cy - 18}, {cx + 2, cy + 20}, {cx - 1, cy + 4}};
+		outline(d, p, 4, L, m);
+		return true;
+	}
+	if (tr_any(nm, "Notes")) { /* a page, folded at a corner, and lines */
+		const int p[5][2] = {{cx - 16, cy - 22}, {cx + 8, cy - 22}, {cx + 16, cy - 14}, {cx + 16, cy + 22}, {cx - 16, cy + 22}};
+		outline(d, p, 5, L, m);
+		for (int k = 0; k < 3; k++) {
+			seg(d, cx - 9, cy - 6 + k * 9, cx + (k == 2 ? 2 : 9), cy - 6 + k * 9, L, m);
+		}
+		return true;
+	}
+	if (tr_any(nm, "News")) { /* a paper: a headline, lines */
+		struct gx_rr r = {.fill = 0, .border = L, .radius = 4, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 22), gx_my(m, cy - 17), 44, 34, &r, NULL);
+		struct gx_rr h = {.fill = L, .border = -1, .radius = 1, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 15), gx_my(m, cy - 10), 30, 5, &h, NULL);
+		for (int k = 0; k < 2; k++) {
+			seg(d, cx - 15, cy + 2 + k * 7, cx + (k ? 5 : 15), cy + 2 + k * 7, L, m);
+		}
+		return true;
+	}
+	if (tr_any(nm, "Stocks")) { /* a line going up */
+		seg(d, cx - 22, cy + 18, cx + 22, cy + 18, 8, m);
+		const int p[5][2] = {{cx - 20, cy + 10}, {cx - 8, cy - 2}, {cx + 2, cy + 6}, {cx + 20, cy - 16}, {cx + 20, cy - 16}};
+		for (int i = 0; i < 3; i++) {
+			seg(d, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], L, m);
+		}
+		seg(d, cx + 10, cy - 16, cx + 20, cy - 16, L, m);
+		seg(d, cx + 20, cy - 16, cx + 20, cy - 6, L, m);
+		return true;
+	}
+	if (tr_any(nm, "Timer")) { /* a dial, its hand, the button on top */
+		struct gx_rr r = {.fill = 0, .border = L, .radius = 18, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 18), gx_my(m, cy - 14), 36, 36, &r, NULL);
+		seg(d, cx, cy + 4, cx, cy - 6, L, m);
+		seg(d, cx, cy + 4, cx + 8, cy + 10, L, m);
+		seg(d, cx - 5, cy - 22, cx + 5, cy - 22, L, m);
+		return true;
+	}
+	if (tr_any(nm, "Notifications")) { /* a bell */
+		struct gx_rr r = {.fill = 0, .border = L, .radius = 14, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 14), gx_my(m, cy - 20), 28, 36, &r, NULL);
+		struct gx_rr cut = {.fill = 0, .border = -1, .radius = 0, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 15), gx_my(m, cy + 6), 30, 12, &cut, NULL);
+		seg(d, cx - 20, cy + 8, cx + 20, cy + 8, L, m);
+		disc(d, cx, cy + 15, 4, L, m);
+		return true;
+	}
+	if (tr_any(nm, "Transcribe")) { /* a microphone */
+		struct gx_rr r = {.fill = 0, .border = L, .radius = 8, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 8), gx_my(m, cy - 22), 16, 28, &r, NULL);
+		seg(d, cx - 15, cy - 2, cx - 15, cy + 4, L, m);
+		seg(d, cx + 15, cy - 2, cx + 15, cy + 4, L, m);
+		seg(d, cx - 15, cy + 4, cx, cy + 14, L, m);
+		seg(d, cx + 15, cy + 4, cx, cy + 14, L, m);
+		seg(d, cx, cy + 14, cx, cy + 22, L, m);
+		return true;
+	}
+	if (tr_any(nm, "Music")) { /* a note */
+		disc(d, cx - 10, cy + 14, 7, L, m);
+		seg(d, cx - 4, cy + 14, cx - 4, cy - 20, L, m);
+		seg(d, cx - 4, cy - 20, cx + 14, cy - 12, L, m);
+		return true;
+	}
+	return false;
+}
+
+/* The app `i`'s name (as the phone sent it, in the user's language). */
+static const char *app_name(int i)
+{
+	return sh.names && i >= 0 && i < sh.apps ? sh.names + i * sh.stride : "";
+}
+
+/*
+ * An app's page, among the Dashboard's and Status's: its tile, its name, a glance at what it has
+ * (the weather now, the latest headline, the stocks, the notifications), and "tap to open".
+ */
+static void page_app(struct gx_dl *d, int i, const struct gx_move *m)
+{
+	const struct glyphos_dash *dash = sh.dash;
+	const char *nm = app_name(i);
+	char a[DASH_TEXT + 1], b[DASH_TEXT + 1], c[DASH_TEXT + 1], out[DASH_TEXT + 4];
+	const int tx = M, ty = 50, ts = 84, x = M + ts + 26, w = W - M - x;
+	struct gx_rr tile = {.fill = 1, .border = 12, .radius = 22, .outside = -1};
+	gx_dl_round_rect(d, gx_mx(m, tx), gx_my(m, ty), ts, ts, &tile, NULL);
+	bool weather = tr_any(nm, "Weather") && dash && dash->count[DASH_WEATHER];
+	if (weather) {
+		field(dash->line[DASH_WEATHER][0], 5, a, sizeof a);
+		weather_icon(d, a[0] ? atoi(a) : 2, tx + 18, ty + 18, 48, 15, m);
+	} else if (!app_icon(d, nm, tx + ts / 2, ty + ts / 2, m)) { /* its first two letters */
+		char k[3] = {nm[0], nm[0] ? nm[1] : 0, 0};
+		if (k[0] >= 'a' && k[0] <= 'z') {
+			k[0] = (char)(k[0] - 32);
+		}
+		if (k[1] >= 'A' && k[1] <= 'Z') {
+			k[1] = (char)(k[1] + 32);
+		}
+		const struct gx_font *f = sh.sys->text;
+		gx_dl_text(d, &sh.glyphs, f, k, tx + ts / 2 - gx_text_width(f, k) / 2, ty + ts / 2 - 14, m, 15, NULL);
+	}
+	gx_dl_text(d, &sh.glyphs, sh.sys->text, fit(sh.sys->text, nm, w, out, sizeof out), x, ty + 2, m, 15, NULL);
+	/* A glance. */
+	int y = ty + 40;
+	if (weather) {
+		const char *line = dash->line[DASH_WEATHER][0];
+		field(line, 0, a, sizeof a);
+		field(line, 1, b, sizeof b);
+		field(line, 2, c, sizeof c);
+		upper(a);
+		label(d, a, x, y, m, LABEL);
+		int xx = x + degrees(d, sh.sys->text, b, x, y + 16, VALUE, m) + 14;
+		gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, tr(c), W - M - xx, out, sizeof out), xx, y + 22, m, 11, NULL);
+	} else if (tr_any(nm, "News") && dash && dash->count[DASH_NEWS]) {
+		field(dash->line[DASH_NEWS][0], 0, a, sizeof a);
+		field(dash->line[DASH_NEWS][0], 1, b, sizeof b);
+		upper(a);
+		label(d, a, x, y, m, LABEL);
+		char lines[2][DASH_TEXT + 4];
+		int n = wrap_lines(SMALL, b, w, lines, 2);
+		for (int k = 0; k < n; k++) {
+			gx_dl_text(d, &sh.glyphs, SMALL, lines[k], x, y + 18 + k * 17, m, 12, NULL);
+		}
+	} else if (tr_any(nm, "Stocks") && dash && dash->count[DASH_STOCKS]) {
+		for (int k = 0; k < dash->count[DASH_STOCKS] && k < 3; k++) {
+			const char *line = dash->line[DASH_STOCKS][k];
+			field(line, 0, a, sizeof a);
+			field(line, 1, b, sizeof b);
+			field(line, 2, c, sizeof c);
+			upper(a);
+			int yy = y + k * 18;
+			gx_dl_text(d, &sh.glyphs, SMALL, a, x, yy, m, 9, NULL);
+			gx_dl_text(d, &sh.glyphs, SMALL, b, x + 150 - gx_text_width(SMALL, b), yy, m, 13, NULL);
+			gx_dl_text(d, &sh.glyphs, SMALL, c, x + 230 - gx_text_width(SMALL, c), yy, m, (uint8_t)(c[0] == '-' ? 7 : 15), NULL);
+		}
+	} else if (tr_any(nm, "Notifications")) {
+		if (dash && dash->count[DASH_NOTIFICATIONS]) {
+			field(dash->line[DASH_NOTIFICATIONS][0], 0, a, sizeof a);
+			field(dash->line[DASH_NOTIFICATIONS][0], 1, b, sizeof b);
+			upper(a);
+			label(d, a, x, y, m, LABEL);
+			gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, b, w, out, sizeof out), x, y + 18, m, 12, NULL);
+		} else {
+			gx_dl_text(d, &sh.glyphs, SMALL, tr("All clear"), x, y, m, 8, NULL);
+		}
+	} else if (tr_any(nm, "Assistant")) {
+		gx_dl_text(d, &sh.glyphs, SMALL, tr("Hold the right bar: Juno"), x, y, m, 9, NULL);
+	} else if (tr_any(nm, "Navigator")) {
+		gx_dl_text(d, &sh.glyphs, SMALL, tr("Where to?"), x, y, m, 9, NULL);
+	}
+	const char *hint = tr("TAP TO OPEN");
+	label(d, hint, W - M - gx_text_width(SMALL, hint), 156, m, 6);
+}
+
 static void draw_page(struct gx_dl *d, int page, const struct gx_move *m, uint32_t delay, bool sweep)
 {
+	if (page >= PAGES) {
+		page_app(d, page - PAGES, m);
+		return;
+	}
 	switch (page) {
 	case 0: page_dash(d, m); break;
 	default: page_status(d, m, delay, sweep); break;
@@ -849,7 +1030,12 @@ static void draw_chrome(struct gx_dl *d, int page, const struct gx_move *title_m
 {
 	struct gx_rr dot = {.fill = 15, .border = -1, .radius = 2, .outside = -1};
 	gx_dl_round_rect(d, gx_px(M), gx_px(BAR_Y + 4), 5, 5, &dot, NULL);
-	gx_dl_text(d, &sh.glyphs, SMALL, tr(page_title[page]), M + 14, BAR_Y, title_move, 8, NULL);
+	char t[24] = "";
+	if (page >= PAGES) { /* an app's page: its name */
+		snprintf(t, sizeof t, "%s", app_name(page - PAGES));
+		upper(t);
+	}
+	gx_dl_text(d, &sh.glyphs, SMALL, page >= PAGES ? t : tr(page_title[page]), M + 14, BAR_Y, title_move, 8, NULL);
 
 	/* Right to left: each arm's battery ("L 80 [] R 75 []"), a phone crossed out when none is
 	 * connected (the time, the calendar, the apps need it), the time on the other pages. */
@@ -958,7 +1144,8 @@ bool shell_enter(int dir)
 bool shell_turn(int to, int dir)
 {
 	int from = sh.page;
-	to = ((to % PAGES) + PAGES) % PAGES;
+	int n = PAGES + sh.apps;
+	to = ((to % n) + n) % n;
 	if (to == from) {
 		return false;
 	}
@@ -996,18 +1183,23 @@ void shell_set_choice(int k)
 
 void shell_set_page(int page)
 {
-	sh.page = ((page % PAGES) + PAGES) % PAGES;
+	int n = PAGES + sh.apps;
+	sh.page = ((page % n) + n) % n;
 }
 
-void shell_set_apps(int apps)
+void shell_set_apps(int apps, const char *names, int stride)
 {
 	sh.apps = apps < 0 ? 0 : apps;
+	sh.names = names;
+	sh.stride = stride;
 }
+
 
 /* To another page, as the other lens did: a slide. */
 bool shell_goto(int page)
 {
-	page = ((page % PAGES) + PAGES) % PAGES;
+	int n = PAGES + sh.apps;
+	page = ((page % n) + n) % n;
 	if (page == sh.page) {
 		return false;
 	}

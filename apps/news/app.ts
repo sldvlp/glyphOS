@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // News: the headlines of your feeds (set in the phone app, News), in your language; the article
-// itself to read, translated when you open it. All on the right bar (the left one: the other pages):
-//   Headlines: tap the next, double tap the one before (from the first: the feed before; after
-//              the last: the next feed), hold opens the article.
-//   Article:   tap the next page, double tap the one before, hold back to the headlines.
+// itself to read, translated when you open it. Taps on either bar (a long press is Juno's, or back):
+//   Headlines: tap the next (after the last: the next feed), double tap opens the article.
+//   Article:   tap the next page (after the last: back), double tap back to the headlines.
 // Translating with the model on the phone takes a moment: "Translating" shows meanwhile.
-// The Dashboard's News widget shows one of these feeds (its panel picks which); the assistant
-// reads them out ("le notizie del Post").
+// The Dashboard's News widget shows one of these feeds (its panel picks which); Juno reads them
+// out ("le notizie del Post") and adds or removes feeds ("aggiungi il Post alle notizie").
 import type { App, UI } from "../../runtime/src/api.ts";
 import { takeIntent } from "../../runtime/src/intent.ts";
 import { uiLang } from "../../runtime/src/lang.ts";
@@ -142,7 +141,7 @@ function draw(ui: UI, dir = 0): void {
       const title = l.startsWith("\u0001");
       s.text(title ? l.slice(1) : l, 40, 48 + i * 30, { level: title ? 15 : 11 });
     });
-    s.hints(["tap", "next"], ["double", "previous"], ["hold", "close"]);
+    s.hints(["tap", page + 1 < pages.length ? "next" : "back"], ["double", "back"]);
     ui.show(s);
     return;
   }
@@ -166,7 +165,7 @@ function draw(ui: UI, dir = 0): void {
       s.text(ago(h.date), 596, y + 4, { font: "small", right: true, level: on ? 9 : 5 });
       if (lines[1]) s.text(ui.wrap(lines.slice(1).join(" "), 470, "small")[0] ?? "", 44, y + 23, { font: "small", level: on ? 9 : 5 });
     });
-    s.hints(["tap", "next"], ["double", "previous"], ["hold", "open"]);
+    s.hints(["tap", "next"], ["double", "open"]);
   }
   ui.show(s);
 }
@@ -183,19 +182,17 @@ export default {
   },
   input(gesture, ui) {
     if (gesture === "release") return;
+    // The long press is Juno's (the right bar) and back (the left one): taps only.
     if (reading) {
-      if (gesture === "hold") { reading = null; turn = -1; draw(ui); void translateNear(); return; }
-      if (gesture === "tap" && page + 1 < pages.length) { page++; turn = 1; draw(ui); }
-      else if (gesture === "double" && page > 0) { page--; turn = -1; draw(ui); }
+      if (gesture === "tap" && page + 1 < pages.length) { page++; turn = 1; draw(ui); return; }
+      // The last page tapped, or a double tap: back to the headlines.
+      if (gesture === "tap" || gesture === "double") { reading = null; turn = -1; draw(ui); void translateNear(); }
       return;
     }
-    if (gesture === "hold" && items[sel]) { void open(ui, sel); return; }
+    if (gesture === "double" && items[sel]) { void open(ui, sel); return; }
     if (gesture === "tap") {
       if (!items.length || sel + 1 >= items.length) { turn = 1; void load(ui, feed + 1); }
       else { sel++; draw(ui, 1); void translateNear(); }
-    } else if (gesture === "double") {
-      if (sel === 0) { turn = -1; void load(ui, feed - 1, true); }
-      else { sel--; draw(ui, -1); void translateNear(); }
     }
   },
   stop() {

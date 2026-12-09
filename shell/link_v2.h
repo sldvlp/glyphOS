@@ -23,6 +23,9 @@
  *                    at the top of every screen (drawn by the glasses: it counts by itself)
  *   0x0C LANG        [0 English, 1 Italian, 2 Spanish, 3 French, 4 German, 5 Portuguese]   glyphOS's
  *                    own screens in it (kept across restarts)
+ *   0x0D JUNO        [state: 0 none, 1 listening, 2 thinking, 3 answer, 4 error] [voice 0-255]
+ *                    [page] [pages] [lines, '\n' between, at most 3]   Juno, the assistant, over
+ *                    whatever is on show (both lenses draw it: firmware's panel, the host's words)
  *   0x0A MIRROR      [0 off, 1 the view (VIEW events), 2 the view and the pixels (FRAME events)]
  *                    what the lenses show, for the phone (the right arm; both show the same)
  *   21/22/26/27/28   the draw protocol (Glyph CFW's), for the app tab on show
@@ -43,8 +46,8 @@
  * Glasses -> host
  *   0x81 HELLO       [version] [lens: 0 left, 1 right] [u16 LE width] [u16 LE height] [firmware version, UTF-8]
  *   0x82 TAB         [tab]                            the tab on show changed: draw it from scratch
- *   0x83 INPUT       [gesture: 1 tap, 2 double tap, 3 hold down, 4 hold up] in the app tab on
- *                    show (a long press opens the carousel, but in apps that talk: BEGIN)
+ *   0x83 INPUT       [gesture: 1 tap, 2 double tap] in the app tab on show; for Juno: 6 the right
+ *                    bar held (listening), 7 let go, 8 a tap on its panel, 9 a double tap on it
  *   0x84 HEAD        [1 up, 0 down]
  *   0x85 AUDIO       [seq] [i16 LE predictor] [u8 step index] [ADPCM, 4 bits a sample, low nibble first]
  *                    the right arm's microphone: 16 kHz, 20 ms (320 samples, 160 bytes) a message
@@ -79,6 +82,7 @@ enum {
 	L2_MIRROR = 0x0A,
 	L2_BADGE = 0x0B,
 	L2_LANG = 0x0C,
+	L2_JUNO = 0x0D,
 	L2_DIAG = 0x10,
 	L2_WAKE = 0x11,
 	L2_GESTURE = 0x12,

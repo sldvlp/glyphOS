@@ -5,7 +5,7 @@
  */
 import { App as Cap } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { config } from "../../runtime/src/config.ts";
+import { config, onConfig } from "../../runtime/src/config.ts";
 import { platform } from "../../runtime/src/platform.ts";
 import { Dashboard } from "../../runtime/src/dashboard.ts";
 import { Glasses } from "../../runtime/src/glasses.ts";
@@ -15,7 +15,7 @@ import { NavMap } from "./navmap.ts";
 import { timer } from "../../runtime/src/timer.ts";
 import { findNotes, parseNotes, writeNotes } from "../../runtime/src/notes.ts";
 import { assistantLink, setIntent } from "../../runtime/src/intent.ts";
-import { headlines, newsFeeds, sourceOf, type Feed } from "../../runtime/src/news.ts";
+import { headlines, KNOWN_FEEDS, newsFeeds, sourceOf, type Feed } from "../../runtime/src/news.ts";
 import { money, pct, quote, shortName } from "../../runtime/src/stocks.ts";
 import { weatherWords } from "../../runtime/src/dashboard.ts";
 import type { CustomWidget, DashPlace } from "../../runtime/src/config.ts";
@@ -73,6 +73,8 @@ const previewReady = dashLens.load().then(() => {
   dashLens.stand(0);
 }).catch(() => {});
 const dashboard = new Dashboard(null, msg => { glasses.send(msg); dashLens.host(msg); }, s => log(`dashboard: ${s}`));
+// Juno changed the settings (a stock, a feed, a widget): the Dashboard drawn again, the pages too.
+onConfig(() => { dashboard.refresh(); render(); });
 glasses.host = dashboard;
 (globalThis as any).glyphDashboard = dashboard;
 dashboard.info(__APP_VERSION__, []);
@@ -151,7 +153,7 @@ declare const __OS_VERSION__: string, __APP_VERSION__: string;
 /** A line drawing for each app (24 px box, stroked in the lenses' green). */
 const ICONS: Record<string, string> = {
   Dashboard: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15V11M11 15V9M15 15v-3"/>',
-  Assistant: '<path d="M12 3l1.8 4.9L19 9.7l-4.6 2.4L12 17l-2.4-4.9L5 9.7l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z"/>',
+  Juno: '<path d="M12 3l1.8 4.9L19 9.7l-4.6 2.4L12 17l-2.4-4.9L5 9.7l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z"/>',
   Navigator: '<path d="M4 11l16-7-7 16-2-7z"/>',
   Translate: '<path d="M4 6h9M8.5 4v2M6 6c.8 3 3 5.5 6 7M11 6c-.8 3-3 5.5-6 7"/><path d="M13 20l4-9 4 9M14.5 17h5"/>',
   Transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>',
@@ -166,7 +168,7 @@ const ICONS: Record<string, string> = {
   Mac: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
 };
 const ABOUT: Record<string, string> = {
-  Assistant: "From anywhere: hold the right touch bar 2 seconds, and speak (let go at once: it listens until you tap). The answer comes on the lenses. It runs glyphOS: opens apps, the weather, timers, notes, the way somewhere, news and notifications; it searches the web for the rest. Who answers is in Settings.",
+  Juno: "Juno is glyphOS's own assistant, over everything: hold the right touch bar anywhere (the Dashboard, a page, an app) and speak; let go and it answers in a panel at the bottom of the lenses (a tap: the next page; a double tap: away). It runs glyphOS: apps, the weather, timers, notes and mails, the way somewhere, the stocks it follows, the news feeds, the Dashboard's widgets; it searches the web for the rest. Or write to it here.",
   Translate: "Opens listening: what people say around you comes on the lenses in their language, and under it the translation into yours. Tap to pause. Hold the bar to translate what you say.",
   Transcribe: "The words around you, written on the lenses. Tap to start and stop.",
   Timer: "A timer on the lenses: tap to start and stop.",
@@ -215,7 +217,8 @@ function render(): void {
   $<HTMLButtonElement>("#connect").className = `${pair.ready ? "ghost" : "primary"} wide`;
 
   // The apps: the Dashboard (the glasses' Home) first.
-  const apps = [{ name: "Dashboard", tab: 0 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
+  // Juno is no tab on the glasses (it is over everything there): its page here, to write to it.
+  const apps = [{ name: "Dashboard", tab: 0 }, { name: "Juno", tab: -1 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
   $("#apps").innerHTML = apps.map(a =>
     `<button class="tile ${pair.ready && glasses.currentTab === a.tab ? "open" : ""}" data-tab="${a.tab}" data-name="${a.name}">${icon(a.name)}<span>${a.name}</span></button>`).join("");
   for (const b of document.querySelectorAll<HTMLButtonElement>("#apps .tile")) {
@@ -257,6 +260,7 @@ function openSheet(name: string, tab: number): void {
     return openOnGlasses(name, tab);
   }
   $("#sheet").hidden = false;
+  $<HTMLButtonElement>("#sheet-open").hidden = tab < 0;
   sheetHooks[name]?.();
   if (name === "Navigator") {
     navigation.locate();
@@ -461,18 +465,8 @@ async function setup(): Promise<void> {
   // in a panel (tap it). Saved as it changes; the lens above shows it.
   const BUILT: [string, string][] = [["clock", "Clock"], ["calendar", "Next event"], ["notifications", "Notifications"],
     ["weather", "Weather"], ["stocks", "Stocks"], ["chart", "Chart"], ["news", "News"]];
-  const NEWS: [string, string, string][] = [
-    ["ANSA", "https://www.ansa.it/sito/ansait_rss.xml", "ANSA (Italia)"],
-    ["Il Post", "https://www.ilpost.it/feed/", "Il Post"],
-    ["Corriere", "https://xml2.corriereobjects.it/rss/homepage.xml", "Corriere della Sera"],
-    ["Repubblica", "https://www.repubblica.it/rss/homepage/rss2.0.xml", "la Repubblica"],
-    ["Sole 24 Ore", "https://www.ilsole24ore.com/rss/italia.xml", "Il Sole 24 Ore"],
-    ["BBC", "https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World"],
-    ["Guardian", "https://www.theguardian.com/world/rss", "The Guardian"],
-    ["Verge", "https://www.theverge.com/rss/index.xml", "The Verge"],
-    ["Ars", "https://feeds.arstechnica.com/arstechnica/index", "Ars Technica"],
-    ["HN", "https://hnrss.org/frontpage", "Hacker News"],
-  ];
+  const NEWS = KNOWN_FEEDS;
+
   const dsh = () => config().dashboard ?? { strip: "ticker", chart: "" };
   const saveDash = async (patch: Record<string, unknown>) => {
     await saveSettings(patch as any);
@@ -973,7 +967,15 @@ async function setup(): Promise<void> {
   assistantLink.heard.add(turn => {
     if (waiting) { waiting.remove(); waiting = null; }
     if (!chatEl.lastElementChild || chatEl.lastElementChild.textContent !== turn.question) bubble("q", turn.question);
-    bubble(turn.error ? "a err" : "a", turn.answer);
+    const a = bubble(turn.error ? "a err" : "a", turn.answer);
+    // A mail drafted: its button (Mail opens with it, to check and send).
+    if (turn.link) {
+      const btn = document.createElement("a");
+      btn.className = "chat-link";
+      btn.href = turn.link.url;
+      btn.textContent = turn.link.label;
+      a.append(document.createElement("br"), btn);
+    }
   });
   $<HTMLFormElement>("#ask-form").onsubmit = e => {
     e.preventDefault();
@@ -982,9 +984,8 @@ async function setup(): Promise<void> {
     input.value = "";
     bubble("q", text);
     waiting = bubble("a wait", "…");
-    if (assistantLink.ask) assistantLink.ask(text);
-    else if (pair.ready) { setIntent("Assistant", { ask: text }); glasses.open("Assistant"); }
-    else { waiting.textContent = "Connect the glasses first: the assistant answers on them."; waiting.className = "a err"; waiting = null; }
+    // Juno answers here, and on the glasses when they are connected.
+    assistantLink.ask?.(text);
   };
 
   // The timer: any length, from here or from the assistant.
@@ -1034,11 +1035,12 @@ async function setup(): Promise<void> {
   // The ways there (up to three): drawn on the map, listed under it; one chosen (tap a card or a line).
   let options: RouteOption[] = [];
   let pick = 0;
+  let awaitingFix = false;
   const showOptions = () => {
     navMap.ways(options.map(o => o.line), pick, k => { pick = k; showOptions(); });
     $("#nav-routes").innerHTML = options.map((o, k) =>
       `<button class="route-opt${k === pick ? " sel" : ""}" data-k="${k}"><b>${fmtTime(o.duration)}</b><span>${fmtDist(o.distance)}</span>` +
-      `<small>${k === 0 ? "Fastest" : `+${fmtTime(Math.max(60, o.duration - options[0].duration))}`}${o.via ? ` · via ${escH(o.via)}` : ""}</small></button>`).join("");
+      `<small>${k === 0 ? t("Fastest") : `+${fmtTime(Math.max(60, o.duration - options[0].duration))}`}${o.via ? ` · ${t("via")} ${escH(o.via)}` : ""}</small></button>`).join("");
     for (const b of document.querySelectorAll<HTMLButtonElement>("#nav-routes .route-opt")) {
       b.onclick = () => { pick = Number(b.dataset.k); showOptions(); };
     }
@@ -1051,13 +1053,17 @@ async function setup(): Promise<void> {
     $("#nav-routes").innerHTML = "";
     const here = navigation.here;
     if (!chosen || !here) {
-      $("#nav-route").textContent = chosen && !here ? "Waiting for the GPS…" : "";
+      // No fix yet: the ways as soon as there is one (navState below).
+      awaitingFix = !!chosen && !here;
+      if (awaitingFix) navigation.locate();
+      $("#nav-route").textContent = awaitingFix ? t("Waiting for the GPS…") : "";
       return;
     }
-    $("#nav-route").textContent = "Finding the ways…";
+    awaitingFix = false;
+    $("#nav-route").textContent = t("Finding the ways…");
     try {
       options = await routeOptions(here, chosen.at, mode);
-      $("#nav-route").textContent = options.length > 1 ? `${options.length} ways` : "";
+      $("#nav-route").textContent = options.length > 1 ? `${options.length} ${t("ways")}` : "";
       showOptions();
     } catch (e) {
       $("#nav-route").textContent = (e as Error).message;
@@ -1108,6 +1114,7 @@ async function setup(): Promise<void> {
   const navState = () => {
     const n = navigation.state;
     if (n.position) navMap.here(n.position.latitude, n.position.longitude);
+    if (awaitingFix && navigation.here) { awaitingFix = false; void preview(); }
     $("#nav-go").hidden = n.active && !chosen;
     $("#nav-stop").hidden = !n.active;
     $("#nav-live").hidden = !n.active;
@@ -1115,8 +1122,8 @@ async function setup(): Promise<void> {
     if (n.active) {
       $("#nav-live-to").textContent = n.destination;
       const at = new Date(Date.now() + n.eta * 1000);
-      $("#nav-live-left").textContent = n.arrived ? "Arrived"
-        : `${fmtDist(n.remaining)} · ${fmtTime(n.eta)} · arriving ${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+      $("#nav-live-left").textContent = n.arrived ? t("Arrived")
+        : `${fmtDist(n.remaining)} · ${fmtTime(n.eta)} · ${t("arriving")} ${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
     }
     $("#nav-state").textContent = n.error || "";
   };
@@ -1125,7 +1132,7 @@ async function setup(): Promise<void> {
   $("#nav-go").onclick = async () => {
     const to = chosen ?? input.value.trim();
     if (!to) return;
-    $("#nav-state").textContent = "Finding the way...";
+    $("#nav-state").textContent = t("Finding the way...");
     glasses.open("Navigator"); // "Preparing your route" there, at once
     const said = await navigation.go(to, mode, pick).catch(e => (e as Error).message);
     if (!navigation.state.active) { $("#nav-state").textContent = said; return; }
@@ -1138,6 +1145,64 @@ async function setup(): Promise<void> {
     glasses.open("Navigator");
   };
   $("#nav-stop").onclick = () => { navigation.stop(); navMap.clear(); options = []; navState(); preview(); };
+
+  // Saved places: chips under the search (a tap: there; held: remove), and "Save" for the place
+  // chosen, or for where you are. The assistant knows them too: "portami a casa".
+  const favs = () => config().places ?? [];
+  const drawFavs = () => {
+    const el = $("#nav-favs");
+    el.innerHTML = favs().map((f, k) => `<button class="fav" data-k="${k}">★ ${escH(f.name)}</button>`).join("") +
+      `<button class="fav add" id="nav-fav-add">＋ ${escH(t("Save place"))}</button>`;
+    for (const b of el.querySelectorAll<HTMLButtonElement>(".fav[data-k]")) {
+      const f = favs()[Number(b.dataset.k)];
+      let held: ReturnType<typeof setTimeout> | null = null, wasHeld = false;
+      b.onpointerdown = () => { wasHeld = false; held = setTimeout(() => { wasHeld = true; b.classList.add("del"); b.textContent = `✕ ${t("Remove")} ${f.name}?`; }, 550); };
+      b.onpointerup = b.onpointerleave = () => { if (held) clearTimeout(held); held = null; };
+      b.onclick = async () => {
+        if (wasHeld) return;
+        if (b.classList.contains("del")) {
+          await saveSettings({ places: favs().filter(x => x !== f) });
+          return drawFavs();
+        }
+        chosen = { name: f.name, detail: f.detail, at: f.at };
+        input.value = f.name;
+        list.hidden = true;
+        void preview();
+      };
+    }
+    $("#nav-fav-add").onclick = () => {
+      const save = $("#nav-save");
+      save.hidden = !save.hidden;
+      $("#nav-save-what").textContent = chosen ? chosen.name : t("Where I am now");
+    };
+  };
+  const saveFav = async (name: string) => {
+    name = name.trim();
+    if (!name) return;
+    let place: { name: string; detail?: string; at: [number, number] };
+    if (chosen) {
+      place = { name, detail: chosen.detail ? `${chosen.name}, ${chosen.detail}` : chosen.name, at: chosen.at };
+    } else {
+      navigation.locate();
+      for (let i = 0; i < 40 && !navigation.here; i++) await new Promise(r => setTimeout(r, 250));
+      const p = navigation.here;
+      if (!p) return toast(t("Waiting for the GPS…"));
+      const named = await placeAt(p.latitude, p.longitude).catch(() => null);
+      place = { name, detail: named?.name || named?.city || "", at: [p.longitude, p.latitude] };
+    }
+    // One place per name: "Casa" again moves it.
+    const others = favs().filter(f => f.name.toLowerCase() !== name.toLowerCase());
+    await saveSettings({ places: [...others, place] });
+    $("#nav-save").hidden = true;
+    $<HTMLInputElement>("#nav-save-name").value = "";
+    drawFavs();
+    toast(`${t("Saved")}: ${name}`);
+  };
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#nav-save .seg button")) {
+    b.onclick = () => saveFav(t(b.dataset.name!));
+  }
+  $("#nav-save-form").onsubmit = e => { e.preventDefault(); void saveFav($<HTMLInputElement>("#nav-save-name").value); };
+  drawFavs();
 
   // Who answers and who listens.
   const ai = config().ai;

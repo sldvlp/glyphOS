@@ -6,10 +6,9 @@ import type { BackgroundGeolocationPlugin } from "@capacitor-community/backgroun
 import { CapacitorCalendar } from "@ebarooni/capacitor-calendar";
 import { GlyphNative, toBase64 } from "./native.ts";
 import type { App } from "../../runtime/src/api.ts";
-import { config, setConfig, type Config } from "../../runtime/src/config.ts";
+import { config, setConfig, setConfigSaver, type Config } from "../../runtime/src/config.ts";
 import type { AppLoader } from "../../runtime/src/glasses.ts";
 import { setPlatform } from "../../runtime/src/platform.ts";
-import assistant from "../../apps/assistant/app.ts";
 import navigator from "../../apps/navigator/app.ts";
 import news from "../../apps/news/app.ts";
 import stocks from "../../apps/stocks/app.ts";
@@ -24,7 +23,6 @@ const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>("Backg
 
 /** The apps that run on a phone (the others need a computer: `desktop: true`). */
 const APPS: { dir: string; app: App }[] = [
-  { dir: "assistant", app: assistant },
   { dir: "navigator", app: navigator },
   { dir: "translate", app: translate },
   { dir: "transcribe", app: transcribe },
@@ -111,6 +109,8 @@ export function useMobilePlatform(): void {
       ).then(w => { id = w; if (stopped) BackgroundGeolocation.removeWatcher({ id: w }); });
       return () => { stopped = true; if (id) BackgroundGeolocation.removeWatcher({ id }); };
     },
+    // mailto: and pages: the system opens them (Mail, Safari); the app stays as it is.
+    openUrl: url => { window.location.href = url; },
     speak: (text, language) => new Promise(resolve => {
       const synth = (globalThis as any).speechSynthesis as SpeechSynthesis | undefined;
       if (!synth) return resolve();
@@ -131,7 +131,7 @@ export function useMobilePlatform(): void {
       const lang = language === "auto" ? `auto:${likelyLocales().join(",")}` : LOCALE[language] ?? language;
       const r = await GlyphNative.transcribe({ wav: toBase64(wav), language: lang });
       if (r.language) heard(r.language);
-      return { text: r.text, language: r.language };
+      return { text: r.text, language: r.language, error: r.error };
     } : undefined,
   });
 }
@@ -170,6 +170,8 @@ function likelyLocales(): string[] {
 }
 
 export async function loadSettings(): Promise<void> {
+  // What Juno changes (stocks, feeds, the Dashboard): kept as the settings page keeps it.
+  setConfigSaver(async c => { await Preferences.set({ key: "config", value: JSON.stringify(c) }); });
   const v = (await Preferences.get({ key: "config" })).value;
   if (v) {
     try { setConfig(JSON.parse(v) as Config); } catch { /* the defaults */ }

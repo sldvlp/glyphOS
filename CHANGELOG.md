@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.36.0 + companion 0.30.0 (2026-12-09)
+
+- **Juno**, glyphOS's assistant, is no longer an app: the right bar held anywhere (the Dashboard,
+  a page, an app) and it listens; it answers in a panel along the bottom of the lenses, drawn by
+  both arms from one message (L2_JUNO 0x0D: listening with the voice's bars, thinking, the answer
+  in pages; a tap the next page, a double tap away; gone by itself once read). On the phone its
+  own page (write to it; a drafted mail's "Open in Mail").
+- Juno runs glyphOS (runtime/src/skills.ts): the Stocks watchlist ("aggiungi Apple alla borsa",
+  "togli Eni"), a company ("quanto vale Nvidia", "parlami dell'azienda Ferrari": price, ranges,
+  who it is), the News feeds (a paper, an address, a topic; "notizie su Formula 1"), the
+  Dashboard's widgets and strip ("metti il grafico di Nvidia nella home"), the weather's city,
+  a mail drafted, the web; the same as tools for the model. Settings it changes are kept and
+  shown at once (config.ts updateConfig).
+- Gestures: the long press is never an app's. Right: Juno. Left: back (an app to its page, the
+  pages to the Dashboard). An app's page opens with a tap of the right bar; Status: tap the next
+  quick setting, double tap opens it. News: double tap opens the article; Translate and
+  Transcribe listen with a tap.
+- Stocks: drawn at once with the prices already fetched (shared with the Dashboard, one request
+  per symbol every 30 s), redrawn only when something changed; a third page, the company (day
+  and 52-week range, volume, sector, exchange, two lines from Wikipedia in your language).
+- Lighter drawing everywhere: the letters stay on the glasses from page to page (they were sent
+  again at each one), the session no longer keeps a copy of the glasses nor a log of every
+  message, slides take 300 ms.
+- README: Juno, the new gestures, a video of the OS (docs/media).
+
+## companion 0.29.0 (2026-12-09; glasses unchanged, 0.35.0)
+
+- Navigator: saved places. Chips under the search (a tap: there; held: remove) and "Save place"
+  (Home, Work, Gym or any name) for the place chosen or where you are. The assistant knows them:
+  "portami a casa"; a "casa" not saved yet is said so (it was looked up as a town).
+- Navigator: the start waits for a precise fix (80 m) up to 10 s, not the phone's first guess from
+  cell towers; the ways are found once the GPS answers (they stayed on "Waiting for the GPS");
+  "arriving", "ways", "Fastest", "via" translated.
+- Assistant: speech on the iPhone tries every way before "I heard nothing": the on-device model,
+  Apple's servers, the same without hints and punctuation, then iOS 26's SpeechTranscriber
+  (downloads the language once). When all fail the glasses say why ("Voce non riconosciuta: ...").
+
+## 0.35.0 + companion 0.28.0 (2026-12-09)
+
+- In an app both bars are the app's: a tap on the left bar turns Weather's pages too (it left the
+  app). Out of an app: the left bar held 3 s, back to its page; on the pages, held 3 s, the
+  Dashboard. README: the touch bars' table.
+
+## 0.34.0 + companion 0.27.0 (2026-12-09)
+
+- Updating: "GLYPHOS v0.34.0" (the version coming in, from its image's header: builds now carry
+  their version there), one bar for both arms, and under it "L 45%   R 38%".
+- Assistant: held on either bar it listens (the left bar's hold did nothing in an app); let go of
+  that same bar and it answers.
+
+## 0.33.0 + companion 0.26.0 (2026-12-09)
+
+- The apps as pages: after the Dashboard and Status, a page for each app with its icon, its name
+  and a glance (the weather now, the latest headline, the stocks, the notifications); hold it
+  (either bar) to open the app. Tap / double tap (either bar) move through the pages; in an app
+  the right bar is the app's and the left bar goes back to its page. The left bar held long no
+  longer goes home; the right one held 3 s is the assistant.
+- Going back to the pages gives the app's memory back (Home needs the most): leaving an app for
+  Home could run out of it.
+- README: the pages, the touch bars, what comes with glyphOS now.
+
 ## 0.32.0 + companion 0.25.0 (2026-12-09)
 
 - No more carousel: the apps are pages after the Dashboard and Status. The left bar turns the

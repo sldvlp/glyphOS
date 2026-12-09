@@ -5,6 +5,7 @@
  * (routing.openstreetmap.de: car, bike, foot; no key), the speed limit from
  * OpenStreetMap (Overpass). The Navigator app draws it; the assistant starts it.
  */
+import { config } from "./config.ts";
 import { platform, type Position } from "./platform.ts";
 
 export type Mode = "car" | "bike" | "foot";
@@ -172,7 +173,7 @@ class Navigation {
       this.changed();
       return "No GPS fix yet: try again outside, or in a moment.";
     }
-    const found = typeof place === "string" ? await geocode(place, here) : place;
+    const found = typeof place === "string" ? favourite(place) ?? await geocode(place, here) : place;
     if (!found) {
       Object.assign(this.state, { routing: false, error: "Not found" });
       this.changed();
@@ -202,16 +203,24 @@ class Navigation {
   private fix(): Promise<Position> {
     // Where we were a few minutes ago is good enough to start (the route follows as we move):
     // waiting for a fresh fix took long, and in the background longer still.
-    if (this.state.position && Date.now() - this.state.position.at < 5 * 60_000) return Promise.resolve(this.state.position);
+    // But a precise one: the phone's first answer is often from the cell towers or Wi-Fi, hundreds of
+    // metres (or kilometres) off, and the route would start somewhere else.
+    const good = (p: Position | null) => !!p && (p.accuracy == null || p.accuracy <= 80);
+    const p0 = this.state.position;
+    if (p0 && good(p0) && Date.now() - p0.at < 5 * 60_000) return Promise.resolve(p0);
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("no GPS fix")), 20_000);
-      const off = this.on(() => {
-        if (this.state.position) {
-          clearTimeout(t);
-          off();
-          resolve(this.state.position);
-        }
-      });
+      const started = Date.now();
+      const done = (p: Position | null, e?: Error) => { clearInterval(tick); off(); p ? resolve(p) : reject(e); };
+      const check = () => {
+        const p = this.state.position;
+        const fresh = p && p.at >= started - 30_000 ? p : null;
+        if (good(fresh)) return done(fresh);
+        // 10 s without a precise one: the best there is (the route corrects itself as you move).
+        if (Date.now() - started > 10_000 && fresh && (fresh.accuracy ?? 0) < 1500) return done(fresh);
+        if (Date.now() - started > 25_000) return done(null, new Error("no GPS fix"));
+      };
+      const off = this.on(check);
+      const tick = setInterval(check, 1000);
     });
   }
 
@@ -308,6 +317,29 @@ class Navigation {
 export const navigation = new Navigation();
 
 export interface Place { name: string; detail?: string; at: LonLat }
+
+/** The same place in other words: "home" is "casa" (a favourite named in one language, asked in another). */
+const SAME: string[][] = [
+  ["casa", "home", "hogar", "maison", "zuhause", "zu hause", "a casa"],
+  ["lavoro", "ufficio", "work", "office", "trabajo", "oficina", "travail", "bureau", "arbeit", "büro", "trabalho", "escritório"],
+  ["palestra", "gym", "gimnasio", "salle de sport", "fitnessstudio", "academia"],
+  ["scuola", "school", "escuela", "école", "schule", "escola"],
+];
+/** "casa", "work"...: a word for one of the saved places, saved or not. */
+export function placeWord(name: string): boolean {
+  const n = name.toLowerCase().replace(/^(?:la |il |lo |l'|the |mi[ao] |my )/, "").trim();
+  return SAME.some(g => g.includes(n));
+}
+/** A saved place ("portami a casa", the Navigator's chips): the one named, if there is one. */
+export function favourite(name: string): Place | null {
+  const n = name.toLowerCase().replace(/^(?:la |il |lo |l'|the |mi[ao] |my )/, "").trim();
+  const group = SAME.find(g => g.includes(n));
+  const p = (config().places ?? []).find(f => {
+    const fn = f.name.toLowerCase().trim();
+    return fn === n || (group?.includes(fn) ?? false);
+  });
+  return p ? { name: p.name, detail: p.detail, at: p.at } : null;
+}
 
 /** Places matching what is typed so far, nearest first (Photon, OpenStreetMap): the app's suggestions. */
 export async function suggest(q: string, near?: Position | null, lang = "en"): Promise<Place[]> {

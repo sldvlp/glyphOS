@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Live transcript: what is said around you, as text on the glasses, in whatever language it is.
-// Tap: start / stop listening. Hold: listen while you hold. (The left bar: the other pages.)
+// Tap: start / stop listening. Hold: listen while you hold. (The left bar held 3 s: back to its page.)
 // The text is cut at each pause and sent to the speech service of the settings.
 import type { App, UI } from "../../runtime/src/api.ts";
 import { missing, transcribe } from "../../runtime/src/ai.ts";
@@ -45,7 +45,7 @@ function draw(ui: UI): void {
   }
   show.forEach((l, i) => s.text(l.text, 40, 50 + i * 30, { level: i === show.length - 1 ? 15 : 9 }));
   if (error && show.length) s.text(ui.wrap(error, WIDTH, "small")[0] ?? "", 40, 172, { font: "small", level: 10 });
-  else s.hints(["tap", on ? "stop" : "start"], ["hold", "listen"]);
+  else s.hints(["tap", on ? "stop" : "start"]);
   ui.show(s);
 }
 

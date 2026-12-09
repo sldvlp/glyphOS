@@ -1,9 +1,11 @@
 # glyphOS apps
 
-Each folder here is one app: one item in the glasses' carousel (a long press
-opens it). While it is on show, tap and double tap are the app's
-(`input("tap" | "double", ui)`); a long press goes back to the carousel. An app runs on the computer (later the phone
-too) in the glyphOS runtime (`runtime/`); the glasses only show what it draws.
+Each folder here is one app: a page of its own on the glasses, after the Dashboard and Status
+(its icon, its name, a glance; a tap on the right bar opens the app). While it is open the taps
+on both touch bars are the app's (`input("tap" | "double", ui)`); the long press never is: the
+right bar held is Juno, glyphOS's assistant, listening over the app (its answer in a panel at the
+bottom); the left bar held goes back to the app's page. An app runs on the phone or a computer in the glyphOS runtime (`runtime/`); the glasses only
+show what it draws. `ui.screen(1)` / `ui.screen(-1)`: a new page, sliding in as the glasses' own do.
 
 ```
 apps/
@@ -16,6 +18,11 @@ the runtime reloads the app on the glasses at once.
 
 | App | What it shows |
 |---|---|
+| `navigator` | Turn by turn from the phone's GPS, a head-up map that zooms with the speed, saved places |
+| `news` | Your feeds' headlines, translated; double tap opens the article |
+| `stocks` | Your watchlist; double tap: five days drawn, then the company (ranges, volume, who it is) |
+| `notifications` | The iPhone's notifications and the apps', newest first |
+| `translate`, `transcribe` | What is said around you, translated or written; tap to listen |
 | `timer` | A focus timer: the bar empties on the glasses by itself; a notification when done |
 | `notes` | Your Markdown as slides (`~/Documents/glyphOS/notes.md`): talks, recipes, checklists |
 | `weather` | Now, the next 12 hours, the next days (Open-Meteo, no key; your place in `runtime/config.json`) |

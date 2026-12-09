@@ -10,12 +10,12 @@ export function setIntent(app: string, data: Record<string, unknown>): void {
 }
 
 /**
- * The assistant, from the phone: typed questions go to `ask` (set while the Assistant is on show),
- * its answers come out to `heard` (the phone's sheet shows the conversation).
+ * Juno, from the phone: typed questions go to `ask` (juno.ts), its answers come out to `heard`
+ * (the phone's Juno page shows the conversation).
  */
 export const assistantLink = {
   ask: null as ((text: string) => void) | null,
-  heard: new Set<(turn: { question: string; answer: string; error?: boolean }) => void>(),
+  heard: new Set<(turn: { question: string; answer: string; error?: boolean; link?: { label: string; url: string } }) => void>(),
 };
 
 export function takeIntent(app: string): Record<string, unknown> | null {

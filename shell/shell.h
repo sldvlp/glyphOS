@@ -90,7 +90,8 @@ void shell_set_page(int page);
 void shell_set_choice(int k);
 bool shell_goto(int page);
 /* App tabs after the pages: the page indicator counts them. */
-void shell_set_apps(int apps);
+/* The apps (gsys's names: `stride` bytes each): a page each after Status. */
+void shell_set_apps(int apps, const char *names, int stride);
 /* The page indicator, for the system's other screens: `count` segments, the bright one from `from` to `to`. */
 void shell_indicator(struct gx_dl *d, int count, int from, int to, struct gx_timing t);
 /* Bytes the last list took, and the most it may take. */

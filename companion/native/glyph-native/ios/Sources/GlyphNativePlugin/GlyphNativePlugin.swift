@@ -7,6 +7,7 @@
 import Foundation
 import Capacitor
 import Speech
+import AVFoundation
 import UIKit
 import MapKit
 #if canImport(FoundationModels)
@@ -146,44 +147,106 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             Task {
                 // Every candidate language at once (not one after the other: the words come sooner).
                 var best: (text: String, language: String, confidence: Float)? = nil
-                await withTaskGroup(of: (String, String, Float)?.self) { group in
+                var why: [String] = []
+                await withTaskGroup(of: (String, String, Float, String)?.self) { group in
                     for locale in candidates.isEmpty ? ["en-US"] : candidates {
                         group.addTask {
-                            // On the phone first; nothing (the language's on-device model missing or
-                            // weak, as Italian often is): Apple's servers, which know it well.
-                            var r = await Self.recognize(url: url, locale: locale, onDevice: true)
-                            if r == nil || r!.text.isEmpty { r = await Self.recognize(url: url, locale: locale, onDevice: false) }
-                            guard let r = r, !r.text.isEmpty else { return nil }
-                            return (r.text, locale, r.confidence)
+                            let (text, conf, failures) = await Self.recognizeAny(url: url, locale: locale)
+                            return (text, locale, conf, failures)
                         }
                     }
                     for await r in group {
-                        if let r = r, best == nil || r.2 > best!.confidence { best = (r.0, r.1, r.2) }
+                        guard let r = r else { continue }
+                        if r.0.isEmpty { if !r.3.isEmpty { why.append(r.3) }; continue }
+                        if best == nil || r.2 > best!.confidence { best = (r.0, r.1, r.2) }
                     }
                 }
                 try? FileManager.default.removeItem(at: url)
-                call.resolve(["text": best?.text ?? "", "language": best.map { String($0.language.prefix(2)) } ?? ""])
+                var out: [String: Any] = ["text": best?.text ?? "", "language": best.map { String($0.language.prefix(2)) } ?? ""]
+                if best == nil, !why.isEmpty { out["error"] = why.joined(separator: "; ") }
+                call.resolve(out)
             }
         }
     }
+
+    /// One language, every way the phone has, until one hears words: its on-device model; Apple's
+    /// servers; the same without the hints and punctuation (some languages refuse them); iOS 26's
+    /// SpeechTranscriber (its own models, downloaded once per language). What went wrong, if all
+    /// failed: so the glasses say why, not just "I heard nothing".
+    private static func recognizeAny(url: URL, locale: String) async -> (String, Float, String) {
+        var failures: [String] = []
+        for (onDevice, plain) in [(true, false), (false, false), (false, true)] {
+            switch await recognize(url: url, locale: locale, onDevice: onDevice, plain: plain) {
+            case .success(let r) where !r.text.isEmpty: return (r.text, r.confidence, "")
+            case .success: break
+            case .failure(let e): failures.append(e.text)
+            }
+        }
+        #if canImport(FoundationModels) // the iOS 26 SDK, which has SpeechTranscriber too
+        if #available(iOS 26.0, *) {
+            do {
+                let text = try await transcribe26(url: url, locale: locale)
+                if !text.isEmpty { return (text, 0.5, "") }
+            } catch {
+                failures.append("transcriber: \(error.localizedDescription)")
+            }
+        }
+        #endif
+        var seen = Set<String>()
+        return ("", 0, failures.filter { seen.insert($0).inserted }.joined(separator: ", "))
+    }
+
+    #if canImport(FoundationModels)
+    @available(iOS 26.0, *)
+    private static func transcribe26(url: URL, locale: String) async throws -> String {
+        guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: locale)) else {
+            throw Failure(text: "\(locale) not supported")
+        }
+        let transcriber = SpeechTranscriber(locale: supported, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
+        if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await install.downloadAndInstall()
+        }
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let collect = Task { () throws -> String in
+            var text = ""
+            for try await r in transcriber.results where r.isFinal {
+                text += String(r.text.characters)
+            }
+            return text
+        }
+        let file = try AVAudioFile(forReading: url)
+        if let last = try await analyzer.analyzeSequence(from: file) {
+            try await analyzer.finalizeAndFinish(through: last)
+        } else {
+            await analyzer.cancelAndFinishNow()
+        }
+        return try await collect.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    #endif
+
+    struct Failure: Error { let text: String }
 
     /// Words the assistant hears often: they tip the recognizer ("timer", not "mini timer").
     private static let hints = ["timer", "minuti", "minuto", "secondi", "ore", "meteo", "che tempo fa", "domani", "dopodomani",
                                 "settimana", "promemoria", "calendario", "appuntamento", "naviga", "portami", "note", "glyphOS",
                                 "minutes", "weather", "reminder", "tomorrow"]
 
-    private static func recognize(url: URL, locale: String, onDevice: Bool) async -> (text: String, confidence: Float)? {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)), recognizer.isAvailable else {
-            return nil
+    private static func recognize(url: URL, locale: String, onDevice: Bool, plain: Bool) async -> Result<(text: String, confidence: Float), Failure> {
+        let way = onDevice ? "on device" : "server"
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)) else {
+            return .failure(Failure(text: "\(locale): no recognizer"))
         }
-        if onDevice && !recognizer.supportsOnDeviceRecognition { return nil }
+        guard recognizer.isAvailable else { return .failure(Failure(text: "\(locale) \(way): not available")) }
+        if onDevice && !recognizer.supportsOnDeviceRecognition { return .failure(Failure(text: "\(locale): no on-device model")) }
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
         request.requiresOnDeviceRecognition = onDevice
-        request.taskHint = .dictation
-        request.contextualStrings = hints
-        if #available(iOS 16, *) { request.addsPunctuation = true }
-        return await withCheckedContinuation { (cont: CheckedContinuation<(text: String, confidence: Float)?, Never>) in
+        if !plain {
+            request.taskHint = .dictation
+            request.contextualStrings = hints
+            if #available(iOS 16, *) { request.addsPunctuation = true }
+        }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Result<(text: String, confidence: Float), Failure>, Never>) in
             var done = false
             recognizer.recognitionTask(with: request) { result, error in
                 if done { return }
@@ -191,10 +254,13 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
                     done = true
                     let segs = result.bestTranscription.segments
                     let conf = segs.isEmpty ? 0 : segs.map { $0.confidence }.reduce(0, +) / Float(segs.count)
-                    cont.resume(returning: (result.bestTranscription.formattedString, conf))
-                } else if error != nil {
+                    cont.resume(returning: .success((result.bestTranscription.formattedString, conf)))
+                } else if let error = error {
                     done = true
-                    cont.resume(returning: nil) // "no speech" is not a failure: nothing was said
+                    let e = error as NSError
+                    // 1110: "no speech detected" (nothing said): not a failure, nothing heard.
+                    if e.code == 1110 { cont.resume(returning: .success(("", 0))); return }
+                    cont.resume(returning: .failure(Failure(text: "\(locale) \(way): \(e.localizedDescription) (\(e.code))")))
                 }
             }
         }
