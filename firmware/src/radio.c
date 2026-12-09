@@ -9,8 +9,10 @@
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
 
 #include "board.h"
+#include "ancs.h"
 #include "link.h"
 
 LOG_MODULE_REGISTER(radio, LOG_LEVEL_INF);
@@ -31,12 +33,29 @@ static struct bt_uuid_128 link_tx = BT_UUID_INIT_128(LINK_UUID(0x0003)); /* glas
 
 static atomic_t connections;
 static bool tx_subscribed;
+/* The connection the last link message came over (the phone app's, for ANCS). */
+static struct bt_conn *last_writer;
 
 static ssize_t on_rx(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf, uint16_t len,
 		     uint16_t offset, uint8_t flags)
 {
+	if (conn != last_writer) {
+		if (last_writer) {
+			bt_conn_unref(last_writer);
+		}
+		last_writer = bt_conn_ref(conn);
+	}
 	glyphos_ble_rx(buf, len);
 	return len;
+}
+
+void radio_pair_writer(void)
+{
+	if (!last_writer || !board_is_right()) {
+		return;
+	}
+	int err = bt_conn_set_security(last_writer, BT_SECURITY_L2);
+	LOG_INF("pairing with the phone for its notifications (%d)", err);
 }
 
 static void on_tx_ccc(const struct bt_gatt_attr *attr, uint16_t value)
@@ -80,11 +99,30 @@ static void advertise(struct k_work *w)
 }
 static K_WORK_DELAYABLE_DEFINE(advertise_work, advertise);
 
+struct bond_match {
+	const bt_addr_le_t *who;
+	bool yes;
+};
+
+static void bond_seen(const struct bt_bond_info *info, void *data)
+{
+	struct bond_match *m = data;
+	if (bt_addr_le_eq(&info->addr, m->who)) {
+		m->yes = true;
+	}
+}
+
 static void connected(struct bt_conn *conn, uint8_t err)
 {
 	if (!err) {
 		atomic_inc(&connections);
 		LOG_INF("connected");
+		/* A phone paired before (the iPhone, for its notifications): encrypted again at once. */
+		struct bond_match m = {bt_conn_get_dst(conn), false};
+		bt_foreach_bond(BT_ID_DEFAULT, bond_seen, &m);
+		if (m.yes && board_is_right()) {
+			bt_conn_set_security(conn, BT_SECURITY_L2);
+		}
 	}
 	/* Room for one more (a second phone, or a computer doing an update). */
 	k_work_reschedule(&advertise_work, K_MSEC(100));
@@ -93,14 +131,28 @@ static void connected(struct bt_conn *conn, uint8_t err)
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	atomic_dec(&connections);
+	if (conn == last_writer) {
+		bt_conn_unref(last_writer);
+		last_writer = NULL;
+	}
+	ancs_disconnected(conn);
 	LOG_INF("disconnected (0x%02x)", reason);
 	/* Once the connection object is free again. */
 	k_work_reschedule(&advertise_work, K_MSEC(100));
 }
 
+static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
+{
+	LOG_INF("security level %d (%d)", level, err);
+	if (!err && level >= BT_SECURITY_L2 && board_is_right()) {
+		ancs_secured(conn);
+	}
+}
+
 BT_CONN_CB_DEFINE(conn_cb) = {
 	.connected = connected,
 	.disconnected = disconnected,
+	.security_changed = security_changed,
 };
 
 int radio_init(void)
@@ -109,6 +161,11 @@ int radio_init(void)
 	if (err) {
 		LOG_ERR("Bluetooth: %d", err);
 		return err;
+	}
+	/* The phones paired before (bonds, in the settings partition). */
+	settings_load_subtree("bt");
+	if (board_is_right()) {
+		ancs_init();
 	}
 	bt_addr_le_t addr;
 	size_t count = 1;

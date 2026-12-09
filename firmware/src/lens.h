@@ -26,6 +26,7 @@ struct lens_numbers {
 	uint32_t uptime_s;
 	uint32_t frames;
 	uint32_t clock_min;     /* the master's clock, minutes since 1970: both lenses tell the same time */
+	uint8_t brightness;     /* the panel's level, 0..42: both lenses equally bright */
 };
 
 /* What the master shows: the system's view (system.h), and its numbers. */
@@ -45,6 +46,9 @@ void lens_publish(const struct lens_state *s);
 
 /* On the slave: a gesture on its touch bar, for the master. */
 void lens_gesture(enum gesture g);
+
+/* On the master: the view's packets to the phone too (L2_VIEW), for the app's own lens. */
+void lens_host_view(bool on);
 
 /* The slave: which app frames it has (the master waits for them, shell/system.c). */
 void lens_report_app(uint8_t tab, uint8_t count);

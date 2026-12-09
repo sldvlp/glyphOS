@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "server.h"
 
+#include <math.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -14,6 +15,10 @@
 #include "gx_list.h"
 #include "gesture.h"
 #include "headcal.h"
+#include "recovery.h"
+#include "light.h"
+#include "mic.h"
+#include "prefs.h"
 #include "imu.h"
 #include "lens.h"
 #include "link.h"
@@ -30,8 +35,10 @@ LOG_MODULE_REGISTER(server, LOG_LEVEL_INF);
 /* Looking up opens the shell, looking down closes it. Degrees, with some hysteresis. */
 #define TILT_UP 62
 #define TILT_DOWN 50
-#define TILT_UP_MS 150
-#define TILT_DOWN_MS 300
+#define TILT_UP_MS 250
+#define TILT_DOWN_MS 600
+/* A touch on the arm jolts the IMU: the head is not taken for down right after one. */
+#define TOUCH_STILL_MS 1500
 #define TILT_POLL_MS 40
 #define IDLE_POLL_MS 20 /* the touch bar and gestures, while nothing moves */
 #define IDLE_CLOSE_MS 30000 /* a screen woken by a gesture goes off by itself */
@@ -40,7 +47,7 @@ LOG_MODULE_REGISTER(server, LOG_LEVEL_INF);
 #define SPLASH_MAX_MS 6000
 
 enum { EV_TOUCH = 1, EV_HOST, EV_FOLLOW, EV_SLAVE_GESTURE, EV_PEER };
-K_MSGQ_DEFINE(events, sizeof(uint8_t), 16, 1);
+K_MSGQ_DEFINE(events, sizeof(uint8_t), 64, 1);
 
 static uint8_t fb[DISPLAY_STRIDE * DISPLAY_H]; /* the canvas, 640 x 200 */
 static uint32_t sums[DISPLAY_H];               /* a checksum per row: only changed rows are sent */
@@ -51,12 +58,17 @@ static struct lens_state published;    /* master: what the slave was last told *
 static struct lens_state followed;     /* slave: the master's latest view */
 static K_MUTEX_DEFINE(follow_lock);
 static bool head_up;
+static struct prefs prefs;
+static uint8_t level = DISPLAY_LEVEL_DEFAULT; /* the panel's brightness now */
+static int light_err = -ENODEV;
+static bool in_case;                       /* on power: in the case, charging */
 static int64_t last_input;
 /* For the diagnostics (debug_message): how the arm came up, and what it has seen. */
 static int touch_err = -EAGAIN, imu_err = -EAGAIN;
 static int last_tilt = 127; /* degrees; 127: never read */
 static uint16_t touch_events, gesture_count;
 static uint32_t stat_frames, stat_frame_us, link_messages;
+static uint32_t drawn_us = 30000; /* a frame that changed rows: drawn and sent (ema) */
 
 /* ── memory: the system heap ───────────────────────────────────────────── */
 
@@ -89,6 +101,24 @@ static uint32_t row_sum(const uint8_t *row)
 	return h;
 }
 
+/*
+ * The mirror: what the lens shows, for the phone (L2_MIRROR). The rows that changed are marked
+ * here and sent by a thread of its own a few times a second, run-length coded (a lens is mostly
+ * black): the frames on the panel never wait for Bluetooth.
+ */
+static atomic_t mirror_on;
+static atomic_t mirror_rows[(DISPLAY_H + 31) / 32];
+
+static void mirror_dirty(int first, int last)
+{
+	if (!atomic_get(&mirror_on)) {
+		return;
+	}
+	for (int y = first; y <= last; y++) {
+		atomic_or(&mirror_rows[y / 32], BIT(y % 32));
+	}
+}
+
 /* Sends the rows of fb that changed since the last frame. */
 static void push(uint32_t c0)
 {
@@ -102,7 +132,9 @@ static void push(uint32_t c0)
 		}
 	}
 	if (first >= 0) {
+		mirror_dirty(first, last);
 		display_rows(fb, first, last);
+		drawn_us = (drawn_us * 7 + k_cyc_to_us_floor32(k_cycle_get_32() - c0)) / 8;
 	}
 	stat_frame_us = (stat_frame_us * 7 + k_cyc_to_us_floor32(k_cycle_get_32() - c0)) / 8;
 	stat_frames++;
@@ -186,6 +218,90 @@ static void set_time(void *user, uint32_t local_epoch)
 	clock_base = local_epoch - (uint32_t)(k_uptime_get() / 1000);
 }
 
+static void publish(void);
+
+/*
+ * Once a second, the master: in the case or not, and the brightness (the
+ * light sensor's, when automatic). The left arm takes the level from the
+ * master (lens numbers), so both lenses are equally bright.
+ */
+static void power_tick(void)
+{
+	static int64_t next;
+	static int smooth = -1;
+	int64_t now = k_uptime_get();
+	if (now < next) {
+		return;
+	}
+	next = now + 1000;
+	int vbus = board_vbus_present();
+	bool was = in_case;
+	in_case = vbus == 1;
+	if (in_case != was) {
+		LOG_INF("%s the case", in_case ? "in" : "out of");
+		if (in_case && board_is_right() && gs.v.on) {
+			gsys_head(&gs, false, now); /* the screen goes off */
+			head_up = false;
+			publish();
+		}
+	}
+	if (!board_is_right()) {
+		return;
+	}
+	uint8_t want = prefs.brightness;
+	if (want == PREFS_BRIGHTNESS_AUTO) {
+		int lux = light_err ? -1 : light_lux();
+		if (lux < 0) {
+			want = DISPLAY_LEVEL_DEFAULT;
+		} else {
+			int l = light_level(lux);
+			smooth = smooth < 0 ? l * 4 : (smooth * 3 + l * 4) / 4; /* x4, a quarter of the way each second */
+			want = (uint8_t)((smooth + 2) / 4);
+			if (want > level - 2 && want < level + 2) {
+				want = level; /* small changes: no flicker */
+			}
+		}
+	}
+	if (want != level) {
+		level = want;
+		display_brightness(level);
+		publish();
+	}
+}
+
+static void set_brightness(uint8_t l)
+{
+	if (l != PREFS_BRIGHTNESS_AUTO && l > DISPLAY_LEVEL_MAX) {
+		l = DISPLAY_LEVEL_MAX;
+	}
+	prefs.brightness = l;
+	prefs_save(&prefs);
+	if (l != PREFS_BRIGHTNESS_AUTO) {
+		level = l;
+		display_brightness(level);
+		publish();
+	}
+}
+
+static bool port_brightness(void *user, int step)
+{
+	ARG_UNUSED(user);
+	/* The shell's steps: 0 automatic, 1..7 these levels. */
+	static const uint8_t levels[8] = {PREFS_BRIGHTNESS_AUTO, 3, 6, 12, 19, 26, 34, 42};
+	if (board_is_right() && step >= 0 && step < 8) {
+		set_brightness(levels[step]);
+	}
+	return true;
+}
+
+static void port_listen(void *user, bool on)
+{
+	ARG_UNUSED(user);
+	if (board_is_right()) {
+		mic_listen(on); /* the right arm's microphone */
+	}
+}
+
 static bool port_calibrate(void *user, int step)
 {
 	ARG_UNUSED(user);
@@ -211,7 +327,8 @@ static void publish(void)
 			    .messages = (uint16_t)n.link_messages,
 			    .uptime_s = n.uptime_s,
 			    .frames = n.frames,
-			    .clock_min = sys_now() / 60};
+			    .clock_min = sys_now() / 60,
+			    .brightness = level};
 	if (memcmp(&st, &published, sizeof st) != 0) {
 		published = st;
 		lens_publish(&st);
@@ -223,6 +340,9 @@ static void publish(void)
 /* Master: a gesture, on either arm's touch bar. */
 static void act(enum gesture g)
 {
+	if (in_case && !gs.v.on) {
+		return; /* touched in the case: no screen */
+	}
 	last_input = k_uptime_get();
 	gsys_gesture(&gs, g, last_input);
 	publish();
@@ -236,7 +356,16 @@ static void gesture(enum gesture g)
 	gesture_count++;
 	LOG_INF("%s on the %s arm", gesture_name(g), board_is_right() ? "right" : "left");
 	if (board_is_right()) {
-		act(g);
+		if (g == GESTURE_HOME) {
+			/* The right bar held 3 s: the assistant (the left one's: the Dashboard). */
+			if (!(in_case && !gs.v.on)) {
+				last_input = k_uptime_get();
+				gsys_assist(&gs, last_input);
+				publish();
+			}
+		} else {
+			act(g);
+		}
 	} else {
 		lens_gesture(g); /* the master decides, for both */
 	}
@@ -253,6 +382,10 @@ static void follow(void)
 		clock_base = st.numbers.clock_min * 60 - (uint32_t)(k_uptime_get() / 1000);
 	}
 	master_numbers = st.numbers; /* before the view: a refresh shows them */
+	if (st.numbers.brightness <= DISPLAY_LEVEL_MAX && st.numbers.brightness != level) {
+		level = st.numbers.brightness;
+		display_brightness(level);
+	}
 	have_master_numbers = true;
 	st.view.at = lens_master_to_local(st.view.at); /* the master's moment, on our clock */
 	gsys_follow(&gs, &st.view, k_uptime_get());
@@ -281,10 +414,10 @@ static void port_report(void *user, uint8_t tab, uint8_t count)
 	lens_report_app(tab, count);
 }
 
-static atomic_t slave_gestures[4];
+static atomic_t slave_gestures[6];
 static void on_slave_gesture(enum gesture g)
 {
-	atomic_inc(&slave_gestures[g & 3]);
+	atomic_inc(&slave_gestures[g <= GESTURE_HOME ? g : 0]);
 	uint8_t ev = EV_SLAVE_GESTURE;
 	k_msgq_put(&events, &ev, K_NO_WAIT);
 }
@@ -308,31 +441,95 @@ static void handle_touch(void)
 
 static int64_t tilt_at, tilt_since;
 
+/*
+ * Worn, or lying somewhere? The G1 has no sensor for it, so the IMU tells: on a head the glasses
+ * never stay perfectly still (breath, pulse, the neck), and they are level (little roll). The
+ * screen comes on only for a head that was looking ahead a moment ago and then looked up: not for
+ * glasses put down at an angle, nor turning over in a bag. Still for long with the screen on:
+ * taken off, the screen goes off.
+ */
+#define MOVE_MIN 0.0025f     /* a change of the gravity vector (unit length) that is motion: ~0.15 degrees */
+#define AHEAD_RECENT_MS 10000 /* the head looked ahead (or down) this recently: it can look up now */
+#define MOVED_RECENT_MS 15000
+#define STILL_OFF_MS 120000  /* on, and not a tremor for this long: not on a head */
+#define ROLL_MAX 0.64f       /* sideways component of gravity (unit, ~40 degrees): beyond, not worn upright */
+
+static int64_t ahead_at, moved_at;
+static float last_g[3];
+static bool have_last_g;
+
 static void poll_head(void)
 {
-	if (!board_is_right()) {
-		return; /* the master's IMU decides, for both */
+	if (!board_is_right() || in_case) {
+		return; /* the master's IMU decides, for both; in the case nobody looks */
 	}
 	int64_t now = k_uptime_get();
 	if (now - tilt_at < TILT_POLL_MS) {
 		return;
 	}
 	tilt_at = now;
-	int deg;
-	bool up;
-	if (headcal_valid()) {
-		float g[3];
-		if (imu_gravity(g)) {
-			return;
+	float g[3];
+	if (imu_gravity(g)) {
+		return;
+	}
+	float n = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+	if (n < 1.0f) {
+		return;
+	}
+	float u[3] = {g[0] / n, g[1] / n, g[2] / n};
+	if (have_last_g) {
+		float d = fabsf(u[0] - last_g[0]) + fabsf(u[1] - last_g[1]) + fabsf(u[2] - last_g[2]);
+		if (d > MOVE_MIN) {
+			moved_at = now;
 		}
+	}
+	memcpy(last_g, u, sizeof last_g);
+	have_last_g = true;
+	bool level = fabsf(u[1]) < ROLL_MAX;
+
+	int deg;
+	bool up, ahead;
+	if (headcal_valid()) {
 		int pct = headcal_progress(g);
 		deg = pct; /* in the diagnostics: % of the way to the calibrated angle */
 		up = head_up ? pct > CAL_DOWN_PCT : pct >= CAL_UP_PCT;
+		int raw = (int)lrintf(atan2f(g[0], g[2]) * 57.29578f);
+		ahead = pct <= CAL_DOWN_PCT && raw > -30 && raw < 75; /* and not upside down */
 	} else {
-		if (imu_tilt(&deg)) {
-			return;
-		}
+		deg = (int)lrintf(atan2f(g[0], g[2]) * 57.29578f);
 		up = head_up ? deg > TILT_DOWN : deg >= TILT_UP;
+		ahead = deg <= TILT_DOWN && deg > -40;
+	}
+	if (ahead && level) {
+		ahead_at = now;
+	}
+	if (!head_up && up) {
+		/* Only a head that looked ahead a moment ago, moving, upright. */
+		/*
+		 * Worn: upright and moving. ("Looked ahead a moment ago" is no longer asked: with a
+		 * calibration whose "ahead" was not quite the usual posture it never held, and the
+		 * screen never came on.)
+		 */
+		bool worn = level && now - moved_at < MOVED_RECENT_MS;
+		if (!worn) {
+			static int64_t said;
+			if (now - said > 3000) { /* why the screen did not come on: in the log */
+				said = now;
+				LOG_INF("up (%d%s) but not taken: %s", deg, headcal_valid() ? "%" : " deg",
+					!level ? "tilted sideways" : "not moving: not worn?");
+			}
+			up = false;
+		}
+	}
+	if (gs.v.on && !gsys_calibrating(&gs) && now - moved_at > STILL_OFF_MS && now - last_input > STILL_OFF_MS) {
+		LOG_INF("still for %d s: not worn, screen off", STILL_OFF_MS / 1000);
+		moved_at = now;
+		head_up = false;
+		k_mutex_lock(&lock, K_FOREVER);
+		gsys_head(&gs, false, now);
+		publish();
+		k_mutex_unlock(&lock);
+		return;
 	}
 	last_tilt = deg;
 	if (up == head_up) {
@@ -341,6 +538,9 @@ static void poll_head(void)
 	}
 	if (now - tilt_since < (up ? TILT_UP_MS : TILT_DOWN_MS)) {
 		return;
+	}
+	if (!up && now - last_input < TOUCH_STILL_MS) {
+		return; /* tapping the bar, not looking down */
 	}
 	if (gsys_calibrating(&gs)) {
 		head_up = up; /* the screen stays while calibrating */
@@ -409,7 +609,8 @@ size_t server_diag(uint8_t *d, size_t cap)
 	put16(d + 29, (uint16_t)(int16_t)(last_tilt == 127 ? INT16_MIN : last_tilt));
 	put32(d + 31, touch_chip_id());
 	size_t n = 35;
-	for (const char *ver = GLYPHOS_VERSION; *ver && n < cap; ver++) {
+	const char *ver = recovery_safe_mode() ? GLYPHOS_VERSION " SAFE MODE" : GLYPHOS_VERSION;
+	for (; *ver && n < cap; ver++) {
 		d[n++] = (uint8_t)*ver;
 	}
 	return n;
@@ -465,6 +666,28 @@ static bool debug_message(const uint8_t *msg, uint32_t len)
 		memset(sums, 0xff, sizeof sums);
 		k_mutex_unlock(&lock);
 		send_diag();
+		return true;
+	case L2_ANCS:
+		radio_pair_writer();
+		return true;
+	case L2_MIC:
+		if (len >= 2 && board_is_right()) {
+			mic_listen(msg[1] != 0);
+		}
+		return true;
+	case L2_MIRROR:
+		if (len >= 2 && board_is_right()) {
+			lens_host_view(msg[1] != 0);
+			atomic_set(&mirror_on, msg[1] == 2); /* the pixels too: only if asked (Bluetooth) */
+			for (int i = 0; i < ARRAY_SIZE(mirror_rows); i++) {
+				atomic_set(&mirror_rows[i], msg[1] == 2 ? -1 : 0); /* on: the whole picture first */
+			}
+		}
+		return true;
+	case L2_BRIGHTNESS:
+		if (len >= 2 && board_is_right()) {
+			set_brightness(msg[1]);
+		}
 		return true;
 	case L2_HEADUP: {
 		uint8_t step = len >= 2 ? msg[1] : 3;
@@ -643,7 +866,14 @@ static void splash(void)
 
 static void run(void *a, void *b, void *c)
 {
+	recovery_feed();
+	/* The time of day from before a restart (an update, a reset): a few seconds lost at most. */
+	uint32_t kept = recovery_clock();
+	if (kept) {
+		clock_base = kept + 3 - (uint32_t)(k_uptime_get() / 1000);
+	}
 	splash();
+	recovery_feed();
 	/* The IMU and microphone rail: Even's firmware powers it on both arms; the I2C bus with the touch bar needs it. */
 	board_imu_power(true);
 	k_msleep(5);
@@ -657,17 +887,45 @@ static void run(void *a, void *b, void *c)
 	}
 	if (board_is_right()) {
 		headcal_load();
+		prefs_load(&prefs);
+		static const uint8_t levels[8] = {PREFS_BRIGHTNESS_AUTO, 3, 6, 12, 19, 26, 34, 42};
+		for (uint8_t k = 0; k < 8; k++) {
+			if (levels[k] == prefs.brightness) {
+				gs.bright_step = k;
+			}
+		}
+	}
+	light_err = light_init();
+	if (board_is_right()) {
+		int merr = mic_init();
+		if (merr) {
+			LOG_WRN("no microphone: %d", merr);
+		}
 	}
 	lens_on_peer(on_peer);
 	lens_init(on_follow, on_slave_gesture);
 
 	for (;;) {
 		uint8_t ev;
+		recovery_feed();
+		if (k_uptime_get() > 60000) {
+			recovery_healthy();
+		}
+		if (clock_base) {
+			recovery_keep_clock(sys_now());
+		}
 		panel_rescue();
-		/* Frames on the master's ticks, on both arms: the two lenses change together. */
-		k_timeout_t wait = gsys_animating(&gs)
-					   ? K_MSEC(GX_FRAME_MS - (int)(lens_shared_now() % GX_FRAME_MS))
-					   : K_MSEC(IDLE_POLL_MS);
+		k_mutex_lock(&lock, K_FOREVER);
+		power_tick();
+		k_mutex_unlock(&lock);
+		/*
+		 * While something moves, the next frame as soon as it is due: GX_FRAME_MS after the last
+		 * one began, at once if that one took longer. Every frame draws the moment it will be seen
+		 * (below), so the two lenses agree without waiting on shared ticks, and none is lost.
+		 */
+		static int64_t frame_began;
+		int64_t due = frame_began + GX_FRAME_MS - k_uptime_get();
+		k_timeout_t wait = gsys_animating(&gs) ? K_MSEC(due > 0 ? due : 0) : K_MSEC(IDLE_POLL_MS);
 		while (k_msgq_get(&events, &ev, wait) == 0) {
 			wait = K_NO_WAIT;
 			k_mutex_lock(&lock, K_FOREVER);
@@ -688,7 +946,7 @@ static void run(void *a, void *b, void *c)
 					publish();
 				}
 			} else if (ev == EV_SLAVE_GESTURE) {
-				for (int g = GESTURE_TAP; g <= GESTURE_LONG_PRESS; g++) {
+				for (int g = GESTURE_TAP; g <= GESTURE_HOME; g++) {
 					for (atomic_val_t n = atomic_set(&slave_gestures[g], 0); n > 0; n--) {
 						LOG_INF("%s on the left arm", gesture_name((enum gesture)g));
 						act((enum gesture)g);
@@ -697,6 +955,12 @@ static void run(void *a, void *b, void *c)
 			}
 			k_mutex_unlock(&lock);
 		}
+		/*
+		 * The host's messages, every time round, not only on their event: with the event queue
+		 * full (the other lens's views, touches), an EV_HOST was dropped and an app's drawing
+		 * waited in link_q until the next message came: "Opening" until the app was opened again.
+		 */
+		host_messages();
 		poll_head();
 
 		k_mutex_lock(&lock, K_FOREVER);
@@ -713,13 +977,24 @@ static void run(void *a, void *b, void *c)
 			publish();
 		}
 		uint32_t c0 = k_cycle_get_32();
+		frame_began = k_uptime_get();
 		bool moving;
-		if (gsys_frame(&gs, now, fb, &moving)) {
-			if (gs.showing && gs.showing->refused) {
-				LOG_ERR("list refused: %s", gs.showing->why ? gs.showing->why : "?");
-			}
+		/*
+		 * A frame is seen once it is drawn and sent to the panel, which takes each arm its own
+		 * time (the right one does more: the IMU, the computer's Bluetooth). So each draws the
+		 * moment its frame will be seen, not the moment it starts: both lenses then show the
+		 * same instant of every transition, whichever arm is slower.
+		 */
+		uint32_t lead_ms = MIN(drawn_us / 1000, 150u);
+		if (gsys_frame(&gs, now + lead_ms, fb, &moving)) {
 			push(c0);
 		}
+		static const struct gx_ctx *refused_shown;
+		const struct gx_ctx *r = gs.showing && gs.showing->refused ? gs.showing : NULL;
+		if (r && r != refused_shown) {
+			LOG_ERR("list refused: %s", r->why ? r->why : "?");
+		}
+		refused_shown = r;
 		publish(); /* refreshes and numbers too */
 		k_mutex_unlock(&lock);
 	}
@@ -727,6 +1002,49 @@ static void run(void *a, void *b, void *c)
 
 K_THREAD_STACK_DEFINE(stack, 8192);
 static struct k_thread thread;
+
+/* The mirror's sender: rows that changed, run-length coded, at most ~8 times a second. */
+#define MIRROR_MSG 200
+static void mirror_run(void *a, void *b, void *c)
+{
+	static uint8_t row[DISPLAY_STRIDE];
+	static uint8_t msg[2 + 4 + MIRROR_MSG] = {GLYPHOS_LINK_EVENT, L2_FRAME};
+	for (;;) {
+		k_msleep(120);
+		if (!atomic_get(&mirror_on) || !radio_connected()) {
+			continue;
+		}
+		for (int y = 0; y < DISPLAY_H && atomic_get(&mirror_on); y++) {
+			if (!(atomic_and(&mirror_rows[y / 32], ~BIT(y % 32)) & BIT(y % 32))) {
+				continue;
+			}
+			k_mutex_lock(&lock, K_FOREVER);
+			memcpy(row, fb + (size_t)y * DISPLAY_STRIDE, sizeof row);
+			k_mutex_unlock(&lock);
+			int x = 0;
+			while (x < DISPLAY_STRIDE) {
+				msg[2] = (uint8_t)y;
+				msg[3] = (uint8_t)(x & 0xff);
+				msg[4] = (uint8_t)(x >> 8);
+				size_t n = 5;
+				while (x < DISPLAY_STRIDE && n + 2 <= sizeof msg) {
+					uint8_t v = row[x];
+					int run = 1;
+					while (x + run < DISPLAY_STRIDE && row[x + run] == v && run < 255) {
+						run++;
+					}
+					msg[n++] = (uint8_t)run;
+					msg[n++] = v;
+					x += run;
+				}
+				radio_link_send(msg, (uint16_t)n);
+			}
+		}
+	}
+}
+
+K_THREAD_STACK_DEFINE(mirror_stack, 1024);
+static struct k_thread mirror_thread;
 
 int server_start(void)
 {
@@ -737,11 +1055,18 @@ int server_start(void)
 		.instance = 0,
 		.right = board_is_right(),
 		.calibrate = port_calibrate,
+		.brightness = port_brightness,
+		.listen = port_listen,
 		.report = board_is_right() ? NULL : port_report,
 		.paired = board_is_right(),
 	};
 	gsys_init(&gs, &port);
 	k_thread_create(&thread, stack, K_THREAD_STACK_SIZEOF(stack), run, NULL, NULL, NULL, 6, 0, K_NO_WAIT);
 	k_thread_name_set(&thread, "glyphos");
+	if (board_is_right()) {
+		k_thread_create(&mirror_thread, mirror_stack, K_THREAD_STACK_SIZEOF(mirror_stack), mirror_run, NULL, NULL,
+				NULL, 9, 0, K_NO_WAIT);
+		k_thread_name_set(&mirror_thread, "mirror");
+	}
 	return 0;
 }

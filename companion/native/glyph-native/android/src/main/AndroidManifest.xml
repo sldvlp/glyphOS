@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- The phone's notifications, for the glasses' Dashboard (the user allows it in the settings). -->
+        <service
+            android:name="com.gabrielevierti.glyphos.nativeplugin.GlyphNotificationListener"
+            android:exported="true"
+            android:label="glyphOS"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

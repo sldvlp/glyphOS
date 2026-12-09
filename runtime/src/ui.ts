@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The UI an app gets (api.ts): text from glyphOS's own fonts, motion as Glyph CFW expressions. */
-import { readFileSync } from "node:fs";
 import { CfwSession, DisplayList, E } from "@gabrielevierti/glyph/cfw";
 import type { Coord, Curve, Font, Screen, TextOptions, UI } from "./api.ts";
+import fontJson from "../fonts/inter.json" with { type: "json" };
+import { fromBase64 } from "./platform.ts";
 
 interface FontData { height: number; spacing: number; glyphs: Record<string, [number, string]> }
-const fontFile = new URL("../fonts/inter.json", import.meta.url);
-const fonts: Record<string, FontData> = JSON.parse(readFileSync(fontFile, "utf8")).fonts;
+const fonts: Record<string, FontData> = (fontJson as { fonts: Record<string, FontData> }).fonts;
 const glyphCache = new Map<string, { width: number; levels: Uint8Array }>();
 
 function glyph(font: string, code: number): { width: number; levels: Uint8Array } | null {
@@ -15,7 +15,7 @@ function glyph(font: string, code: number): { width: number; levels: Uint8Array 
   if (!g) {
     const entry = fonts[font]?.glyphs[String(code)];
     if (!entry) return null;
-    g = { width: entry[0], levels: Uint8Array.from(Buffer.from(entry[1], "base64")) };
+    g = { width: entry[0], levels: fromBase64(entry[1]) };
     glyphCache.set(key, g);
   }
   return g;
@@ -89,7 +89,8 @@ const add = (a: Coord, b: Coord): Coord =>
   typeof a === "number" && typeof b === "number" ? a + b : typeof a === "number" ? (b as any).add(a) : (a as any).add(b);
 
 export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInterval>>,
-                       notify: (text: string) => void): UI {
+                       notify: (text: string) => void,
+                       host: { listen(on: boolean): void; open(app: string): void; apps?(): string[] } = { listen() {}, open() {} }): UI {
   // Images the screen on show uses; the rest are evicted, so the glasses' cache never fills.
   let shown = new Set<string>();
   let first = true;
@@ -182,6 +183,9 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
       }, ms));
     },
     notify,
+    listen: on => host.listen(on),
+    open: app => host.open(app),
+    apps: () => host.apps?.() ?? [],
   };
   return ui;
 }

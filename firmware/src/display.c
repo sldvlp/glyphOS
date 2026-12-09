@@ -189,6 +189,47 @@ int display_init(void)
 	return init_error;
 }
 
+/*
+ * Brightness levels 0..42 as Even's firmware has them (panel_fb.c, with its
+ * maximum luminance 63): up to 5 the luminance rises with the current at 0,
+ * from 6 the luminance is full and the current rises.
+ */
+static uint8_t level = DISPLAY_LEVEL_DEFAULT;
+
+static int apply_level(uint8_t l)
+{
+	const int max = 63, base = max * 2 / 9;
+	uint16_t lum;
+	uint8_t cur;
+	if (l <= 5) {
+		lum = (uint16_t)((base + l * (max - base) / 6) * 111);
+		cur = 0;
+	} else {
+		lum = (uint16_t)((max + 1) * 111);
+		cur = (uint8_t)(l - 6);
+	}
+	uint8_t b[3] = {JBD_WRITE_LUM, lum >> 8, lum & 0xFF};
+	int err = command(JBD_WRITE_ENABLE);
+	err |= command(JBD_DISPLAY_OFF);
+	err |= send(b, sizeof b);
+	err |= command1(JBD_WRITE_CURRENT, cur);
+	err |= command1(JBD_WRITE_STATUS2, 0x04);
+	err |= command(JBD_DISPLAY_ON) | sync();
+	return err;
+}
+
+int display_brightness(uint8_t l)
+{
+	if (l > DISPLAY_LEVEL_MAX) {
+		l = DISPLAY_LEVEL_MAX;
+	}
+	if (l == level && panel_id) {
+		return 0;
+	}
+	level = l;
+	return panel_id == JBD_ID ? apply_level(l) : 0;
+}
+
 static int bring_up(void)
 {
 	int err = 0;
@@ -210,13 +251,7 @@ static int bring_up(void)
 	err |= command1(JBD_WRITE_STATUS2, 0x04);
 	err |= command(JBD_DISPLAY_ON) | sync();
 	/* The brightness, as Even's firmware sets it next. */
-	uint8_t lum[3] = {JBD_WRITE_LUM, LUMINANCE >> 8, LUMINANCE & 0xFF};
-	err |= command(JBD_WRITE_ENABLE);
-	err |= command(JBD_DISPLAY_OFF);
-	err |= send(lum, sizeof lum);
-	err |= command1(JBD_WRITE_CURRENT, LEVEL_CURRENT);
-	err |= command1(JBD_WRITE_STATUS2, 0x04);
-	err |= command(JBD_DISPLAY_ON) | sync();
+	err |= apply_level(level);
 	return err;
 }
 

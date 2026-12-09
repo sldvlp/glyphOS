@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * Turn-by-turn navigation from the phone's GPS: the place found with Photon
+ * (OpenStreetMap, no key), the route from the OSRM servers of FOSSGIS
+ * (routing.openstreetmap.de: car, bike, foot; no key), the speed limit from
+ * OpenStreetMap (Overpass). The Navigator app draws it; the assistant starts it.
+ */
+import { platform, type Position } from "./platform.ts";
+
+export type Mode = "car" | "bike" | "foot";
+export type LonLat = [number, number];
+
+export interface Step {
+  /** "turn", "depart", "arrive", "roundabout", "fork", "merge", "end of road", "continue"... (OSRM) */
+  type: string;
+  /** "left", "right", "slight left", "sharp right", "straight", "uturn" */
+  modifier: string;
+  /** The road to take. */
+  name: string;
+  at: LonLat;
+  exit?: number;
+  /** Metres and seconds of the step that starts here. */
+  distance: number;
+  duration: number;
+}
+
+export interface NavState {
+  active: boolean;
+  destination: string;
+  mode: Mode;
+  /** The next maneuver, and how far it is (m). */
+  next: Step | null;
+  toNext: number;
+  /** After it, if close (a quick second turn). */
+  then: Step | null;
+  remaining: number;
+  /** Seconds. */
+  eta: number;
+  /** km/h, or null. */
+  speed: number | null;
+  limit: number | null;
+  arrived: boolean;
+  error: string;
+  position: Position | null;
+  routing: boolean;
+}
+
+const R = 6371000;
+function dist(a: LonLat, b: LonLat): number {
+  const [lo1, la1] = a.map(x => (x * Math.PI) / 180), [lo2, la2] = b.map(x => (x * Math.PI) / 180);
+  const x = (lo2 - lo1) * Math.cos((la1 + la2) / 2), y = la2 - la1;
+  return Math.sqrt(x * x + y * y) * R;
+}
+
+/** Distance from p to the segment a-b, and how far along it (0..1). */
+function toSegment(p: LonLat, a: LonLat, b: LonLat): { d: number; t: number } {
+  const k = Math.cos((p[1] * Math.PI) / 180);
+  const ax = a[0] * k, ay = a[1], bx = b[0] * k, by = b[1], px = p[0] * k, py = p[1];
+  const dx = bx - ax, dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len)) : 0;
+  const q: LonLat = [(ax + t * dx) / k, ay + t * dy];
+  return { d: dist(p, q), t };
+}
+
+class Navigation {
+  state: NavState = {
+    active: false, destination: "", mode: "car", next: null, toNext: 0, then: null, remaining: 0, eta: 0,
+    speed: null, limit: null, arrived: false, error: "", position: null, routing: false,
+  };
+  private steps: Step[] = [];
+  private line: LonLat[] = [];
+  /** Where each step starts on the line, and the distance from the line's start. */
+  private stepIndexOnLine: number[] = [];
+  private cumulative: number[] = [];
+  private stepIdx = 0;
+  private target: LonLat | null = null;
+  private offSince = 0;
+  private lastRoute = 0;
+  private lastLimit = 0;
+  private stopWatch: (() => void) | null = null;
+  private listeners = new Set<() => void>();
+
+  on(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private changed(): void {
+    for (const l of this.listeners) l();
+  }
+
+  get available(): boolean {
+    return !!platform().watchPosition;
+  }
+
+  /** The route on show (for a map): [lon, lat] points; empty when none. */
+  get path(): LonLat[] {
+    return this.line;
+  }
+
+  /** Where we are, for a search nearby (null without a fix yet). */
+  get here(): Position | null {
+    return this.state.position;
+  }
+
+  /** Starts the GPS (the app's map wants to know where we are before going anywhere). */
+  locate(): void {
+    if (platform().watchPosition) this.watch();
+  }
+
+  /** Finds `place` (or goes to a place already found: the app's suggestions) and starts. The answer is for the assistant to say. */
+  async go(place: string | Place, mode: Mode = "car"): Promise<string> {
+    if (!platform().watchPosition) return "Navigation needs the phone's GPS: open the glyphOS app on the phone.";
+    this.watch();
+    const here = await this.fix();
+    const found = typeof place === "string" ? await geocode(place, here) : place;
+    if (!found) return `I could not find ${place}.`;
+    this.target = found.at;
+    Object.assign(this.state, { active: true, destination: found.name, mode, arrived: false, error: "" });
+    await this.route(here);
+    this.changed();
+    const km = (this.state.remaining / 1000).toFixed(1);
+    return `Going to ${found.name}: ${km} km, about ${Math.round(this.state.eta / 60)} min.`;
+  }
+
+  stop(): void {
+    this.state.active = false;
+    this.state.next = null;
+    this.stopWatch?.();
+    this.stopWatch = null;
+    this.changed();
+  }
+
+  private watch(): void {
+    if (this.stopWatch) return;
+    this.stopWatch = platform().watchPosition!(p => this.moved(p));
+  }
+
+  private fix(): Promise<Position> {
+    if (this.state.position && Date.now() - this.state.position.at < 30_000) return Promise.resolve(this.state.position);
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("no GPS fix")), 20_000);
+      const off = this.on(() => {
+        if (this.state.position) {
+          clearTimeout(t);
+          off();
+          resolve(this.state.position);
+        }
+      });
+    });
+  }
+
+  private async route(from: Position): Promise<void> {
+    if (!this.target) return;
+    this.state.routing = true;
+    this.lastRoute = Date.now();
+    try {
+      const profile = { car: "routed-car/route/v1/driving", bike: "routed-bike/route/v1/bike", foot: "routed-foot/route/v1/foot" }[this.state.mode];
+      const url = `https://routing.openstreetmap.de/${profile}/${from.longitude},${from.latitude};${this.target[0]},${this.target[1]}` +
+        `?overview=full&geometries=geojson&steps=true`;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`routing ${r.status}`);
+      const j = (await r.json()) as any;
+      const route = j.routes?.[0];
+      if (!route) throw new Error("no route");
+      this.line = route.geometry.coordinates;
+      this.steps = route.legs[0].steps.map((s: any) => ({
+        type: s.maneuver.type, modifier: s.maneuver.modifier ?? "straight", name: s.name || s.ref || "",
+        at: s.maneuver.location, exit: s.maneuver.exit, distance: s.distance, duration: s.duration,
+      }));
+      this.cumulative = [0];
+      for (let i = 1; i < this.line.length; i++) this.cumulative.push(this.cumulative[i - 1] + dist(this.line[i - 1], this.line[i]));
+      this.stepIndexOnLine = this.steps.map(s => {
+        let best = 0, bd = Infinity;
+        this.line.forEach((p, i) => { const d = dist(p, s.at); if (d < bd) { bd = d; best = i; } });
+        return best;
+      });
+      this.stepIdx = 1; // step 0 is "depart": the first maneuver to show is the next one
+      this.state.error = "";
+      this.update(from);
+    } catch (e) {
+      this.state.error = (e as Error).message;
+    } finally {
+      this.state.routing = false;
+    }
+  }
+
+  private moved(p: Position): void {
+    this.state.position = p;
+    this.state.speed = p.speed != null && p.speed >= 0 ? Math.round(p.speed * 3.6) : null;
+    if (this.state.active && this.line.length) this.update(p);
+    if (this.state.active && this.state.mode === "car" && Date.now() - this.lastLimit > 20_000) {
+      this.lastLimit = Date.now();
+      speedLimit(p).then(l => { this.state.limit = l; this.changed(); }).catch(() => {});
+    }
+    this.changed();
+  }
+
+  private update(p: Position): void {
+    const here: LonLat = [p.longitude, p.latitude];
+    // Where on the route: the nearest segment.
+    let seg = 0, best = Infinity, along = 0;
+    for (let i = 0; i + 1 < this.line.length; i++) {
+      const s = toSegment(here, this.line[i], this.line[i + 1]);
+      if (s.d < best) { best = s.d; seg = i; along = s.t; }
+    }
+    const done = this.cumulative[seg] + along * (this.cumulative[seg + 1] - this.cumulative[seg]);
+    // Off the route for a while: a new one.
+    if (best > (this.state.mode === "foot" ? 35 : 50)) {
+      this.offSince ||= Date.now();
+      if (Date.now() - this.offSince > 8000 && Date.now() - this.lastRoute > 15_000) {
+        this.offSince = 0;
+        this.route(p).then(() => this.changed());
+      }
+    } else {
+      this.offSince = 0;
+    }
+    // The next maneuver: the first one ahead of where we are.
+    while (this.stepIdx < this.steps.length - 1 && this.cumulative[this.stepIndexOnLine[this.stepIdx]] < done + 3) this.stepIdx++;
+    const next = this.steps[this.stepIdx] ?? null;
+    const total = this.cumulative[this.cumulative.length - 1] ?? 0;
+    this.state.next = next;
+    this.state.toNext = next ? Math.max(0, this.cumulative[this.stepIndexOnLine[this.stepIdx]] - done) : 0;
+    const after = this.steps[this.stepIdx + 1];
+    this.state.then = after && after.type !== "arrive" && next && next.distance < 150 ? after : null;
+    this.state.remaining = Math.max(0, total - done);
+    const totalTime = this.steps.reduce((n, s) => n + s.duration, 0);
+    this.state.eta = total ? (totalTime * this.state.remaining) / total : 0;
+    if (this.target && dist(here, this.target) < 30) {
+      this.state.arrived = true;
+      this.state.next = { type: "arrive", modifier: "straight", name: this.state.destination, at: this.target, distance: 0, duration: 0 };
+      this.state.toNext = 0;
+    }
+  }
+}
+
+export const navigation = new Navigation();
+
+export interface Place { name: string; detail?: string; at: LonLat }
+
+/** Places matching what is typed so far, nearest first (Photon, OpenStreetMap): the app's suggestions. */
+export async function suggest(q: string, near?: Position | null, lang = "en"): Promise<Place[]> {
+  if (q.trim().length < 2) return [];
+  const bias = near ? `&lat=${near.latitude}&lon=${near.longitude}` : "";
+  const l = ["en", "it", "de", "fr"].includes(lang) ? `&lang=${lang}` : "";
+  const r = await fetch(`https://photon.komoot.io/api/?limit=6&q=${encodeURIComponent(q)}${bias}${l}`);
+  if (!r.ok) return [];
+  return (((await r.json()) as any).features ?? []).map((f: any) => {
+    const p = f.properties;
+    const street = p.street ? `${p.street}${p.housenumber ? " " + p.housenumber : ""}` : "";
+    const name = p.name || street || p.city || q;
+    const detail = [p.name ? street : "", p.city && p.city !== name ? p.city : "", p.country].filter(Boolean).join(", ");
+    return { name, detail, at: f.geometry.coordinates as LonLat };
+  });
+}
+
+/** A route to look at before going: its line, length (m) and time (s), for `mode`. */
+export async function previewRoute(from: Position, to: LonLat, mode: Mode): Promise<{ line: LonLat[]; distance: number; duration: number }> {
+  const profile = { car: "routed-car/route/v1/driving", bike: "routed-bike/route/v1/bike", foot: "routed-foot/route/v1/foot" }[mode];
+  const r = await fetch(`https://routing.openstreetmap.de/${profile}/${from.longitude},${from.latitude};${to[0]},${to[1]}?overview=full&geometries=geojson`);
+  if (!r.ok) throw new Error(`routing ${r.status}`);
+  const route = ((await r.json()) as any).routes?.[0];
+  if (!route) throw new Error("no route");
+  return { line: route.geometry.coordinates, distance: route.distance, duration: route.duration };
+}
+
+/** A place, near where we are (Photon, OpenStreetMap). */
+export async function geocode(q: string, near?: Position | null): Promise<{ name: string; at: LonLat } | null> {
+  const bias = near ? `&lat=${near.latitude}&lon=${near.longitude}` : "";
+  const r = await fetch(`https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(q)}${bias}`);
+  if (!r.ok) return null;
+  const f = ((await r.json()) as any).features?.[0];
+  if (!f) return null;
+  const p = f.properties;
+  const name = [p.name, p.street && p.housenumber ? `${p.street} ${p.housenumber}` : p.street, p.city].filter(Boolean).join(", ");
+  return { name: name || q, at: f.geometry.coordinates };
+}
+
+/** The speed limit where we are (OpenStreetMap's maxspeed), or null. */
+async function speedLimit(p: Position): Promise<number | null> {
+  const q = `[out:json][timeout:5];way(around:20,${p.latitude},${p.longitude})[highway][maxspeed];out tags 1;`;
+  const r = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(q)}`);
+  if (!r.ok) return null;
+  const tag = ((await r.json()) as any).elements?.[0]?.tags?.maxspeed as string | undefined;
+  const n = tag ? parseInt(tag, 10) : NaN;
+  return Number.isFinite(n) ? n : null;
+}

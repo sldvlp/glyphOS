@@ -192,7 +192,7 @@ static void lens_init(struct lens *l, int index)
 	l->booting = glyphos_splash_present(&l->splash) == 0;
 	l->boot_at = now_ms();
 	struct gsys_port port = {&sys[index], index == MASTER ? to_host : NULL, set_time, NULL, index, index == MASTER,
-				  sim_calibrate, index == MASTER ? NULL : sim_report, index == MASTER};
+				  sim_calibrate, index == MASTER ? NULL : sim_report, index == MASTER, NULL, NULL};
 	gsys_init(&l->sys, &port);
 }
 
@@ -219,7 +219,11 @@ static void act(enum gesture g, int from)
 		return;
 	}
 	printf("%s on the %s arm\n", gesture_name(g), from == MASTER ? "right" : "left");
-	gsys_gesture(&lenses[MASTER].sys, g, now_ms());
+	if (g == GESTURE_HOME && from == MASTER) {
+		gsys_assist(&lenses[MASTER].sys, now_ms()); /* as the glasses: the right bar, the assistant */
+	} else {
+		gsys_gesture(&lenses[MASTER].sys, g, now_ms());
+	}
 	follow();
 }
 
@@ -253,7 +257,7 @@ static void frame(struct lens *l, int64_t now)
 		}
 	} else {
 		drew = gsys_frame(&l->sys, now, l->fb, &moving);
-		if (drew && l->sys.showing && l->sys.showing->refused && l->index == MASTER) {
+		if (l->sys.showing && l->sys.showing->refused && l->index == MASTER) {
 			fprintf(stderr, "list refused: %s\n", l->sys.showing->why ? l->sys.showing->why : "?");
 		}
 	}
@@ -485,8 +489,140 @@ static void serve(int fd)
 	}
 }
 
+/* --check-paging: head up, then taps through the Home pages; any lens black while on is reported. */
+static int check_paging(void)
+{
+	boot_ms = now_ms();
+	lens_init(&lenses[MASTER], MASTER);
+	lens_init(&lenses[SLAVE], SLAVE);
+	int64_t start = now_ms(), next = start, tap_at = 0;
+	int taps = 0, blanks = 0, bad_frames = 0;
+	unsigned rnd = 1;
+	while (taps < 120) {
+		int64_t now = now_ms();
+		if (now < next) {
+			usleep(1000);
+			continue;
+		}
+		next += GX_FRAME_MS;
+		if (!head_up && !lenses[MASTER].booting && !lenses[SLAVE].booting && now - start > 4000) {
+			head(true);
+			tap_at = now + 800;
+		}
+		if (head_up && now >= tap_at) {
+			rnd = rnd * 1103515245 + 12345;
+			int arm = (rnd >> 16) & 1;
+			act(GESTURE_TAP, arm);
+			taps++;
+			tap_at = now + 250 + (int64_t)((rnd >> 8) % 900);
+		}
+		frame(&lenses[MASTER], now);
+		follow();
+		frame(&lenses[SLAVE], now);
+		for (int l = 0; l < 2; l++) {
+			struct gsys *g = &lenses[l].sys;
+			if (lenses[l].booting || !g->v.on || now - g->fade_at < 400) {
+				continue;
+			}
+			bool black = true;
+			for (size_t i = 0; i < sizeof lenses[l].fb; i++) {
+				if (lenses[l].fb[i]) { black = false; break; }
+			}
+			if (black) {
+				bad_frames++;
+				if (bad_frames < 20) printf("BLACK %s lens, page %d, tab %d, %lld ms after the tap\n",
+					l == MASTER ? "right" : "left", g->v.page, g->v.tab, (long long)(now - (tap_at - 250)));
+				blanks++;
+			}
+		}
+	}
+	printf("%d taps, %d black frames\n", taps, blanks);
+	/* Then the head goes down: both lenses must go black. */
+	head(false);
+	int64_t until = now_ms() + 1500;
+	while (now_ms() < until) {
+		int64_t now = now_ms();
+		frame(&lenses[MASTER], now);
+		follow();
+		frame(&lenses[SLAVE], now);
+		usleep(GX_FRAME_MS * 1000);
+	}
+	int lit[2] = {0, 0};
+	for (int l = 0; l < 2; l++) {
+		for (size_t i = 0; i < sizeof lenses[l].fb; i++) {
+			lit[l] += lenses[l].fb[i] != 0;
+		}
+	}
+	printf("head down: right %s, left %s\n", lit[0] ? "STILL ON" : "off", lit[1] ? "STILL ON" : "off");
+	return blanks || lit[0] || lit[1] ? 1 : 0;
+}
+
+/* --check-home: the 3 s hold, and the carousel choosing when let go. */
+static void press(int ms)
+{
+	struct lens *m = &lenses[MASTER];
+	int64_t t = now_ms();
+	act(gesture_touch(&m->bar, true, t), MASTER);
+	while (now_ms() - t < ms) {
+		int64_t now = now_ms();
+		act(gesture_tick(&m->bar, now), MASTER);
+		frame(m, now);
+		follow();
+		frame(&lenses[SLAVE], now);
+		usleep(10000);
+	}
+	act(gesture_touch(&m->bar, false, now_ms()), MASTER);
+	for (int i = 0; i < 40; i++) {
+		int64_t now = now_ms();
+		act(gesture_tick(&m->bar, now), MASTER);
+		frame(m, now);
+		follow();
+		frame(&lenses[SLAVE], now);
+		usleep(10000);
+	}
+}
+
+static int check_home(void)
+{
+	boot_ms = now_ms();
+	lens_init(&lenses[MASTER], MASTER);
+	lens_init(&lenses[SLAVE], SLAVE);
+	while (lenses[MASTER].booting || lenses[SLAVE].booting) {
+		int64_t now = now_ms();
+		frame(&lenses[MASTER], now);
+		frame(&lenses[SLAVE], now);
+		usleep(GX_FRAME_MS * 1000);
+	}
+	head(true);
+	struct gsys *g = &lenses[MASTER].sys, *l = &lenses[SLAVE].sys;
+	int bad = 0;
+#define EXPECT(what, cond) do { bool ok_ = (cond); printf("%s %s\n", ok_ ? "ok  " : "FAIL", what); bad += !ok_; } while (0)
+	press(900);
+	EXPECT("a hold opens the carousel, letting go keeps it", g->v.switcher == 1 && l->v.switcher == 1);
+	press(900);
+	EXPECT("held in the carousel and let go: its choice (Home)", g->v.switcher == 0 && g->v.tab == 0);
+	press(900);
+	act(GESTURE_TAP, MASTER);
+	press(900);
+	EXPECT("next item, held and let go: Brightness", g->v.switcher == 3);
+	act(GESTURE_TAP, MASTER); /* leave it */
+	press(900);
+	press(3300);
+	EXPECT("held 3 s in the carousel: the Dashboard, no choice made", g->v.switcher == 0 && g->v.tab == 0 && g->v.on);
+	EXPECT("the left lens too", l->v.switcher == 0 && l->v.tab == 0 && l->v.on);
+	return bad ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "--check-home")) {
+		setvbuf(stdout, NULL, _IOLBF, 0);
+		return check_home();
+	}
+	if (argc > 1 && !strcmp(argv[1], "--check-paging")) {
+		setvbuf(stdout, NULL, _IOLBF, 0);
+		return check_paging();
+	}
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--emulator") && i + 1 < argc) {
 			emu_port = atoi(argv[++i]);

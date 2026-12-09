@@ -2,8 +2,8 @@
 /** Link v2 (shell/link_v2.h): the messages, and how they are cut for Bluetooth (firmware/src/link.h). */
 
 export const L2 = {
-  HELLO: 0x01, TABS: 0x02, TIME: 0x03, SELECT: 0x04, BEGIN: 0x06,
-  HELLO_GLASSES: 0x81, TAB: 0x82, INPUT: 0x83, HEAD: 0x84,
+  HELLO: 0x01, TABS: 0x02, TIME: 0x03, SELECT: 0x04, BEGIN: 0x06, BRIGHTNESS: 0x07, MIC: 0x08, ANCS: 0x09, MIRROR: 0x0a,
+  HELLO_GLASSES: 0x81, TAB: 0x82, INPUT: 0x83, HEAD: 0x84, AUDIO: 0x85, NOTIFY: 0x86, FRAME: 0x87, VIEW: 0x88,
 } as const;
 
 /** One pair of glasses, as the runtime sees it: messages go out, messages come in. */
@@ -19,7 +19,7 @@ export function hello(): Uint8Array {
 export function tabs(names: string[]): Uint8Array {
   const parts: number[] = [L2.TABS, names.length];
   for (const n of names) {
-    const name = Buffer.from(n.slice(0, 20), "utf8");
+    const name = new TextEncoder().encode(n.slice(0, 20));
     parts.push(name.length, ...name);
   }
   return Uint8Array.from(parts);

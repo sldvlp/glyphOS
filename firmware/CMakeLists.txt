@@ -30,6 +30,11 @@ target_sources(app PRIVATE
   src/touch.c
   src/imu.c
   src/headcal.c
+  src/recovery.c
+  src/light.c
+  src/prefs.c
+  src/mic.c
+  src/ancs.c
   src/radio.c
   src/netlink.c
   src/lens.c

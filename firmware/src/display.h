@@ -25,6 +25,10 @@ int display_rows(const uint8_t *fb, int first, int last);
 int display_status(uint16_t *id);
 /* Whether the panel answered with its ID the last time it was brought up. */
 bool display_answers(void);
+/* Brightness, 0..42 (Even's levels; 21 is its default). */
+#define DISPLAY_LEVEL_MAX 42
+#define DISPLAY_LEVEL_DEFAULT 21
+int display_brightness(uint8_t level);
 
 /* Blanks the whole panel. */
 int display_clear(void);

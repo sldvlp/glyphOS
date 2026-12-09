@@ -1,0 +1,142 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "ancs.h"
+
+#include <string.h>
+#include <bluetooth/gatt_dm.h>
+#include <bluetooth/services/ancs_client.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include "link.h"
+#include "link_v2.h"
+#include "radio.h"
+
+LOG_MODULE_REGISTER(ancs, LOG_LEVEL_INF);
+
+static struct bt_ancs_client ancs;
+static bool found;
+static uint8_t app_id[48], title[64], message[100];
+/* The notification being read: its attributes come one by one. */
+static uint32_t reading_uid;
+
+/* The bundle identifiers people see most, as their names (the rest: the identifier's last part). */
+static const char *app_name(const char *id)
+{
+	static const char *const known[][2] = {
+		{"com.apple.MobileSMS", "Messages"}, {"com.apple.mobilephone", "Phone"},
+		{"com.apple.mobilemail", "Mail"}, {"com.apple.mobilecal", "Calendar"},
+		{"com.apple.reminders", "Reminders"}, {"net.whatsapp.WhatsApp", "WhatsApp"},
+		{"ph.telegra.Telegraph", "Telegram"}, {"com.burbn.instagram", "Instagram"},
+		{"com.google.Gmail", "Gmail"}, {"com.facebook.Messenger", "Messenger"},
+		{"com.tinyspeck.chatlyio", "Slack"}, {"com.microsoft.Office.Outlook", "Outlook"},
+		{"com.apple.facetime", "FaceTime"}, {"com.atebits.Tweetie2", "X"},
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(known); i++) {
+		if (!strcmp(id, known[i][0])) {
+			return known[i][1];
+		}
+	}
+	const char *dot = strrchr(id, '.');
+	return dot && dot[1] ? dot + 1 : id;
+}
+
+/* [0x86 NOTIFY] [len] [app] [len] [title] [len] [text] */
+static void hand_over(void)
+{
+	uint8_t m[2 + 3 + sizeof app_id + sizeof title + sizeof message] = {GLYPHOS_LINK_EVENT, L2_NOTIFY};
+	size_t n = 2;
+	const char *parts[3] = {app_name((const char *)app_id), (const char *)title, (const char *)message};
+	for (int i = 0; i < 3; i++) {
+		size_t len = strnlen(parts[i], 96);
+		m[n++] = (uint8_t)len;
+		memcpy(m + n, parts[i], len);
+		n += len;
+	}
+	LOG_INF("notification: %s", parts[0]);
+	radio_link_send(m, (uint16_t)n);
+}
+
+static void written(struct bt_ancs_client *c, uint8_t err)
+{
+	if (err) {
+		LOG_WRN("the iPhone refused a request: 0x%02x", err);
+	}
+}
+
+static void on_notification(struct bt_ancs_client *c, int err, const struct bt_ancs_evt_notif *n)
+{
+	if (err || n->evt_id != BT_ANCS_EVENT_ID_NOTIFICATION_ADDED || n->evt_flags.pre_existing ||
+	    n->evt_flags.silent) {
+		return;
+	}
+	memset(app_id, 0, sizeof app_id);
+	memset(title, 0, sizeof title);
+	memset(message, 0, sizeof message);
+	reading_uid = n->notif_uid;
+	bt_ancs_request_attrs(c, n, written);
+}
+
+static void on_data(struct bt_ancs_client *c, const struct bt_ancs_attr_response *r)
+{
+	if (r->command_id != BT_ANCS_COMMAND_ID_GET_NOTIF_ATTRIBUTES || r->notif_uid != reading_uid) {
+		return;
+	}
+	/* The attributes come in the order they were registered: the message is the last. */
+	if (r->attr.attr_id == BT_ANCS_NOTIF_ATTR_ID_MESSAGE) {
+		hand_over();
+	}
+}
+
+static void discovered(struct bt_gatt_dm *dm, void *ctx)
+{
+	if (!bt_ancs_handles_assign(dm, &ancs)) {
+		found = true;
+		bt_ancs_subscribe_notification_source(&ancs, on_notification);
+		bt_ancs_subscribe_data_source(&ancs, on_data);
+		LOG_INF("reading the iPhone's notifications");
+	}
+	bt_gatt_dm_data_release(dm);
+}
+
+static void not_found(struct bt_conn *conn, void *ctx)
+{
+	LOG_INF("no ANCS on this connection (not an iPhone)");
+}
+
+static void failed(struct bt_conn *conn, int err, void *ctx)
+{
+	LOG_WRN("ANCS discovery: %d", err);
+}
+
+static const struct bt_gatt_dm_cb discovery = {
+	.completed = discovered,
+	.service_not_found = not_found,
+	.error_found = failed,
+};
+
+int ancs_init(void)
+{
+	int err = bt_ancs_client_init(&ancs);
+	err |= bt_ancs_register_attr(&ancs, BT_ANCS_NOTIF_ATTR_ID_APP_IDENTIFIER, app_id, sizeof app_id - 1);
+	err |= bt_ancs_register_attr(&ancs, BT_ANCS_NOTIF_ATTR_ID_TITLE, title, sizeof title - 1);
+	err |= bt_ancs_register_attr(&ancs, BT_ANCS_NOTIF_ATTR_ID_MESSAGE, message, sizeof message - 1);
+	return err;
+}
+
+void ancs_secured(struct bt_conn *conn)
+{
+	if (found) {
+		return;
+	}
+	int err = bt_gatt_dm_start(conn, BT_UUID_ANCS, &discovery, NULL);
+	if (err) {
+		LOG_WRN("ANCS discovery not started: %d", err);
+	}
+}
+
+void ancs_disconnected(struct bt_conn *conn)
+{
+	if (found && ancs.conn == conn) {
+		found = false;
+	}
+}

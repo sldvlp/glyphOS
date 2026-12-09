@@ -1,0 +1,29 @@
+{
+  "name": "glyphos-companion",
+  "version": "0.8.1",
+  "private": true,
+  "description": "glyphOS on the phone (iPhone, Android) and on Apple-silicon Macs: the glasses' apps, dashboard and settings, over Bluetooth.",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch"
+  },
+  "dependencies": {
+    "@capacitor-community/background-geolocation": "^2.0.0",
+    "@capacitor-community/bluetooth-le": "^8.4.0",
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.0",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
+    "@capacitor/preferences": "^9.0.2",
+    "@ebarooni/capacitor-calendar": "^9.0.0",
+    "@gabrielevierti/glyph": "github:gabrielevierti/glyph",
+    "glyph-native": "file:native/glyph-native",
+    "leaflet": "^1.9.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1",
+    "esbuild": "^0.28.2"
+  }
+}

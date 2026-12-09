@@ -4,5 +4,18 @@
   ],
   "stocks": ["AAPL", "NVDA", "FTSEMIB.MI", "BTC-EUR"],
   "news": { "url": "https://www.ansa.it/sito/ansait_rss.xml", "source": "ANSA" },
-  "weather": { "place": "Milano", "latitude": 45.4642, "longitude": 9.19 }
+  "weather": { "place": "Milano", "latitude": 45.4642, "longitude": 9.19 },
+  "ai": {
+    "chat": { "provider": "local", "url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:3b" },
+    "speech": { "provider": "local", "url": "http://127.0.0.1:8178/v1", "model": "whisper" },
+    "translateTo": "it",
+    "translateFrom": "en"
+  },
+  "_ai_other_choices": {
+    "chatgpt": { "provider": "openai", "key": "sk-...", "model": "gpt-5.4-mini" },
+    "claude": { "provider": "anthropic", "key": "sk-ant-...", "model": "claude-haiku-5-5" },
+    "deepseek": { "provider": "deepseek", "key": "sk-..." },
+    "at home, Ollama": { "provider": "local", "url": "http://mac.local:11434/v1", "model": "qwen2.5" },
+    "at home, Whisper": { "provider": "local", "url": "http://mac.local:8000/v1" }
+  }
 }

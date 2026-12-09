@@ -45,3 +45,11 @@ shell: tools/shell_preview
 	./tools/shell_preview /tmp/shell.raw && python3 tools/film.py /tmp/shell.raw docs/shell.gif --every 2
 
 .PHONY: all test test-link splash shell fonts sim
+
+# Taps through the Home pages on both simulated lenses: no lens may go black.
+check-paging: tools/glyphsim
+	./tools/glyphsim --check-paging | grep -v "^tap on"
+
+# The 3 s hold (back to the Dashboard) and the carousel choosing when let go.
+check-home: tools/glyphsim
+	./tools/glyphsim --check-home | grep -v "^tap on\|^long press\|^release\|^home\|^head"

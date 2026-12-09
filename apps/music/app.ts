@@ -65,6 +65,7 @@ function draw(ui: UI) {
 
 export default {
   name: "Music",
+  desktop: true,
   async start(ui) {
     await read();
     draw(ui);

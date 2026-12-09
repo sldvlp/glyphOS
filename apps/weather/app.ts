@@ -3,6 +3,7 @@
 // Open-Meteo (free, no key). Tap: now and the next 12 hours / the next days. Double tap: refresh.
 import type { App, UI } from "../../runtime/src/api.ts";
 import { config } from "../../runtime/src/config.ts";
+import { takeIntent } from "../../runtime/src/intent.ts";
 
 const WORDS: [number, string][] = [
   [0, "Clear"], [1, "Mostly clear"], [2, "Partly cloudy"], [3, "Overcast"], [45, "Fog"], [48, "Fog"],
@@ -26,7 +27,7 @@ let error = "";
 let showDays = false;
 
 async function fetchWeather(): Promise<void> {
-  const { latitude, longitude } = config.weather;
+  const { latitude, longitude } = config().weather;
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
     "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m" +
     "&hourly=temperature_2m,precipitation_probability" +
@@ -61,7 +62,7 @@ function temp(s: ReturnType<UI["screen"]>, ui: UI, t: number, x: number, y: numb
 }
 
 function draw(ui: UI) {
-  const place = config.weather.place;
+  const place = config().weather.place;
   if (!data) {
     ui.show(ui.screen().header("Weather", place).text(error || "Looking at the sky...", 320, 84, { center: true, level: error ? 8 : 12 }));
     return;
@@ -108,6 +109,9 @@ async function refresh(ui: UI) {
 export default {
   name: "Weather",
   async start(ui) {
+    // Opened by the assistant "for the next days", or "for today".
+    const intent = takeIntent("Weather");
+    if (intent?.view) showDays = intent.view === "days";
     draw(ui);
     if (!data || Date.now() - data.at > 10 * 60_000) await refresh(ui);
     ui.every(10 * 60_000, () => void refresh(ui));

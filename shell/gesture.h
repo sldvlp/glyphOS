@@ -6,6 +6,7 @@
  *   tap         a short touch, with no second one within GESTURE_DOUBLE_MS
  *   double tap  two short touches, the second within GESTURE_DOUBLE_MS
  *   long press  held for GESTURE_LONG_MS (reported while still held)
+ *   home        still held at GESTURE_HOME_MS (after the long press)
  * Plain C, no clock of its own: the caller passes the time in ms. Used by the
  * firmware and by the simulator alike.
  */
@@ -16,11 +17,13 @@
 
 #define GESTURE_LONG_MS 550
 #define GESTURE_DOUBLE_MS 300
+#define GESTURE_HOME_MS 3000 /* held this long: back to the Dashboard, from anywhere */
 
-enum gesture { GESTURE_NONE, GESTURE_TAP, GESTURE_DOUBLE_TAP, GESTURE_LONG_PRESS };
+/* RELEASE: the finger left the bar after a long press (hold to talk ends). */
+enum gesture { GESTURE_NONE, GESTURE_TAP, GESTURE_DOUBLE_TAP, GESTURE_LONG_PRESS, GESTURE_RELEASE, GESTURE_HOME };
 
 struct gesture_state {
-	bool down, long_fired, tap_pending;
+	bool down, long_fired, home_fired, tap_pending;
 	int64_t down_at, tap_at;
 };
 

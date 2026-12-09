@@ -42,6 +42,7 @@ function draw(ui: UI, first: boolean) {
 
 export default {
   name: "Mac",
+  desktop: true,
   start(ui) {
     readBattery();
     draw(ui, true);

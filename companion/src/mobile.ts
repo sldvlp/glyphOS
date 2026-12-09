@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/** The runtime's platform on the phone: settings and notes in the app's storage, the portable apps. */
+import { Preferences } from "@capacitor/preferences";
+import { registerPlugin } from "@capacitor/core";
+import type { BackgroundGeolocationPlugin } from "@capacitor-community/background-geolocation";
+import { CapacitorCalendar } from "@ebarooni/capacitor-calendar";
+import { GlyphNative, toBase64 } from "./native.ts";
+import type { App } from "../../runtime/src/api.ts";
+import { config, setConfig, type Config } from "../../runtime/src/config.ts";
+import type { AppLoader } from "../../runtime/src/glasses.ts";
+import { setPlatform } from "../../runtime/src/platform.ts";
+import assistant from "../../apps/assistant/app.ts";
+import navigator from "../../apps/navigator/app.ts";
+import notes from "../../apps/notes/app.ts";
+import timer from "../../apps/timer/app.ts";
+import transcribe from "../../apps/transcribe/app.ts";
+import translate from "../../apps/translate/app.ts";
+import weather from "../../apps/weather/app.ts";
+
+const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>("BackgroundGeolocation");
+
+/** The apps that run on a phone (the others need a computer: `desktop: true`). */
+const APPS: { dir: string; app: App }[] = [
+  { dir: "assistant", app: assistant },
+  { dir: "navigator", app: navigator },
+  { dir: "translate", app: translate },
+  { dir: "transcribe", app: transcribe },
+  { dir: "notes", app: notes },
+  { dir: "timer", app: timer },
+  { dir: "weather", app: weather },
+];
+export const mobileApps: AppLoader = async () => APPS.filter(a => !a.app.desktop);
+
+const watchers = new Map<string, Set<() => void>>();
+
+export async function readText(key: string): Promise<string | null> {
+  return (await Preferences.get({ key: `text.${key}` })).value;
+}
+
+export async function writeText(key: string, value: string): Promise<void> {
+  await Preferences.set({ key: `text.${key}`, value });
+  for (const w of watchers.get(key) ?? []) w();
+}
+
+/** What the phone has of its own (filled at start: see `probeNative`). */
+let native = { chat: false, speech: false, notifications: false };
+export async function probeNative(): Promise<typeof native> {
+  try { native = await GlyphNative.available(); } catch { /* not built in (web) */ }
+  return native;
+}
+
+let calendarAllowed = false;
+async function calendar(): Promise<void> {
+  if (calendarAllowed) return;
+  await CapacitorCalendar.requestFullCalendarAccess().catch(() => {});
+  await CapacitorCalendar.requestFullRemindersAccess().catch(() => {});
+  calendarAllowed = true;
+}
+
+export function useMobilePlatform(): void {
+  setPlatform({
+    kind: "mobile",
+    readText,
+    writeText,
+    watchText: (key, changed) => {
+      const set = watchers.get(key) ?? new Set();
+      watchers.set(key, set);
+      set.add(changed);
+      return () => set.delete(changed);
+    },
+    addEvent: async e => {
+      await calendar();
+      await CapacitorCalendar.createEvent({ title: e.title, startDate: e.start.getTime(), endDate: e.end.getTime(), description: e.notes });
+    },
+    addReminder: async r => {
+      await calendar();
+      await CapacitorCalendar.createReminder({ title: r.title, dueDate: r.due?.getTime() });
+    },
+    watchPosition: fix => {
+      let id: string | null = null;
+      let stopped = false;
+      BackgroundGeolocation.addWatcher(
+        { backgroundMessage: "glyphOS: navigation on the glasses", backgroundTitle: "glyphOS", requestPermissions: true, stale: false, distanceFilter: 3 },
+        (p, err) => {
+          if (err || !p) return;
+          fix({ latitude: p.latitude, longitude: p.longitude, speed: p.speed ?? null, heading: p.bearing ?? null, accuracy: p.accuracy, at: Date.now() });
+        },
+      ).then(w => { id = w; if (stopped) BackgroundGeolocation.removeWatcher({ id: w }); });
+      return () => { stopped = true; if (id) BackgroundGeolocation.removeWatcher({ id }); };
+    },
+    speak: (text, language) => new Promise(resolve => {
+      const synth = (globalThis as any).speechSynthesis as SpeechSynthesis | undefined;
+      if (!synth) return resolve();
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      if (language) u.lang = language;
+      u.onend = () => resolve();
+      u.onerror = () => resolve();
+      synth.speak(u);
+    }),
+    deviceChat: native.chat ? async messages => {
+      const system = messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+      const prompt = messages.filter(m => m.role !== "system").map(m => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`).join("\n");
+      // Android's side takes system + prompt; the iPhone's the whole conversation (and Qwen's tools).
+      return (await GlyphNative.chat({ messages, system, prompt, model: config().ai.chat.model || undefined })).text;
+    } : undefined,
+    deviceTranscribe: native.speech ? async (wav, language) => {
+      const lang = language === "auto" ? `auto:${likelyLocales().join(",")}` : language;
+      const r = await GlyphNative.transcribe({ wav: toBase64(wav), language: lang });
+      if (r.language) heard(r.language);
+      return { text: r.text, language: r.language };
+    } : undefined,
+  });
+}
+
+/**
+ * Locked phone: iOS stops the app's code after a while, Android may too. A
+ * location watcher keeps it running (iOS: the background location mode;
+ * Android: a foreground service with its notification), so the apps and the
+ * Dashboard keep going. It costs some battery: a setting.
+ */
+let keepAwakeId: string | null = null;
+export async function keepRunning(on: boolean): Promise<void> {
+  if (on && !keepAwakeId) {
+    keepAwakeId = await BackgroundGeolocation.addWatcher(
+      { backgroundMessage: "glyphOS keeps your glasses running", backgroundTitle: "glyphOS", requestPermissions: true, stale: true, distanceFilter: 1000 },
+      () => {},
+    );
+  } else if (!on && keepAwakeId) {
+    await BackgroundGeolocation.removeWatcher({ id: keepAwakeId });
+    keepAwakeId = null;
+  }
+}
+
+/** The languages "auto" tries on the phone (its recognizer needs one): the ones heard lately first. */
+const LOCALE: Record<string, string> = {
+  it: "it-IT", en: "en-US", es: "es-ES", fr: "fr-FR", de: "de-DE", pt: "pt-PT", nl: "nl-NL",
+  ja: "ja-JP", zh: "zh-CN", ko: "ko-KR", ru: "ru-RU", ar: "ar-SA", pl: "pl-PL", tr: "tr-TR",
+};
+let recent: string[] = [];
+function heard(code: string): void {
+  recent = [code, ...recent.filter(c => c !== code)].slice(0, 3);
+}
+function likelyLocales(): string[] {
+  const codes = [...recent, config().ai.translateTo, navigator.language.slice(0, 2), "en"];
+  return [...new Set(codes.map(c => LOCALE[c] ?? (c.includes("-") ? c : `${c}-${c.toUpperCase()}`)))].slice(0, 3);
+}
+
+export async function loadSettings(): Promise<void> {
+  const v = (await Preferences.get({ key: "config" })).value;
+  if (v) {
+    try { setConfig(JSON.parse(v) as Config); } catch { /* the defaults */ }
+  }
+}
+
+export async function saveSettings(c: Config): Promise<void> {
+  setConfig({ ...config(), ...c });
+  await Preferences.set({ key: "config", value: JSON.stringify(config()) });
+}
+
+/** A place's coordinates (Open-Meteo's geocoding: free, no key). */
+export async function geocode(place: string): Promise<{ place: string; latitude: number; longitude: number } | null> {
+  const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=it&name=${encodeURIComponent(place)}`);
+  if (!r.ok) return null;
+  const j = (await r.json()) as { results?: { name: string; latitude: number; longitude: number }[] };
+  const g = j.results?.[0];
+  return g ? { place: g.name, latitude: g.latitude, longitude: g.longitude } : null;
+}

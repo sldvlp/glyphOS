@@ -13,7 +13,14 @@
  *   0x05 DASH        [section] [total] [count] { [len] [line, ASCII] }
  *                    the Dashboard's lines (shell.h): 0 calendar, 1 notifications,
  *                    2 stocks, 3 news; total: how many there are in all
- *   0x06 BEGIN       [tab]   the host starts drawing this tab: what the last app left goes
+ *   0x06 BEGIN       [tab] [flags]   the host starts drawing this tab: what the last app left goes;
+ *                    flags bit 0: the app takes the long press (hold to talk: INPUT 3 down, 4 up;
+ *                    double tap opens the carousel instead)
+ *   0x07 BRIGHTNESS  [level 0..42, or 255 automatic]   kept across restarts
+ *   0x08 MIC         [1 on, 0 off]   the right arm's microphone, as AUDIO events
+ *   0x09 ANCS        [1]   pair with this phone (an iPhone) to read its notifications (NOTIFY events)
+ *   0x0A MIRROR      [0 off, 1 the view (VIEW events), 2 the view and the pixels (FRAME events)]
+ *                    what the lenses show, for the phone (the right arm; both show the same)
  *   21/22/26/27/28   the draw protocol (Glyph CFW's), for the app tab on show
  *
  * Host -> glasses, for looking into real glasses (scripts/glasses.sh); each arm answers
@@ -32,9 +39,16 @@
  * Glasses -> host
  *   0x81 HELLO       [version] [lens: 0 left, 1 right] [u16 LE width] [u16 LE height] [firmware version, UTF-8]
  *   0x82 TAB         [tab]                            the tab on show changed: draw it from scratch
- *   0x83 INPUT       [gesture: 1 tap, 2 double tap] in the app tab on show (a long press
- *                    opens the carousel)
+ *   0x83 INPUT       [gesture: 1 tap, 2 double tap, 3 hold down, 4 hold up] in the app tab on
+ *                    show (a long press opens the carousel, but in apps that talk: BEGIN)
  *   0x84 HEAD        [1 up, 0 down]
+ *   0x85 AUDIO       [seq] [i16 LE predictor] [u8 step index] [ADPCM, 4 bits a sample, low nibble first]
+ *                    the right arm's microphone: 16 kHz, 20 ms (320 samples, 160 bytes) a message
+ *   0x86 NOTIFY      [len] [app] [len] [title] [len] [text]   an iPhone notification (ANCS)
+ *   0x87 FRAME       [row] [u16 LE first byte] [runs: count, byte]   rows that changed (4 bits a pixel,
+ *                    320 bytes a row), run-length coded; a row longer than a message comes in pieces
+ *   0x88 VIEW        [the arms' state packet, firmware/src/lens.c] what the lenses show: the phone
+ *                    follows it with its own glyphOS (as the left lens does), smooth
  *   0x90 DIAG        [right] [display err] [u16 panel ID] [touch err] [IMU err] [tilt deg]
  *                    [head up] [screen on] [tab] [page] [u32 uptime s] [u32 frames]
  *                    [u16 touch events] [u16 gestures] [u16 free heap KB] [battery %]
@@ -53,6 +67,10 @@ enum {
 	L2_SELECT = 0x04,
 	L2_DASH = 0x05,
 	L2_BEGIN = 0x06,
+	L2_BRIGHTNESS = 0x07,
+	L2_MIC = 0x08,
+	L2_ANCS = 0x09,
+	L2_MIRROR = 0x0A,
 	L2_DIAG = 0x10,
 	L2_WAKE = 0x11,
 	L2_GESTURE = 0x12,
@@ -66,6 +84,10 @@ enum {
 	L2_TAB = 0x82,
 	L2_INPUT = 0x83,
 	L2_HEAD = 0x84,
+	L2_AUDIO = 0x85,
+	L2_NOTIFY = 0x86,
+	L2_FRAME = 0x87,
+	L2_VIEW = 0x88,
 	L2_DIAG_REPLY = 0x90,
 	L2_LOG_REPLY = 0x91,
 	L2_HEADUP_REPLY = 0x92,

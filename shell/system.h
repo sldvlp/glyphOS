@@ -52,6 +52,10 @@ struct gsys_port {
 	 */
 	void (*report)(void *user, uint8_t tab, uint8_t count);
 	bool paired;
+	/* Brightness from the carousel: step 0 automatic, 1..7 dim to bright. May be NULL. */
+	bool (*brightness)(void *user, int step);
+	/* Hold to talk: the microphone on (true) or off. May be NULL. */
+	void (*listen)(void *user, bool on);
 };
 
 /* What one lens shows, so that the other can show the same (the lenses' link). */
@@ -59,7 +63,7 @@ struct gsys_view {
 	uint8_t on;        /* the screen is on */
 	uint8_t tab;       /* 0 Home, 1.. the apps */
 	uint8_t page;      /* Home's page */
-	uint8_t switcher;  /* 1 the carousel is open, 2 the head-up calibration */
+	uint8_t switcher;  /* 1 the carousel, 2 the head-up calibration, 3 brightness */
 	uint8_t highlight; /* the carousel's item; the calibration's step */
 	uint8_t changes;   /* goes up on every page turn and refresh, so the follower does the same */
 	uint32_t at;       /* when what is on show started (presented, or the screen went off), ms */
@@ -86,6 +90,10 @@ struct gsys {
 	uint8_t app_shown;                         /* of them, the one on show */
 	uint8_t peer_tab, peer_count;              /* leader: what the follower has */
 	int64_t waiting_since;                     /* leader: a frame waits for the follower since */
+	uint8_t bright_step;                       /* the brightness screen's step (0 automatic) */
+	uint8_t app_flags;                         /* L2_BEGIN's: bit 0 the app takes the long press (hold to talk) */
+	bool holding;                              /* a hold to talk is on */
+	bool menu_armed;                           /* carousel: held, selects when let go (unless held to home) */
 	bool host;                                 /* a host said hello */
 	struct glyphos_dash dash;                  /* the Dashboard's lines, from the host */
 };
@@ -110,6 +118,9 @@ void gsys_peer(struct gsys *s, uint8_t tab, uint8_t count, int64_t now);
 /* The head-up calibration is on show: head movements do not turn the screen off. */
 bool gsys_calibrating(const struct gsys *s);
 void gsys_follow(struct gsys *s, const struct gsys_view *v, int64_t now);
+
+/* The leader: the right bar held 3 s. The Assistant, listening while the bar stays held. */
+void gsys_assist(struct gsys *s, int64_t now);
 
 /*
  * Renders the frame for `now` into `fb` (640 x 200, packed) if something has

@@ -16,8 +16,13 @@
  */
 import type { CfwSession, DisplayList, Expr } from "@gabrielevierti/glyph/cfw";
 
-/** What the wearer does while the app is on show. A long press is the system's: it opens the carousel. */
-export type Gesture = "tap" | "double";
+/**
+ * What the wearer does while the app is on show. A long press is the system's
+ * (it opens the carousel), except in an app that talks (`talks: true`): there
+ * it is "hold" (the finger stays: the microphone is on) and "release", and a
+ * double tap opens the carousel.
+ */
+export type Gesture = "tap" | "double" | "hold" | "release";
 export type Curve = "linear" | "smoothstep" | "inQuad" | "outQuad" | "inOutQuad" | "inCubic" | "outCubic" | "inOutCubic";
 export type Coord = number | Expr;
 export type Font = "text" | "small" | "digits" | "clock";
@@ -80,6 +85,12 @@ export interface UI {
   every(ms: number, fn: () => void): void;
   /** A notification: on the Dashboard, under this app's name. Works when the app is not on show too. */
   notify(text: string): void;
+  /** The microphone on or off, without holding (a transcript that runs on its own). */
+  listen(on: boolean): void;
+  /** Opens another tab on the glasses (0 the glasses' own pages, 1.. the apps), e.g. the Navigator. */
+  open(appName: string): void;
+  /** The glasses' apps, by name (what open() takes). */
+  apps(): string[];
   /** Glyph CFW's session, for anything beyond the above. */
   readonly session: CfwSession;
 }
@@ -93,4 +104,10 @@ export interface App {
   input?(gesture: Gesture, ui: UI): void | Promise<void>;
   /** It went away. Timers from `every` stop by themselves. */
   stop?(): void;
+  /** It needs a computer (it runs programs or reads the Mac): not in the phone app. */
+  desktop?: boolean;
+  /** Hold to talk: the long press is the app's, and the microphone's sound comes to `audio`. */
+  talks?: boolean;
+  /** The glasses' microphone: 16 kHz mono, 20 ms at a time, while it is on (hold, or ui.listen). */
+  audio?(pcm: Int16Array, ui: UI): void;
 }

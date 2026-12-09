@@ -18,10 +18,18 @@
 #define W 640
 #define H 200
 
+/*
+ * A page sliding by: smoothstep, not in-out cubic. At the lens's frame rate the cubic's middle
+ * (three times the average speed) jumped a sixth of the screen a frame; smoothstep peaks at
+ * one and a half, and a little longer, it moves in steps the eye follows.
+ */
+#define SLIDE_MS 520
+#define SLIDE_EASE GX_SMOOTHSTEP
+
 #define ID_WORDMARK 1
 #define ID_TAGLINE 2
 #define ID_ROOT 3
-#define ID_DIALS 4 /* 4..9: the Status dials' images */
+#define ID_DIALS 4 /* 4: the dim ring, 5..7: each dial lit */
 #define GLYPH_FIRST 12
 #define GLYPH_COUNT 120
 
@@ -128,7 +136,7 @@ static const int16_t tick_dir[TICKS][2] = {
 static uint8_t dial_levels[DIAL_SIDE * DIAL_SIDE];
 static uint8_t dial_packed[5 + (DIAL_SIDE + 1) / 2 * DIAL_SIDE + 16];
 
-static void dial_image(uint16_t id, int lit, bool dim)
+static bool dial_image(uint16_t id, int lit, bool dim)
 {
 	memset(dial_levels, 0, sizeof dial_levels);
 	const int c = DIAL_SIDE / 2;
@@ -151,9 +159,7 @@ static void dial_image(uint16_t id, int lit, bool dim)
 		}
 	}
 	size_t n = gx_image_resource(dial_packed, sizeof dial_packed, dial_levels, DIAL_SIDE, DIAL_SIDE);
-	if (n) {
-		gx_upload(sh.c, id, dial_packed, (uint32_t)n);
-	}
+	return n && gx_upload(sh.c, id, dial_packed, (uint32_t)n);
 }
 
 /* One tick of a dial, as two lines side by side (2 px), at `level`; `o` may make it appear later. */
@@ -185,10 +191,17 @@ static void dial(struct gx_dl *d, int index, int cx, int cy, int per_mille, cons
 {
 	int lit = per_mille <= 0 ? 0 : (per_mille * TICKS + 999) / 1000;
 	lit = lit > TICKS ? TICKS : lit;
-	uint16_t dim_id = (uint16_t)(ID_DIALS + index * 2), lit_id = (uint16_t)(dim_id + 1);
-	dial_image(dim_id, 0, true);
+	/*
+	 * The dim ring is the same for every dial: one image, made once. An image that does not
+	 * fit the cache (with two pages of text on screen) is left out, never the whole page:
+	 * a list that names a missing image is refused, and the lens goes black.
+	 */
+	uint16_t dim_id = ID_DIALS, lit_id = (uint16_t)(ID_DIALS + 1 + index);
+	bool dim_ok = sh.c->res[dim_id].data || dial_image(dim_id, 0, true);
 	int x = cx - DIAL_SIDE / 2, y = cy - DIAL_SIDE / 2;
-	gx_dl_image(d, dim_id, gx_mx(m, x), gx_my(m, y), 15, true, false, NULL);
+	if (dim_ok) {
+		gx_dl_image(d, dim_id, gx_mx(m, x), gx_my(m, y), 15, true, false, NULL);
+	}
 	for (int k = 0; k < lit && (mode == DIAL_SWEEP || mode == DIAL_STILL); k++) {
 		uint8_t level = (uint8_t)(7 + k * 8 / (TICKS - 1));
 		if (mode == DIAL_SWEEP) {
@@ -201,8 +214,7 @@ static void dial(struct gx_dl *d, int index, int cx, int cy, int per_mille, cons
 			tick_line(d, cx, cy, k, level, NULL);
 		}
 	}
-	if (lit && mode == DIAL_GOING) {
-		dial_image(lit_id, lit, false);
+	if (lit && mode == DIAL_GOING && dial_image(lit_id, lit, false)) {
 		gx_dl_image(d, lit_id, gx_mx(m, x), gx_my(m, y), 15, true, false, NULL);
 	}
 	const struct gx_font *t = sh.sys->text;
@@ -496,7 +508,7 @@ void shell_indicator(struct gx_dl *d, int count, int from, int to, struct gx_tim
 		gx_dl_round_rect(d, gx_px(x0 + i * step), gx_px(y), seg, 2, &off, NULL);
 	}
 	struct gx_rr on = {.fill = 15, .border = -1, .radius = 1, .outside = -1};
-	gx_dl_round_rect(d, gx_anim(t, GX_EASE_IN_OUT_CUBIC, x0 + from * step, x0 + to * step), gx_px(y), seg, 2, &on,
+	gx_dl_round_rect(d, gx_anim(t, SLIDE_EASE, x0 + from * step, x0 + to * step), gx_px(y), seg, 2, &on,
 			 NULL);
 }
 
@@ -538,14 +550,14 @@ bool shell_enter(int dir)
 	gx_dl_begin(&d, list_buf, GLYPHOS_LIST_CAP);
 	gx_dl_clear(&d, 0, NULL);
 	gx_glyphs_reset(&sh.glyphs);
-	struct gx_move in = dir ? gx_slide(gx_progress(420, 0), GX_EASE_IN_OUT_CUBIC, dir * W, 0, 0, 0)
+	struct gx_move in = dir ? gx_slide(gx_progress(SLIDE_MS, 0), SLIDE_EASE, dir * W, 0, 0, 0)
 				: gx_slide(gx_progress(520, 0), GX_EASE_OUT_CUBIC, 0, 26, 0, 0);
 	struct gx_move title = gx_slide(gx_progress(420, 120), GX_EASE_OUT_CUBIC, dir ? dir * 24 : -16, 0, 0, 0);
 	draw_chrome(&d, sh.page, &title);
 	draw_page(&d, sh.page, &in, dir ? 300 : 150, true);
 	sh.sweep_due = sh.page == 1;
 	int from = dir > 0 ? PAGES + sh.apps - 1 : dir < 0 ? (sh.page + 1) % (PAGES + sh.apps) : sh.page;
-	draw_dots(&d, dir ? from : sh.page, sh.page, gx_progress(420, 0));
+	draw_dots(&d, dir ? from : sh.page, sh.page, gx_progress(SLIDE_MS, 0));
 	return present(&d);
 }
 
@@ -561,10 +573,10 @@ bool shell_turn(int to, int dir)
 	struct gx_dl d;
 	gx_dl_begin(&d, list_buf, GLYPHOS_LIST_CAP);
 	gx_dl_clear(&d, 0, NULL);
-	struct gx_timing slide = gx_progress(420, 0);
-	struct gx_move out = gx_slide(slide, GX_EASE_IN_OUT_CUBIC, 0, 0, -dir * W, 0);
-	struct gx_move in = gx_slide(slide, GX_EASE_IN_OUT_CUBIC, dir * W, 0, 0, 0);
-	struct gx_move title = gx_slide(gx_progress(380, 120), GX_EASE_OUT_CUBIC, dir * 24, 0, 0, 0);
+	struct gx_timing slide = gx_progress(SLIDE_MS, 0);
+	struct gx_move out = gx_slide(slide, SLIDE_EASE, 0, 0, -dir * W, 0);
+	struct gx_move in = gx_slide(slide, SLIDE_EASE, dir * W, 0, 0, 0);
+	struct gx_move title = gx_slide(gx_progress(SLIDE_MS - 40, 120), GX_EASE_OUT_CUBIC, dir * 24, 0, 0, 0);
 	/* Fresh glyph slots for the two pages on screen. */
 	gx_glyphs_reset(&sh.glyphs);
 	draw_page(&d, from, &out, 0, false);

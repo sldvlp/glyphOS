@@ -12,7 +12,6 @@
  *
  * Nothing here needs an account or a key.
  */
-import { createServer } from "node:http";
 import { ascii } from "./ui.ts";
 
 export const SECTION = { calendar: 0, notifications: 1, stocks: 2, news: 3 } as const;
@@ -21,23 +20,8 @@ const DASH = 0x05;
 const MAX_LINES = 4;
 const MAX_TEXT = 96;
 
-export interface Config {
-  /** iCalendar links (Google Calendar: Settings > your calendar > "Secret address in iCal format"). */
-  calendars?: string[];
-  /** Yahoo Finance symbols: "AAPL", "NVDA", "FTSEMIB.MI", "^GSPC", "BTC-EUR"... */
-  stocks?: string[];
-  /** An RSS feed, and the name to show for it. */
-  news?: { url: string; source: string };
-  /** Where the weather app looks. */
-  weather?: { place: string; latitude: number; longitude: number };
-}
-
-export const DEFAULT_CONFIG: Required<Config> = {
-  calendars: [],
-  stocks: ["AAPL", "NVDA", "FTSEMIB.MI", "BTC-EUR"],
-  news: { url: "https://www.ansa.it/sito/ansait_rss.xml", source: "ANSA" },
-  weather: { place: "Milano", latitude: 45.4642, longitude: 9.19 },
-};
+import { config, type Config } from "./config.ts";
+export { DEFAULT_CONFIG, type Config } from "./config.ts";
 
 const UA = { "User-Agent": "Mozilla/5.0 (Macintosh; glyphOS runtime)" };
 const clean = (s: string) => ascii(s).replace(/\|/g, "/").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
@@ -50,12 +34,15 @@ export class Dashboard {
   };
   private events: { start: Date; allDay: boolean; title: string }[] = [];
   private notes: { app: string; text: string; at: number }[] = [];
-  private readonly config: Required<Config>;
   private readonly changed: (msg: Uint8Array) => void;
   private readonly log: (s: string) => void;
 
-  constructor(config: Config, changed: (msg: Uint8Array) => void, log = (s: string) => console.log(`[dashboard] ${s}`)) {
-    this.config = { ...DEFAULT_CONFIG, ...config };
+  /** The settings, as they are now (config.ts): they can change while it runs. */
+  private get config(): Required<Config> {
+    return config();
+  }
+
+  constructor(_config: Config | null, changed: (msg: Uint8Array) => void, log = (s: string) => console.log(`[dashboard] ${s}`)) {
     this.changed = changed;
     this.log = log;
   }
@@ -63,6 +50,14 @@ export class Dashboard {
   /** Every section, as DASH messages: for glasses that just connected. */
   messages(): Uint8Array[] {
     return (Object.keys(SECTION) as Section[]).map(s => this.message(s));
+  }
+
+  /** The settings changed: everything fetched again now. */
+  refresh(): void {
+    const run = (fn: () => Promise<void>) => fn().catch(e => this.log((e as Error).message));
+    run(() => this.fetchCalendars());
+    run(() => this.fetchStocks());
+    run(() => this.fetchNews());
   }
 
   start(): void {
@@ -89,36 +84,14 @@ export class Dashboard {
     this.updateNotifications();
   }
 
-  /** POST /notify {"app", "text"} (or ?app=&text=), GET /notifications, POST /clear. */
-  listen(port = 8343): void {
-    createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://localhost");
-      let body = "";
-      req.on("data", c => (body += c));
-      req.on("end", () => {
-        const done = (code: number, out: unknown) => {
-          res.writeHead(code, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(out));
-        };
-        if (req.method === "POST" && url.pathname === "/notify") {
-          let j: any = {};
-          try { j = body ? JSON.parse(body) : {}; } catch { /* a form, or text */ }
-          const app = j.app ?? url.searchParams.get("app") ?? "Note";
-          const text = j.text ?? url.searchParams.get("text") ?? body;
-          if (!text) return done(400, { error: "no text" });
-          this.notify(String(app), String(text));
-          return done(200, { ok: true });
-        }
-        if (req.method === "POST" && url.pathname === "/clear") {
-          this.notes = [];
-          this.updateNotifications();
-          return done(200, { ok: true });
-        }
-        if (url.pathname === "/notifications") return done(200, this.notes);
-        done(404, { error: "POST /notify, GET /notifications, POST /clear" });
-      });
-    }).on("error", e => this.log(`port ${port}: ${e.message}`))
-      .listen(port, "127.0.0.1", () => this.log(`notifications: POST http://127.0.0.1:${port}/notify`));
+  /** The notifications kept (the newest first). */
+  notifications(): { app: string; text: string; at: number }[] {
+    return this.notes.slice();
+  }
+
+  clearNotifications(): void {
+    this.notes = [];
+    this.updateNotifications();
   }
 
   // ── sections ──────────────────────────────────────────────────────────────
@@ -136,7 +109,7 @@ export class Dashboard {
     const { total, lines } = this.lines[section];
     const out = [DASH, SECTION[section], total, lines.length];
     for (const l of lines) {
-      const b = Buffer.from(l, "latin1");
+      const b = Array.from(l, c => c.charCodeAt(0) & 0xff); // ASCII (clean)
       out.push(b.length, ...b);
     }
     return Uint8Array.from(out);

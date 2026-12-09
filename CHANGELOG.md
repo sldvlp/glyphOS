@@ -1,5 +1,248 @@
 # Changelog
 
+## 0.16.1 + companion 0.8.1 (2026-12-09)
+
+- **The left lens shows the apps.** The follower showed an app frame only when its
+  count of frames matched the right arm's exactly; one frame counted differently
+  (refused, lost) left it on "Opening" for good. Now it shows its newest frame of
+  the app the right lens shows.
+- **Head-up comes back.** The worn check no longer asks that the head looked ahead
+  a moment before (with some calibrations it never held): upright and moving.
+- Companion: Settings > Glasses reads each arm's own log (and copies it).
+
+## 0.16.0 + companion 0.8.0 (2026-12-09)
+
+- **Hold the right bar 3 s: the Assistant, listening.** From anywhere (an app, the
+  carousel, the Dashboard): it opens and listens while the bar stays held; let go
+  and it answers. The left bar held 3 s still goes to the Dashboard.
+- **The assistant knows where it lives and drives the glasses.** It is told it is
+  glyphOS's assistant on the glasses, which apps there are, and the language you
+  spoke; new tools: get_weather (the next days) and open_app (with a view, e.g.
+  Weather on the next days), opened after it answered ("I'm opening the weather").
+  Apps can be opened "for" something (runtime/src/intent.ts).
+- **The left lens shows the app opened from the phone:** a follower no longer
+  turns a tab into the Dashboard when its app list is behind, and puts an app
+  frame on show as soon as it has the one the right lens shows.
+- **Any model on the phone, by name:** a Hugging Face repo ("owner/repo", or a
+  link): the app finds its Q4_K_M GGUF, downloads it and uses it. Gemma 3 4B
+  (Italian, and many languages) is the first preset. The model runs on the GPU
+  (Metal) while the app is open, much faster; on the CPU with the phone locked.
+
+## 0.15.1 + companion 0.7.0 (2026-12-09)
+
+- **Apps no longer stay on "Opening".** The host's messages were handled only on
+  their own event, and the event queue (16) filled with the other lens's views
+  and touches: an EV_HOST was dropped and an app's drawing waited until the next
+  message (opening the app again). They are handled every time round now, and
+  the queue holds 64. The same left the left lens without the app.
+- **Navigator in the app:** suggestions as you type (Photon, near you), the way
+  on a map (CARTO's dark tiles) for car, bike or walk, with its length and time,
+  before you go.
+- **Speaking Italian on the phone:** Llama 3.2 3B (made for Italian among others)
+  to download besides Qwen; the model's own chat template; and the assistant is
+  told which language you spoke, so a small model answers in it.
+- **Translate translates:** with the language known (the recognizer says it), a
+  plain "translate this into ..." that small models follow, instead of JSON.
+- **Faster words:** Transcribe sends shorter pieces (a 450 ms pause, 4 s at most);
+  on the phone, the candidate languages are recognized at once, not in turn.
+- Hello leaves the apps: it is the example in examples/hello.
+
+## 0.15.0 + companion 0.6.0 (2026-12-09)
+
+- **The app's lens: glyphOS itself, in WebAssembly.** Instead of the pixels over
+  Bluetooth (slow, row by row), the app runs the glasses' own shell
+  (companion/lens, built to static/lens.wasm) as a third lens: it follows the
+  right arm's view (VIEW events, the packet the arms send each other) and draws
+  the messages the phone sends the glasses. The same picture, at the phone's
+  frame rate, for a few bytes a second. (MIRROR 2 still sends the pixels.)
+- **"Opening" for ever, the first time an app was opened from the phone:** the
+  left arm took the phone's SELECT for itself and stayed on its placeholder.
+  Only the right arm chooses now.
+- **The phone app no longer crashes when you talk.** iOS kills an app that asks
+  for speech recognition without saying why, and the purpose string never got
+  into Info.plist (PlistBuddy choked on an apostrophe): plutil now.
+- Companion: a new icon (the glasses, the same light on both lenses); the splash
+  folds shut vertically, faster; the versions under the name; the arms' batteries
+  small, with icons; Connect and the screen's On / Off side by side.
+
+## 0.14.0 + companion 0.5.0 (2026-12-09)
+
+- **The app shows what the lenses show.** On the home page, live: the right arm
+  sends the rows that change (MIRROR on, FRAME events, run-length coded, a few
+  times a second, from a thread of its own) while the app is open.
+- **Smoother motion.** Frames come as soon as they are due instead of waiting for
+  the next shared tick (each lens already draws the moment it is seen, so they
+  stay together); the Home pages slide with smoothstep over 520 ms instead of an
+  in-out cubic (whose middle jumped three times the mean speed), the carousel
+  with an ease-out quad.
+- **Head-up:** the screen's worn check is gentler (looking ahead within 10 s,
+  up to ~40 degrees of roll, off after 2 minutes perfectly still), and when it
+  refuses, the log says why ("up but not taken: ...").
+- **Companion in English.** The translator only asks the language to translate
+  into; the other is found by itself, and what you say goes back into it.
+- **Local AI on any iPhone.** Without Apple Intelligence (an iPhone 17e), Qwen 2.5
+  (1.5B, or 3B) runs on the phone by llama.cpp: download it once in Settings, then
+  it answers offline, with its tools (web search, notes, calendar...). Speech on
+  the phone tries the likely languages and keeps the surest one.
+
+## tools (2026-12-09)
+
+- **One Bluetooth session for every command.** The first `scripts/glasses.sh`
+  command (or `scripts/apps.sh`) connects and leaves a session running in the
+  background that stays connected; every next command, and the apps, go through
+  it at once. Ctrl+C on the apps stops the apps, not the connection.
+  `scripts/glasses.sh status` / `stop`; it ends by itself after 30 minutes with
+  nothing to do, and `scripts/ota.sh` ends it before flashing. `--no-session`:
+  the old way. The log is in work/glasses-session.log.
+
+## 0.13.0 + companion 0.4.1 (2026-12-09)
+
+- **Hold 3 s: back to the Dashboard,** from an app or the carousel (both touch
+  bars). In the carousel a hold now chooses when you let go, so holding on to
+  3 s goes home without choosing. In the apps that listen (Assistant, Translate,
+  Transcribe) a hold is speech: there, double tap for the carousel, then hold.
+- **The screen comes on only on a head.** The G1 has no sensor for being worn, so
+  the IMU tells: the glasses must have been looking ahead (upright, not rolled)
+  a moment before, and moving, then look up. Glasses put down at an angle or
+  turning in a bag stay dark; on and perfectly still for 45 s, they go off.
+- **The left lens goes off with the right.** A lens whose page had been refused
+  kept its picture (0.12.4) even when the screen went off: now off is off.
+- **Translate and Transcribe wrap their errors** instead of cutting them.
+- **Companion: the AI on the phone itself** (Apple Intelligence / Gemini Nano and
+  the phone's speech recognizer), free and offline, is the default wherever no
+  service with a key was set up. The settings say when the phone has no model.
+- `make check-home`: the hold and the carousel, on both simulated lenses.
+
+## companion 0.4.0 (2026-12-09)
+
+- **New look, the lenses' own:** black, one green, Inter. It opens with the
+  glasses' splash (the wordmark unfolds, a light runs across it, the line, then
+  glyphOS's and the app's versions) and a new icon.
+- **One page for everything:** the two lenses (connected, battery) with Collega,
+  then the apps as tiles. A tile opens the app on the glasses; the Dashboard,
+  the Navigator and Notes open a sheet with their settings first. Everything
+  else is under the gear: screen, heads-up, AI, phone, the glasses' versions, the log.
+- **The glasses are found.** The search went by name, and iOS can show a name it
+  remembers instead of the advertised one: now by the link's service, arms the
+  phone already holds are asked for too, and the app says what to check when
+  nothing answers.
+
+## 0.12.4 (2026-12-09)
+
+- **The lenses no longer go black paging the Home** (Status to About, and back).
+  Sliding from Status, its dials are images; with two pages of text on screen the
+  last one sometimes did not fit the cache, the page named a missing image, and
+  the whole list was refused: black, at random, on one lens or both. Now the dim
+  ring is one image for all three dials, an image that does not fit is left out
+  (never the page), the Home's cache is 64 KB, and a refused list keeps the
+  picture on the panel instead of black.
+- `make check-paging`: taps through the pages on both simulated lenses and
+  reports any black frame (it found this one).
+
+## 0.12.3 (2026-12-09)
+
+- **Both lenses move together, whichever touch bar.** Each arm takes its own time
+  to draw a frame and send it to the panel (the right one does more), so the
+  slower lens showed every transition a little later. Now each arm draws the
+  moment its frame will be seen, measured as it goes: the same instant on both.
+
+## 0.12.2 (2026-12-09)
+
+- **The microphone no longer stops after a moment ("Too short").** It waited for
+  Bluetooth while sending; with the screen being drawn at the same time the PDM
+  driver ran out of blocks and stopped for good. Now the speech waits in a queue
+  (1.3 s) sent by a thread of its own, the driver has more blocks, and a stalled
+  microphone starts again by itself.
+- **The last words are not cut.** After the bar is let go, the voice apps wait
+  for the pieces still on their way; the voice bar is drawn less often, leaving
+  Bluetooth to the speech.
+
+## 0.12.1 (2026-12-09)
+
+- **The lenses no longer go dark while you page the Home.** A tap on the arm jolts
+  the IMU and was taken for the head going down: the head now has to stay down
+  600 ms, and not within 1.5 s of a touch.
+- **Local AI, free, on the Mac.** `scripts/local-ai.sh setup` installs Ollama
+  (Qwen 2.5 3B answers) and whisper.cpp (Whisper large-v3-turbo listens, any
+  language), downloads the models and points `runtime/config.json` at them.
+  `scripts/apps.sh` starts both by itself. The example config is now local.
+- **The voice apps say what is wrong** instead of nothing: no sound from the
+  microphone, too short, nothing heard, a server not started, a placeholder key.
+
+## 0.12.0 + companion 0.3.0 (2026-12-08)
+
+- **iPhone notifications on the glasses.** An iPhone app cannot read other
+  apps' notifications; a paired accessory can (Apple Notification Center
+  Service). The right arm pairs with the iPhone once (the phone app's More
+  page: "Attiva"; iOS asks to pair), reads each new notification (app,
+  title, text) and hands it to the phone app (NOTIFY, 0x86), which puts it
+  on the Dashboard, for both lenses. The pairing is kept (Bluetooth bonds in
+  the settings partition) and the link is encrypted again at each
+  connection.
+- **The phone's own model and recognizer on Android**: Gemini Nano through
+  ML Kit's Prompt API (on the phones that have it), and Android's speech
+  recognizer fed with the glasses' audio (Android 13+).
+- **Spoken answers**: the assistant can say its answers (the phone's voice,
+  or earphones; on a Mac, `say`). More page: "Risposte a voce".
+
+## 0.11.0 + companion 0.2.0 (2026-12-08)
+
+**Voice, an assistant, translation and a navigator.**
+
+- **The glasses' microphone** (firmware): the right arm's PDM microphone
+  (P1.13/P1.14, +12 dB as Even's), 16 kHz, IMA ADPCM (4 bits a sample),
+  20 ms a message to the host (link v2 AUDIO, 0x85). The host turns it on
+  (MIC, 0x08) or a hold does.
+- **Hold to talk**: an app that talks (`talks: true`, BEGIN's flag) gets the
+  long press: "hold" while the finger stays (the microphone on), "release"
+  when it leaves; there a double tap opens the carousel.
+- **Assistant**: hold, ask, let go; the answer on the glasses. It searches
+  the web (DuckDuckGo, no key), reads pages, adds to your notes, calendar and
+  reminders, and starts the Navigator.
+- **Transcribe**: what is said around you, as text, in whatever language.
+- **Translate**: whatever is spoken, in your language; what you say, in the
+  other one.
+- **Navigator**: turn by turn from the phone's GPS (OpenStreetMap: Photon,
+  the FOSSGIS OSRM servers, Overpass for the limit), car, bike, foot.
+- **Who answers, who listens** (`ai` in config.json, or the phone app's AI
+  page): ChatGPT, Claude, DeepSeek, a server at home with OpenAI's API
+  (Ollama or LM Studio with Qwen; a Whisper server), or the phone's own
+  (iPhone: Apple Intelligence and its recognizer).
+- **Phone app**: the new apps; AI, Navigator and More pages; updates of the
+  glasses from the phone (SMP, as scripts/ota.sh); stays running with the
+  phone locked (a setting); Android's notifications on the Dashboard. Its
+  native part is `companion/native/glyph-native`.
+
+## companion 0.1.0 (2026-12-08)
+
+- **The phone app** (`companion/`, `scripts/companion.sh`): iPhone, Android,
+  and Apple-silicon Macs. It runs the apps and the Dashboard itself and talks
+  to both arms over Bluetooth, as `scripts/apps.sh` does from a computer; it
+  sets brightness and head-up, and keeps the notes and the Dashboard's
+  sources. See companion/README.md.
+- The runtime's core no longer needs Node (`platform.ts`, `config.ts`): the
+  same files run on a computer and in the phone app. On a computer the Node
+  parts are `node-*.ts`. Apps that need a computer say so (`desktop: true`:
+  Mac, Music); Notes reads its text through the platform.
+
+## 0.10.0 (2026-12-08)
+
+- **Recovery.** A watchdog restarts an arm that hangs (60 s: long enough for the
+  bootloader to copy an update, as the watchdog keeps running across it). An arm that
+  failed to come up three times in a row starts in **safe mode**: Bluetooth
+  and updates only, no display, no shell, so a good build goes over the air
+  as usual (`info` shows "SAFE MODE"). After ten minutes, or any restart, it
+  tries the normal start again. (The bootloader cannot go back to the old
+  image by itself; a build that dies before Bluetooth is up still needs
+  this.)
+- **Brightness**: in the carousel (tap brighter, double tap dimmer, hold to
+  close), or `scripts/glasses.sh brightness auto|0..42`. Automatic uses the
+  light sensor (TI OPT3007) with Even's curve, smoothed. Kept across
+  restarts; the left lens takes the right's level.
+- **In the case**: the screen goes off and the head does not turn it on.
+- **The time of day survives a restart** (an update, a reset): kept in RAM
+  that a restart keeps. Not a power cut: the host sets it again.
+
 ## 0.9.0 (2026-12-08)
 
 **The two lenses show the same, always.**

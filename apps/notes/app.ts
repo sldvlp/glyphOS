@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Notes: a teleprompter for talks, a recipe while you cook, a checklist. Your notes in a
 // Markdown file, a slide at a time: tap goes on, double tap back.
-//   The file: ~/Documents/glyphOS/notes.md if it is there, otherwise apps/notes/notes.md.
+//   On a computer: ~/Documents/glyphOS/notes.md if it is there, otherwise apps/notes/notes.md.
+//   In the phone app: the Notes page.
 //   "# A title" starts a slide; so does "---". Long slides go on over more pages.
-// Save the file and the glasses show the new version.
-import { existsSync, readFileSync, watch } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+// Save, and the glasses show the new version.
 import type { App, UI } from "../../runtime/src/api.ts";
+import { platform } from "../../runtime/src/platform.ts";
 
-const MINE = join(homedir(), "Documents", "glyphOS", "notes.md");
-const SAMPLE = new URL("./notes.md", import.meta.url).pathname;
-const file = () => (existsSync(MINE) ? MINE : SAMPLE);
 const LINES = 4, WIDTH = 560;
+let text = "";
 
 interface Slide { title: string; lines: string[] }
 let slides: Slide[] = [];
@@ -20,7 +17,6 @@ let at = 0;
 let view: UI | null = null;
 
 function load(ui: UI) {
-  const text = readFileSync(file(), "utf8");
   const out: Slide[] = [];
   let title = "Notes", body: string[] = [];
   const flush = () => {
@@ -43,7 +39,7 @@ function load(ui: UI) {
     }
   }
   flush();
-  slides = out.length ? out : [{ title: "Notes", lines: ["Nothing yet:", `write ${MINE}`] }];
+  slides = out.length ? out : [{ title: "Notes", lines: ["Nothing yet:", platform().kind === "mobile" ? "write them in the app" : "write ~/Documents/glyphOS/notes.md"] }];
   at = Math.min(at, slides.length - 1);
 }
 
@@ -62,12 +58,28 @@ function draw(ui: UI, dir = 0) {
   ui.show(s);
 }
 
+let unwatch: (() => void) | null = null;
+let pending: ReturnType<typeof setTimeout> | null = null;
+
+async function read(): Promise<void> {
+  text = (await platform().readText("notes")) ?? "";
+}
+
 export default {
   name: "Notes",
-  start(ui) {
+  async start(ui) {
     view = ui;
+    await read();
     load(ui);
     draw(ui);
+    // Changed: the slide on show again, as it now reads.
+    unwatch ??= platform().watchText("notes", () => {
+      if (pending) clearTimeout(pending);
+      pending = setTimeout(async () => {
+        await read();
+        if (view) { load(view); draw(view); }
+      }, 150);
+    });
   },
   input(gesture, ui) {
     const dir = gesture === "tap" ? 1 : -1;
@@ -78,16 +90,7 @@ export default {
   },
   stop() {
     view = null;
+    unwatch?.();
+    unwatch = null;
   },
 } satisfies App;
-
-// The file changed: the slide on show again, as it now reads.
-let pending: ReturnType<typeof setTimeout> | null = null;
-for (const f of [MINE, SAMPLE]) {
-  try {
-    watch(f, () => {
-      if (pending) clearTimeout(pending);
-      pending = setTimeout(() => view && (load(view), draw(view)), 150);
-    });
-  } catch { /* not there */ }
-}

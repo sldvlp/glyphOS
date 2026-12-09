@@ -16,4 +16,8 @@ if [ ! -x "$VENV/bin/python" ]; then
   python3 -m venv "$VENV"
   "$VENV/bin/pip" install -q "smpclient[ble]==7.4.0"
 fi
+# The glasses session (scripts/glasses.sh) holds the arms: let them go, they restart anyway.
+if [ -S "$HERE/work/glasses.sock" ]; then
+  "$VENV/bin/python" "$HERE/tools/glasses.py" stop >/dev/null 2>&1 || true
+fi
 exec "$VENV/bin/python" "$HERE/tools/ota.py" "$@"

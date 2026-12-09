@@ -16,7 +16,6 @@ the runtime reloads the app on the glasses at once.
 
 | App | What it shows |
 |---|---|
-| `hello` | The smallest app: a counter that taps move. Start here |
 | `timer` | A focus timer: the bar empties on the glasses by itself; a notification when done |
 | `notes` | Your Markdown as slides (`~/Documents/glyphOS/notes.md`): talks, recipes, checklists |
 | `weather` | Now, the next 12 hours, the next days (Open-Meteo, no key; your place in `runtime/config.json`) |
@@ -42,3 +41,5 @@ everything drawn through `text`, `box` and `line` does. `screen.hints()`
 draws the gesture hints the system's screens have; `ui.wrap()` breaks text
 into lines; `ui.notify()` puts a notification on the Dashboard; the user's
 settings are in `runtime/src/config.ts`.
+
+The smallest app, a counter that taps move, is in `examples/hello`: start there (copy it into `apps/` to run it).

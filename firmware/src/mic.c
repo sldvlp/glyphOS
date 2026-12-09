@@ -1,0 +1,218 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "mic.h"
+
+#include <string.h>
+#include <hal/nrf_pdm.h>
+#include <zephyr/audio/dmic.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include "link.h"
+#include "link_v2.h"
+#include "radio.h"
+
+LOG_MODULE_REGISTER(mic, LOG_LEVEL_INF);
+
+#define RATE 16000
+#define SAMPLES 320 /* 20 ms */
+#define BLOCK_BYTES (SAMPLES * 2)
+/* Even's firmware: +12 dB (0.5 dB steps, 0x28 is 0 dB). */
+#define GAIN 0x40
+
+K_MEM_SLAB_DEFINE_STATIC(blocks, BLOCK_BYTES, 8, 4);
+
+/*
+ * The microphone never waits for Bluetooth: if it did, the PDM driver would run out of blocks
+ * and stop for good (that was the "too short"). The encoded pieces wait here, 1.3 s of them,
+ * and a thread of their own sends them; when Bluetooth is slower still, the oldest go.
+ */
+#define PIECE (2 + 4 + SAMPLES / 2)
+struct piece {
+	uint8_t len;
+	uint8_t data[PIECE];
+};
+K_MSGQ_DEFINE(pieces, sizeof(struct piece), 64, 4);
+static uint32_t dropped;
+
+static const struct device *const dmic = DEVICE_DT_GET(DT_NODELABEL(pdm0));
+static atomic_t want;
+static bool running, ready;
+static K_SEM_DEFINE(wake, 0, 1);
+
+/* ── IMA ADPCM: 4 bits a sample ─────────────────────────────────────────── */
+
+static const int16_t steps[89] = {
+	7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+	73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408,
+	449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
+	2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630,
+	9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+static const int8_t index_move[16] = {-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8};
+
+struct adpcm {
+	int predictor;
+	int index;
+};
+
+static uint8_t adpcm_sample(struct adpcm *st, int16_t sample)
+{
+	int step = steps[st->index], diff = sample - st->predictor, code = 0;
+	if (diff < 0) {
+		code = 8;
+		diff = -diff;
+	}
+	int delta = step >> 3;
+	if (diff >= step) { code |= 4; diff -= step; delta += step; }
+	step >>= 1;
+	if (diff >= step) { code |= 2; diff -= step; delta += step; }
+	step >>= 1;
+	if (diff >= step) { code |= 1; delta += step; }
+	st->predictor += (code & 8) ? -delta : delta;
+	st->predictor = st->predictor > 32767 ? 32767 : st->predictor < -32768 ? -32768 : st->predictor;
+	st->index += index_move[code];
+	st->index = st->index < 0 ? 0 : st->index > 88 ? 88 : st->index;
+	return (uint8_t)code;
+}
+
+/* ── capture ──────────────────────────────────────────────────────────────── */
+
+static int start(void)
+{
+	struct pcm_stream_cfg stream = {
+		.pcm_rate = RATE,
+		.pcm_width = 16,
+		.block_size = BLOCK_BYTES,
+		.mem_slab = &blocks,
+	};
+	struct dmic_cfg cfg = {
+		.io = {
+			.min_pdm_clk_freq = 1000000,
+			.max_pdm_clk_freq = 3500000,
+			.min_pdm_clk_dc = 40,
+			.max_pdm_clk_dc = 60,
+		},
+		.streams = &stream,
+		.channel = {.req_num_streams = 1, .req_num_chan = 1},
+	};
+	cfg.channel.req_chan_map_lo = dmic_build_channel_map(0, 0, PDM_CHAN_LEFT);
+	int err = dmic_configure(dmic, &cfg);
+	if (!err) {
+		nrf_pdm_gain_set(NRF_PDM0, GAIN, GAIN); /* the driver always sets 0 dB */
+		err = dmic_trigger(dmic, DMIC_TRIGGER_START);
+	}
+	return err;
+}
+
+static void stop_pdm(void)
+{
+	dmic_trigger(dmic, DMIC_TRIGGER_STOP);
+	k_msleep(30);
+	void *buf;
+	size_t size;
+	while (!dmic_read(dmic, 0, &buf, &size, 0)) {
+		k_mem_slab_free(&blocks, buf); /* what was left in the driver's queue */
+	}
+}
+
+static void run(void *a, void *b, void *c)
+{
+	struct piece p = {.data = {GLYPHOS_LINK_EVENT, L2_AUDIO}};
+	uint8_t seq = 0;
+	struct adpcm st = {0};
+	int misses = 0;
+	for (;;) {
+		if (!atomic_get(&want)) {
+			if (running) {
+				stop_pdm();
+				running = false;
+				LOG_INF("microphone off (%u pieces dropped)", dropped);
+			}
+			k_sem_take(&wake, K_FOREVER);
+			continue;
+		}
+		if (!running) {
+			int err = start();
+			if (err) {
+				LOG_ERR("microphone: %d", err);
+				atomic_set(&want, 0);
+				continue;
+			}
+			running = true;
+			misses = 0;
+			dropped = 0;
+			st = (struct adpcm){0};
+			LOG_INF("microphone on");
+		}
+		void *buf;
+		size_t size;
+		if (dmic_read(dmic, 0, &buf, &size, 100)) {
+			if (++misses >= 2 && atomic_get(&want)) {
+				/* The driver stopped (it had no block): start it again. */
+				LOG_WRN("microphone stalled, restarting");
+				stop_pdm();
+				running = false;
+			}
+			continue;
+		}
+		misses = 0;
+		const int16_t *pcm = buf;
+		size_t n = size / 2 > SAMPLES ? SAMPLES : size / 2;
+		p.data[2] = seq++;
+		p.data[3] = (uint8_t)(st.predictor & 0xff);
+		p.data[4] = (uint8_t)((uint16_t)st.predictor >> 8);
+		p.data[5] = (uint8_t)st.index;
+		uint8_t *out = p.data + 6;
+		for (size_t i = 0; i + 1 < n; i += 2) {
+			uint8_t lo = adpcm_sample(&st, pcm[i]), hi = adpcm_sample(&st, pcm[i + 1]);
+			*out++ = (uint8_t)(lo | hi << 4);
+		}
+		k_mem_slab_free(&blocks, buf);
+		p.len = (uint8_t)(out - p.data);
+		while (k_msgq_put(&pieces, &p, K_NO_WAIT)) {
+			struct piece old;
+			k_msgq_get(&pieces, &old, K_NO_WAIT);
+			dropped++;
+		}
+	}
+}
+
+static void send_run(void *a, void *b, void *c)
+{
+	struct piece p;
+	for (;;) {
+		k_msgq_get(&pieces, &p, K_FOREVER);
+		radio_link_send(p.data, p.len);
+	}
+}
+
+K_THREAD_STACK_DEFINE(send_stack, 1536);
+static struct k_thread send_thread;
+K_THREAD_STACK_DEFINE(mic_stack, 1536);
+static struct k_thread thread;
+
+int mic_init(void)
+{
+	if (!device_is_ready(dmic)) {
+		return -ENODEV;
+	}
+	ready = true;
+	k_thread_create(&thread, mic_stack, K_THREAD_STACK_SIZEOF(mic_stack), run, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
+	k_thread_name_set(&thread, "mic");
+	k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), send_run, NULL, NULL, NULL, 8, 0, K_NO_WAIT);
+	k_thread_name_set(&send_thread, "mic send");
+	return 0;
+}
+
+void mic_listen(bool on)
+{
+	if (!ready) {
+		return;
+	}
+	atomic_set(&want, on);
+	k_sem_give(&wake);
+}
+
+bool mic_on(void)
+{
+	return running;
+}

@@ -1,0 +1,18 @@
+{
+  "appId": "com.gabrielevierti.glyphos",
+  "appName": "glyphOS",
+  "webDir": "www",
+  "backgroundColor": "#000000",
+  "plugins": {
+    "CapacitorHttp": { "enabled": true },
+    "BluetoothLe": {
+      "displayStrings": {
+        "scanning": "Looking for your glasses...",
+        "cancel": "Cancel",
+        "availableDevices": "Glasses",
+        "noDeviceFound": "No glasses found"
+      }
+    }
+  },
+  "ios": { "contentInset": "never" }
+}

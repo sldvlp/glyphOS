@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="color-scheme" content="dark">
+<title>glyphOS</title>
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- The splash, as on the glasses: the wordmark unfolds, a light runs across it, the line, the versions. -->
+<div id="splash" aria-hidden="true">
+  <div class="splash-in">
+    <div class="wm big"><span class="wm-dim">glyphOS</span><span class="wm-lit">glyphOS</span><i class="light"></i></div>
+    <div class="hair"></div>
+    <div class="ver" id="splash-ver"></div>
+  </div>
+</div>
+
+<!-- ── home: the glasses, the apps ─────────────────────────────────────── -->
+<main id="home">
+  <header class="top">
+    <div><div class="wm">glyphOS</div><div class="versions" id="versions"></div></div>
+    <button id="open-settings" class="icon" aria-label="Settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>
+    </button>
+  </header>
+
+  <section class="glasses card" id="glasses-card">
+    <div class="lens-view"><canvas id="mirror" width="640" height="200"></canvas><span id="mirror-note">What the lenses show</span></div>
+    <div class="status-row">
+      <div class="status" id="status-line">Glasses not connected</div>
+      <div class="batteries" id="arms"></div>
+    </div>
+    <div class="controls">
+      <button id="connect" class="primary">Connect</button>
+      <div class="seg screen"><span>Screen</span><button id="wake" class="needs-glasses">On</button><button id="sleep" class="needs-glasses">Off</button></div>
+    </div>
+  </section>
+
+  <h2 class="label">Apps</h2>
+  <div class="grid" id="apps"></div>
+  <p class="hint">Tap an app to open it on the glasses. The apps run on this phone and draw on the lenses.</p>
+</main>
+
+<!-- ── a sheet: one app, opened from the grid ──────────────────────────── -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-panel">
+    <header class="sheet-top">
+      <h1 id="sheet-title"></h1>
+      <button class="icon close" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <section data-panel="Dashboard">
+        <div class="card">
+          <h2>Sources</h2>
+          <label>Stocks (Yahoo Finance)<input id="stocks" placeholder="AAPL, NVDA, FTSEMIB.MI"></label>
+          <label>News: RSS feed<input id="news-url" inputmode="url"></label>
+          <label>Source name<input id="news-source"></label>
+          <label>Calendars (.ics links, one per line)<textarea id="calendars" rows="3" spellcheck="false"></textarea></label>
+          <label>Weather: city<input id="place"></label>
+          <div class="row"><button id="save" class="primary">Save</button><span id="saved" class="dim"></span></div>
+        </div>
+        <div class="card">
+          <h2>A notification</h2>
+          <div class="row"><input id="note" placeholder="A reminder on the dashboard"><button id="notify" class="ghost">Send</button></div>
+        </div>
+      </section>
+
+      <section data-panel="Navigator">
+        <div class="card">
+          <h2>Where to</h2>
+          <div class="search">
+            <input id="nav-to" placeholder="A place, an address..." autocomplete="off" autocorrect="off" spellcheck="false">
+            <ul id="nav-suggest" class="suggest" hidden></ul>
+          </div>
+          <div class="seg modes"><button data-mode="car" class="sel">Car</button><button data-mode="bike">Bike</button><button data-mode="foot">Walk</button></div>
+          <div class="map" id="nav-map"></div>
+          <p id="nav-route" class="route"></p>
+          <div class="row"><button id="nav-go" class="primary">Go</button><button id="nav-stop" class="ghost">Stop</button></div>
+          <p id="nav-state" class="dim"></p>
+        </div>
+      </section>
+
+      <section data-panel="Notes">
+        <div class="card">
+          <h2>Your notes</h2>
+          <p class="dim">One slide at a time on the glasses: "# Title" starts a slide, and so does "---".</p>
+          <textarea id="notes" rows="14" spellcheck="false"></textarea>
+        </div>
+      </section>
+
+      <section data-panel="*">
+        <p class="dim" id="sheet-about"></p>
+      </section>
+
+      <button id="sheet-open" class="primary wide">Open on the glasses</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── settings ─────────────────────────────────────────────────────────── -->
+<div id="settings" class="page" hidden>
+  <header class="sheet-top">
+    <button class="icon back" data-close aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h1>Settings</h1>
+    <span></span>
+  </header>
+  <div class="sheet-body">
+    <h2 class="label">Screen</h2>
+    <div class="card">
+      <label class="slider">Brightness<input id="bright" type="range" min="0" max="42" value="21"></label>
+      <label class="switch"><input id="bright-auto" type="checkbox" checked><span></span>Automatic, from the light sensor</label>
+    </div>
+
+    <h2 class="label">Heads-up</h2>
+    <div class="card">
+      <p id="cal-step" class="dim">Put the glasses on, look straight ahead and tap Start.</p>
+      <div class="row"><button id="cal" class="needs-glasses primary">Start</button><button id="cal-reset" class="needs-glasses ghost">Default</button></div>
+    </div>
+
+    <h2 class="label">Intelligence</h2>
+    <div id="ai-page">
+      <div class="card">
+        <h2>Who answers</h2>
+        <label>Service<select id="chat-provider">
+          <option value="device">On this phone: free, offline</option>
+          <option value="local">At home (Ollama on your Mac)</option>
+          <option value="openai">ChatGPT (OpenAI)</option>
+          <option value="anthropic">Claude (Anthropic)</option>
+          <option value="deepseek">DeepSeek</option>
+        </select></label>
+        <div class="for-device">
+          <label>Model<select id="device-model">
+            <option value="bartowski/google_gemma-3-4b-it-GGUF/google_gemma-3-4b-it-Q4_K_M.gguf">Gemma 3 4B: Italian, many languages (2.5 GB)</option>
+            <option value="qwen2.5-3b">Qwen 2.5 3B: good with tools (2.1 GB)</option>
+            <option value="llama3.2-3b">Llama 3.2 3B (2.0 GB)</option>
+            <option value="qwen2.5-1.5b">Qwen 2.5 1.5B: fastest, English (1.1 GB)</option>
+            <option value="custom">Another, by name…</option>
+          </select></label>
+          <label class="custom-model">Hugging Face model<input id="model-name" placeholder="bartowski/Phi-4-mini-instruct-GGUF" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+          <p class="dim" id="model-state"></p>
+          <div class="bar" id="model-bar" hidden><div></div></div>
+          <div class="row"><button id="model-dl" class="ghost">Download</button></div>
+        </div>
+        <label class="for-key">API key<input id="chat-key" type="password" autocomplete="off"></label>
+        <label class="for-url">Server address<input id="chat-url" placeholder="http://gabrieles-macbook-air3.local:11434/v1" inputmode="url"></label>
+        <label class="for-model">Model (empty: the default)<input id="chat-model" placeholder="qwen2.5:3b"></label>
+        <p class="dim" id="device-note"></p>
+      </div>
+      <div class="card">
+        <h2>Who listens</h2>
+        <label>Service<select id="speech-provider">
+          <option value="device">On this phone: free, offline</option>
+          <option value="local">At home (Whisper on your Mac)</option>
+          <option value="openai">OpenAI</option>
+        </select></label>
+        <label class="for-key">API key (empty: ChatGPT's)<input id="speech-key" type="password" autocomplete="off"></label>
+        <label class="for-url">Server address<input id="speech-url" placeholder="http://gabrieles-macbook-air3.local:8178/v1" inputmode="url"></label>
+        <label class="for-model">Model (empty: the default)<input id="speech-model"></label>
+        <p class="dim">The language is found by itself.</p>
+      </div>
+      <div class="card">
+        <h2>Translator</h2>
+        <label>Translate into<select id="to">
+          <option value="it">Italian</option><option value="en">English</option><option value="es">Spanish</option>
+          <option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option>
+          <option value="nl">Dutch</option><option value="ja">Japanese</option><option value="zh">Chinese</option>
+          <option value="ko">Korean</option><option value="ru">Russian</option><option value="ar">Arabic</option>
+        </select></label>
+        <p class="dim">What anyone says is translated into it, whatever the language; what you say goes back into theirs.</p>
+        <label class="switch"><input id="speak" type="checkbox"><span></span>Read the answers aloud</label>
+        <div class="row"><button id="ai-save" class="primary">Save</button><span id="ai-saved" class="dim"></span></div>
+        <p class="dim">Keys stay on this phone.</p>
+      </div>
+    </div>
+
+    <h2 class="label">Phone</h2>
+    <div class="card">
+      <label class="switch"><input id="keep" type="checkbox"><span></span>Keep apps and dashboard running with the phone locked</label>
+      <p id="notif-state" class="dim">The phone's notifications on the glasses' dashboard.</p>
+      <button id="notif-open" class="ghost">Turn on</button>
+    </div>
+
+    <h2 class="label">Glasses</h2>
+    <div class="card">
+      <div class="kv" id="about"></div>
+      <div class="row"><button id="refresh" class="needs-glasses ghost">Refresh</button></div>
+      <div class="row"><button id="log-R" class="needs-glasses ghost">Right arm's log</button><button id="log-L" class="needs-glasses ghost">Left arm's log</button></div>
+      <pre id="arm-log" hidden></pre>
+      <div class="row"><button id="arm-log-copy" class="ghost" hidden>Copy</button></div>
+    </div>
+
+    <h2 class="label">Log</h2>
+    <div class="card"><pre id="log"></pre></div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

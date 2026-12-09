@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * What differs between the places the runtime runs: a computer (Node,
+ * main.ts) or the phone app (companion/). The core (glasses, ui, session,
+ * dashboard, link) and the portable apps use only this.
+ */
+export interface Platform {
+  /** "desktop": Node on a computer (all apps); "mobile": the phone app (portable apps only). */
+  kind: "desktop" | "mobile";
+  /** A text the user keeps (the notes): null if there is none. */
+  readText(key: string): Promise<string | null>;
+  /** Called when that text changes; returns a function that stops it. */
+  watchText(key: string, changed: () => void): () => void;
+  /** Keeps a text (the notes: the assistant adds to them). */
+  writeText?(key: string, value: string): Promise<void>;
+  /** An event in the user's calendar. */
+  addEvent?(e: { title: string; start: Date; end: Date; notes?: string }): Promise<void>;
+  /** A reminder. */
+  addReminder?(r: { title: string; due?: Date }): Promise<void>;
+  /** Where the user is, as it changes (the phone's GPS); returns a function that stops it. */
+  watchPosition?(fix: (p: Position) => void): () => void;
+  /** A language model on this device (Apple's, or Qwen run by the app): no network. */
+  deviceChat?(messages: { role: "system" | "user" | "assistant"; content: string }[]): Promise<string>;
+  /** Says `text` out loud (the glasses have no speaker: the phone's, the computer's, earphones). */
+  speak?(text: string, language?: string): Promise<void>;
+  /**
+   * Speech to text on this device. `language`: BCP 47 ("it-IT"), or "auto" (the device tries the
+   * likely ones and keeps the surest); the answer says which.
+   */
+  deviceTranscribe?(wav: Uint8Array, language: string): Promise<{ text: string; language?: string }>;
+}
+
+export interface Position {
+  latitude: number;
+  longitude: number;
+  /** m/s, or null */
+  speed: number | null;
+  /** degrees from north, or null */
+  heading: number | null;
+  accuracy: number;
+  at: number;
+}
+
+let current: Platform = {
+  kind: "desktop",
+  readText: async () => null,
+  watchText: () => () => {},
+};
+
+export const platform = (): Platform => current;
+export function setPlatform(p: Platform): void {
+  current = p;
+}
+
+/** Base64 to bytes, without Node's Buffer. */
+export function fromBase64(s: string): Uint8Array {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}

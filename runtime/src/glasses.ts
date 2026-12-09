@@ -4,16 +4,16 @@
  * of every app (its own module instance), so two pairs at once (glyphsim and
  * the emulator) do not share a counter or count a tap twice.
  */
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { App, Gesture } from "./api.ts";
 import { L2, hello, tabs, time, type Link } from "./link.ts";
 import { Session } from "./session.ts";
 import { makeUI } from "./ui.ts";
+import { AdpcmDecoder } from "./audio.ts";
 
-const GESTURES: Record<number, Gesture> = { 1: "tap", 2: "double" };
+const GESTURES: Record<number, Gesture> = { 1: "tap", 2: "double", 3: "hold", 4: "release" };
 type Timers = Set<ReturnType<typeof setInterval>>;
+/** The apps for a pair of glasses, in tab order. */
+export type AppLoader = (glasses: string) => Promise<{ dir: string; app: App }[]>;
 
 export class Glasses {
   private apps: { dir: string; app: App }[] = [];
@@ -21,16 +21,22 @@ export class Glasses {
   private running: { app: App; ui: ReturnType<typeof makeUI>; timers: Timers } | null = null;
   private version = 0;
   connected = false;
+  private adpcm = new AdpcmDecoder();
+  /** The firmware's version, from its hello. */
+  firmware = "";
+  /** The tab on show (0 Home). */
+  get currentTab(): number { return this.tab; }
+  get appNames(): string[] { return this.apps.map(a => a.app.name); }
 
   readonly name: string;
   private readonly link: Link;
-  private readonly appsDir: string;
+  private readonly loader: AppLoader;
   /** The Dashboard's lines, sent on connecting (dashboard.ts), and where apps' notifications go. */
   host: { messages(): Uint8Array[]; notify(app: string, text: string): void } | null = null;
-  constructor(name: string, link: Link, appsDir: string) {
+  constructor(name: string, link: Link, loader: AppLoader) {
     this.name = name;
     this.link = link;
-    this.appsDir = appsDir;
+    this.loader = loader;
   }
 
   /** A message for these glasses, if they are connected (the Dashboard's updates). */
@@ -40,26 +46,14 @@ export class Glasses {
 
   log(text: string): void {
     console.log(`[${this.name}] ${text}`);
+    this.onLog?.(text);
   }
+  onLog: ((text: string) => void) | null = null;
 
-  /** (Re)loads every app in apps/: a fresh module instance for these glasses. */
+  /** (Re)loads the apps: on a computer a fresh module instance for these glasses (node-apps.ts). */
   async load(): Promise<string[]> {
-    const found: { dir: string; app: App }[] = [];
-    const v = ++this.version;
-    for (const dir of readdirSync(this.appsDir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort()) {
-      const file = join(this.appsDir, dir, "app.ts");
-      if (!existsSync(file)) continue;
-      try {
-        const mod = await import(`${pathToFileURL(file).href}?glasses=${encodeURIComponent(this.name)}&v=${v}.${Date.now()}`);
-        const app = mod.default as App;
-        if (!app?.name || typeof app.start !== "function") throw new Error("the default export is not an App");
-        found.push({ dir, app });
-      } catch (e) {
-        console.error(`apps/${dir}: ${(e as Error).message}`);
-      }
-    }
-    this.apps = found;
-    return found.map(a => a.app.name);
+    this.apps = await this.loader(this.name);
+    return this.apps.map(a => a.app.name);
   }
 
   /** The link came up: say hello, the tabs, the time. The glasses answer with the tab on show. */
@@ -89,6 +83,7 @@ export class Glasses {
 
   private stop(): void {
     if (!this.running) return;
+    if (this.running.app.talks) this.link.send(Uint8Array.from([L2.MIC, 0]));
     for (const t of this.running.timers) clearInterval(t);
     try { this.running.app.stop?.(); } catch (e) { console.error(e); }
     this.running = null;
@@ -101,21 +96,32 @@ export class Glasses {
     if (!entry) return;
     // Both arms drop what the last app left (L2_BEGIN, in the same stream as what follows):
     // a fresh session knows they hold nothing.
-    this.link.send(Uint8Array.from([L2.BEGIN, t]));
+    this.link.send(Uint8Array.from([L2.BEGIN, t, entry.app.talks ? 1 : 0]));
     const session = new Session({ send: async m => this.link.send(m) });
     const timers: Timers = new Set();
-    const ui = makeUI(session, timers, text => this.host?.notify(entry.app.name, text));
+    const ui = makeUI(session, timers, text => this.host?.notify(entry.app.name, text), {
+      listen: on => this.link.send(Uint8Array.from([L2.MIC, on ? 1 : 0])),
+      open: name => this.open(name),
+      apps: () => this.appNames,
+    });
     this.running = { app: entry.app, ui, timers };
     this.log(`tab ${t}: ${entry.app.name}`);
     try { await entry.app.start(ui); } catch (e) { console.error(`${entry.app.name}: ${(e as Error).stack}`); }
+  }
+
+  /** Puts an app on show on the glasses, by its name. */
+  open(name: string): void {
+    const k = this.apps.findIndex(a => a.app.name.toLowerCase() === name.toLowerCase());
+    if (k >= 0 && this.connected) this.link.send(Uint8Array.from([L2.SELECT, k + 1]));
   }
 
   /** One link v2 message from the glasses. */
   async received(msg: Uint8Array): Promise<void> {
     switch (msg[0]) {
       case L2.HELLO_GLASSES: {
-        const b = Buffer.from(msg);
-        this.log(`glyphOS ${b.subarray(7).toString("utf8")}, ${msg[2] ? "right" : "left"} lens, ${b.readUInt16LE(3)}x${b.readUInt16LE(5)}`);
+        const v = new DataView(msg.buffer, msg.byteOffset, msg.byteLength);
+        this.firmware = new TextDecoder().decode(msg.subarray(7));
+        this.log(`glyphOS ${this.firmware}, ${msg[2] ? "right" : "left"} lens, ${v.getUint16(3, true)}x${v.getUint16(5, true)}`);
         break;
       }
       case L2.TAB:
@@ -127,6 +133,27 @@ export class Glasses {
         if (g && r?.app.input) {
           try { await r.app.input(g, r.ui); } catch (e) { console.error(e); }
         }
+        break;
+      }
+      case L2.AUDIO: {
+        const r = this.running;
+        const pcm = this.adpcm.decode(msg);
+        if (pcm && r?.app.audio) {
+          try { r.app.audio(pcm, r.ui); } catch (e) { console.error(e); }
+        }
+        break;
+      }
+      case L2.NOTIFY: {
+        // An iPhone notification the glasses read (ANCS): to the Dashboard, for both lenses.
+        const parts: string[] = [];
+        let at = 1;
+        for (let k = 0; k < 3 && at < msg.length; k++) {
+          const n = msg[at++];
+          parts.push(new TextDecoder().decode(msg.subarray(at, at + n)));
+          at += n;
+        }
+        const [app, title, text] = parts;
+        if (app) this.host?.notify(app, title && text ? `${title}: ${text}` : title || text || "");
         break;
       }
       case L2.HEAD:

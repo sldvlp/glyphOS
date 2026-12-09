@@ -8,6 +8,9 @@
 
 #include "board.h"
 #include "netlink.h"
+#include "link.h"
+#include "link_v2.h"
+#include "radio.h"
 
 LOG_MODULE_REGISTER(lens, LOG_LEVEL_INF);
 
@@ -22,12 +25,13 @@ LOG_MODULE_REGISTER(lens, LOG_LEVEL_INF);
  *     [13..14] heap KB  [15..16] frame time, 10 us  [18..21] uptime s
  *     [22..23] link messages  [24..27] frames  [28..31] clock, minutes
  *     [32..35] when what is on show started, master ms  [36..39] the master's ms as sent (little-endian)
- *     [40] the state's number  [41] the app frames shown (view.app_seq)
+ *     [40] the state's number  [41] the app frames shown (view.app_seq)  [42] brightness
  *   kind TAPS  (slave -> master): [3] taps [4] double taps [5] long presses, so far
  *     [6] the last state's number it got  [7] [8] the app tab, and the app frames it has
+ *     [9] releases (the end of a long press) so far
  */
 #define MAGIC 0x67
-#define VERSION 6 /* 1: 0.3, 2: the view, 3: the numbers, 4: the clock, 5: the timing, 6: acks and app frames */
+#define VERSION 9 /* 1: 0.3, 2: the view, 3: the numbers, 4: the clock, 5: the timing, 6: acks and app frames, 7: brightness, 8: releases, 9: home (a 3 s hold) */
 #define KIND_STATE 1
 #define KIND_TAPS 2
 #define PKT_LEN 44
@@ -37,7 +41,7 @@ LOG_MODULE_REGISTER(lens, LOG_LEVEL_INF);
 #define RESEND_MAX 40
 
 static struct lens_state now;
-static uint8_t counts[3]; /* slave: taps, double taps, long presses so far */
+static uint8_t counts[5]; /* slave: taps, double taps, long presses, releases, homes so far */
 static K_MUTEX_DEFINE(lock);
 static void (*follow_cb)(const struct lens_state *s);
 static void (*gestured_cb)(enum gesture g);
@@ -50,6 +54,13 @@ static void (*peer_cb)(uint8_t tab, uint8_t count);
 
 static void send(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(repeat, send);
+static atomic_t host_view;
+
+void lens_host_view(bool on)
+{
+	atomic_set(&host_view, on);
+	k_work_reschedule(&repeat, K_NO_WAIT);
+}
 
 static void send(struct k_work *w)
 {
@@ -73,9 +84,12 @@ static void send(struct k_work *w)
 		sys_put_le32(v->at, p + 32);
 		p[40] = state_no;
 		p[41] = v->app_seq;
+		p[42] = n->brightness;
 	} else {
 		p[2] = KIND_TAPS;
-		memcpy(p + 3, counts, sizeof counts);
+		memcpy(p + 3, counts, 3);
+		p[9] = counts[3];
+		p[10] = counts[4];
 		p[6] = got_no;
 		p[7] = app_tab;
 		p[8] = app_count;
@@ -89,6 +103,12 @@ static void send(struct k_work *w)
 	p[PKT_SEQ] = seq;
 	sys_put_le32((uint32_t)k_uptime_get(), p + 36); /* last: as near the radio as can be */
 	netlink_esb_send(p, sizeof p);
+	if (board_is_right() && atomic_get(&host_view)) {
+		/* The phone follows too, as a third lens (its own glyphOS, drawing what the lenses show). */
+		uint8_t e[2 + PKT_LEN] = {GLYPHOS_LINK_EVENT, L2_VIEW};
+		memcpy(e + 2, p, PKT_LEN);
+		radio_link_send(e, sizeof e);
+	}
 	k_work_reschedule(&repeat, K_MSEC(unacked ? RESEND_MS : REPEAT_MS));
 }
 
@@ -157,7 +177,8 @@ static void received(const uint8_t *p, size_t len)
 						  .messages = sys_get_le16(p + 22),
 						  .uptime_s = sys_get_le32(p + 18),
 						  .frames = sys_get_le32(p + 24),
-						  .clock_min = sys_get_le32(p + 28)};
+						  .clock_min = sys_get_le32(p + 28),
+						  .brightness = p[42]};
 		if (!have || memcmp(&s, &last, sizeof s) != 0) {
 			have = true;
 			last = s;
@@ -168,16 +189,18 @@ static void received(const uint8_t *p, size_t len)
 			k_work_reschedule(&repeat, K_NO_WAIT); /* the ack, at once */
 		}
 	} else if (p[2] == KIND_TAPS && gestured_cb) {
-		static const enum gesture kinds[3] = {GESTURE_TAP, GESTURE_DOUBLE_TAP, GESTURE_LONG_PRESS};
-		static uint8_t seen[3];
+		static const enum gesture kinds[5] = {GESTURE_TAP, GESTURE_DOUBLE_TAP, GESTURE_LONG_PRESS,
+						      GESTURE_RELEASE, GESTURE_HOME};
+		static uint8_t seen[5];
 		static bool have;
-		for (int k = 0; k < 3 && have; k++) {
-			for (uint8_t n = (uint8_t)(p[3 + k] - seen[k]); n; n--) {
+		uint8_t now_counts[5] = {p[3], p[4], p[5], p[9], p[10]};
+		for (int k = 0; k < 5 && have; k++) {
+			for (uint8_t n = (uint8_t)(now_counts[k] - seen[k]); n; n--) {
 				gestured_cb(kinds[k]);
 			}
 		}
 		have = true;
-		memcpy(seen, p + 3, sizeof seen);
+		memcpy(seen, now_counts, sizeof seen);
 		k_mutex_lock(&lock, K_FOREVER);
 		acked_no = p[6];
 		k_mutex_unlock(&lock);
@@ -220,7 +243,8 @@ void lens_publish(const struct lens_state *s)
 	k_mutex_lock(&lock, K_FOREVER);
 	/* A new view goes at once; new numbers alone with the next repeat (every 250 ms). */
 	bool moved = memcmp(&now.view, &s->view, sizeof now.view) != 0 ||
-		     now.numbers.clock_min != s->numbers.clock_min; /* a new minute: on both at once */
+		     now.numbers.clock_min != s->numbers.clock_min || /* a new minute: on both at once */
+		     now.numbers.brightness != s->numbers.brightness;
 	now = *s;
 	if (moved) {
 		state_no++;
@@ -234,7 +258,7 @@ void lens_publish(const struct lens_state *s)
 
 void lens_gesture(enum gesture g)
 {
-	if (g < GESTURE_TAP || g > GESTURE_LONG_PRESS) {
+	if (g < GESTURE_TAP || g > GESTURE_HOME) {
 		return;
 	}
 	k_mutex_lock(&lock, K_FOREVER);

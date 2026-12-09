@@ -16,5 +16,7 @@ bool radio_connected(void);
 
 /* Sends a link reply to whoever subscribed to it. */
 void radio_link_send(const uint8_t *data, uint16_t len);
+/* The right arm: pair with the phone that sent the last link message (for ANCS). */
+void radio_pair_writer(void);
 
 #endif

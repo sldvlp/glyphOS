@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/** The app's own native part (native/glyph-native): the phone's model and recognizer, Android's notifications. */
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+
+export interface GlyphNativePlugin {
+  available(o?: { model?: string }): Promise<{ chat: boolean; speech: boolean; notifications: boolean; apple?: boolean; local?: boolean; localModel?: string; localSize?: string }>;
+  chat(o: { messages?: { role: string; content: string }[]; system: string; prompt: string; model?: string; local?: boolean }): Promise<{ text: string }>;
+  transcribe(o: { wav: string; language: string }): Promise<{ text: string; language?: string; error?: string }>;
+  downloadModel(o: { model?: string }): Promise<{ done: boolean }>;
+  deleteModel(o: { model?: string }): Promise<void>;
+  notificationAccess(): Promise<{ granted: boolean; supported: boolean }>;
+  openNotificationSettings(): Promise<void>;
+  addListener(event: "notification", fn: (n: { app: string; title: string; text: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "modelProgress", fn: (p: { fraction: number; model: string }) => void): Promise<PluginListenerHandle>;
+}
+
+export const GlyphNative = registerPlugin<GlyphNativePlugin>("GlyphNative");
+
+export function toBase64(b: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}

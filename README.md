@@ -195,6 +195,7 @@ scripts/glasses.sh log R     # the right arm's log since it started
 scripts/glasses.sh wake      # the screen on, without the head or the touch bar
 scripts/glasses.sh bridge    # then, in another terminal: cd runtime && npm start
 scripts/apps.sh              # or both at once: the apps on the glasses with one command
+scripts/companion.sh         # the phone app (iPhone, Android, Apple-silicon Mac): companion/README.md
 scripts/glasses.sh headup    # when the head counts as up (also on the glasses: carousel, Head-up)
 scripts/glasses.sh touch     # the touch bars' controllers, live
 ```

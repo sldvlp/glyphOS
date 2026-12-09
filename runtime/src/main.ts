@@ -14,13 +14,20 @@
  */
 import { watch } from "node:fs";
 import { resolve } from "node:path";
-import { config, hasConfig } from "./config.ts";
+import { config } from "./config.ts";
 import { Dashboard } from "./dashboard.ts";
+import { nodeApps } from "./node-apps.ts";
+import { loadConfig } from "./node-config.ts";
+import { listenNotify } from "./node-notify.ts";
+import { useNodePlatform } from "./node-platform.ts";
 import { EmulatorLink } from "./emulator.ts";
 import { Glasses } from "./glasses.ts";
 import { SimLink } from "./sim.ts";
 
 const APPS = resolve(new URL("../../apps", import.meta.url).pathname);
+useNodePlatform();
+const hasConfig = loadConfig();
+const loader = nodeApps(APPS);
 const arg = (name: string, dflt: string) => {
   const i = process.argv.indexOf(name);
   return i > 0 ? process.argv[i + 1] : dflt;
@@ -33,7 +40,7 @@ let simLink: SimLink | null = null;
 if (sim !== "off") {
   const [host, port] = sim.split(":");
   simLink = new SimLink(host, Number(port));
-  simLink.glasses = new Glasses("glyphsim", simLink, APPS);
+  simLink.glasses = new Glasses("glyphsim", simLink, loader);
   pairs.push(simLink.glasses);
 }
 
@@ -41,15 +48,15 @@ const emu = arg("--emulator", "http://127.0.0.1:8340");
 let emulator: EmulatorLink | null = null;
 if (emu !== "off") {
   emulator = new EmulatorLink(emu.replace(/\/$/, ""));
-  emulator.glasses = new Glasses("emulator", emulator, APPS);
+  emulator.glasses = new Glasses("emulator", emulator, loader);
   pairs.push(emulator.glasses);
 }
 
 // The Dashboard's lines: to every pair of glasses, as they change.
-const dashboard = new Dashboard(config, msg => pairs.forEach(g => g.send(msg)));
+const dashboard = new Dashboard(config(), msg => pairs.forEach(g => g.send(msg)));
 for (const g of pairs) g.host = dashboard;
 if (!hasConfig) console.log("[dashboard] no runtime/config.json: default stocks and news, no calendar (see config.example.json)");
-dashboard.listen();
+listenNotify(dashboard);
 dashboard.start();
 
 const names = (await Promise.all(pairs.map(g => g.load())))[0] ?? [];
