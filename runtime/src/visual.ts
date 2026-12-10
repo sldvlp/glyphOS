@@ -6,13 +6,28 @@
  * numbered lines or Markdown table become one (`fromText`).
  */
 import type { Screen, UI } from "./api.ts";
+import { uiLang } from "./lang.ts";
 
 export type Visual =
   | { kind: "list"; title?: string; items: string[] }
   | { kind: "table"; title?: string; columns: string[]; rows: string[][] }
   | { kind: "bars"; title?: string; unit?: string; items: { label: string; value: number }[] }
   | { kind: "line"; title?: string; unit?: string; points: number[]; from?: string; to?: string }
-  | { kind: "rings"; title?: string; items: { label: string; value: number; max: number; unit?: string }[] };
+  | { kind: "rings"; title?: string; items: { label: string; value: number; max: number; unit?: string }[] }
+  /** A recipe: the ingredients on the right, the steps on the left. */
+  | { kind: "recipe"; title?: string; ingredients: string[]; steps: string[]; note?: string }
+  /** Facts side by side: a label, its value ("Min 4°", "Vento 12 km/h", "Prezzo 182 $"). */
+  | { kind: "facts"; title?: string; items: { label: string; value: string }[] };
+
+/**
+ * Drawn on a card of its own, over the whole lens (the Juno card): anything but a short list,
+ * which the panel's lines show well.
+ */
+export function needsCard(v: Visual | null | undefined): boolean {
+  if (!v) return false;
+  if (v.kind !== "list") return true;
+  return v.items.length > 3 || v.items.some(x => x.length > 60);
+}
 
 // ── from a model's text ──────────────────────────────────────────────────────
 
@@ -61,94 +76,203 @@ export function visualText(v: Visual): string {
     case "bars": return v.items.map(x => `${x.label}: ${fmt(x.value)}${v.unit ?? ""}`).join("\n");
     case "line": return v.points.length ? `${v.title ?? ""} ${fmt(v.points[0])} → ${fmt(v.points[v.points.length - 1])}${v.unit ?? ""}`.trim() : "";
     case "rings": return v.items.map(x => `${x.label}: ${fmt(x.value)}${x.unit ?? ""}`).join("\n");
+    case "recipe": return [...v.ingredients.map(x => `- ${x}`), ...v.steps.map((x, i) => `${i + 1}. ${x}`), v.note ?? ""].filter(Boolean).join("\n");
+    case "facts": return v.items.map(x => `${x.label}: ${x.value}`).join("\n");
   }
 }
 
-const fmt = (n: number) => (Math.abs(n) >= 1000 ? n.toFixed(0) : Math.abs(n) >= 100 ? n.toFixed(1) : String(Math.round(n * 100) / 100));
+/** A number as the user writes it: whole when it is, a decimal comma but in English. */
+const fmt = (n: number) => {
+  const t = Number.isInteger(n) || Math.abs(n) >= 1000 ? String(Math.round(n)) : Math.abs(n) >= 100 ? n.toFixed(1) : String(Math.round(n * 100) / 100);
+  return uiLang() === "en" ? t : t.replace(".", ",");
+};
 
 // ── on the lenses ────────────────────────────────────────────────────────────
 
-/**
- * How many rows a page holds, so that nothing reaches the hints at the bottom (y 176): one less
- * when a title takes the top.
- */
-const perPage = (v: Visual): number => (v.kind === "list" ? 3 : v.kind === "table" ? 4 : 5) - (v.title && v.kind !== "list" ? 1 : 0);
+/** The card's drawing ends here: the hints are below (y 176). */
+const BOTTOM = 172;
+/** Rows of `h` px, `step` apart, from `first` px under `top`, before BOTTOM. */
+const fit = (top: number, first: number, step: number, h: number) => Math.max(1, Math.floor((BOTTOM - top - first - h) / step) + 1);
+const LIST_W = 520, STEP_W = 300, ING_X = 380, ING_W = 220;
+type Of<K extends Visual["kind"]> = Extract<Visual, { kind: K }>;
 
-/** How many pages it takes on the lenses (a long list, a long table). */
-export function visualPages(v: Visual, ui: UI): number {
-  if (v.kind === "list") return Math.max(1, Math.ceil(listLines(v, ui).length / perPage(v)));
-  if (v.kind === "table") return Math.max(1, Math.ceil(v.rows.length / perPage(v)));
-  if (v.kind === "bars") return Math.max(1, Math.ceil(v.items.length / perPage(v)));
-  return 1;
+/** How many a page holds, from `top` (under the header, or under a line of words). */
+function perPage(v: Visual, top: number): number {
+  switch (v.kind) {
+    case "list": return fit(top, 0, 27, 26);
+    case "table": return fit(top, 24, 22, 19);
+    case "bars": return fit(top, 0, 22, 19);
+    case "recipe": return fit(top, 20, 20, 19);
+    case "facts": return 6;
+    case "rings": return 4;
+    case "line": return 1;
+  }
 }
 
-function listLines(v: Extract<Visual, { kind: "list" }>, ui: UI): { n: string; text: string }[] {
-  const out: { n: string; text: string }[] = [];
-  v.items.forEach((it, i) => ui.wrap(it, 520).forEach((l, k) => out.push({ n: k ? "" : `${i + 1}`, text: l })));
+/** How many pages it takes on the lenses, drawn from `top` (a long list, a long table, a recipe). */
+export function visualPages(v: Visual, ui: UI, top = 46): number {
+  const n = perPage(v, top);
+  switch (v.kind) {
+    case "list": return Math.max(1, paginate(listLines(v, ui), n).length);
+    case "table": return Math.max(1, Math.ceil(v.rows.length / n));
+    case "bars": case "facts": case "rings": return Math.max(1, Math.ceil(v.items.length / n));
+    case "recipe": return Math.max(1, paginate(recipeSteps(v, ui), n).length, paginate(ingredientLines(v, ui), n).length);
+    case "line": return 1;
+  }
+}
+
+/**
+ * Lines in pages of `n`: a group (an item, a step, an ingredient: its first line and those after it)
+ * kept whole on one page when it fits there, not cut across two.
+ */
+function paginate<T extends { first: boolean }>(lines: T[], n: number): T[][] {
+  const pages: T[][] = [[]];
+  for (let i = 0; i < lines.length;) {
+    let j = i + 1;
+    while (j < lines.length && !lines[j].first) j++;
+    let page = pages[pages.length - 1];
+    if (page.length && page.length + (j - i) > n) pages.push(page = []);
+    for (const l of lines.slice(i, j)) {
+      if (page.length >= n) pages.push(page = []);
+      page.push(l);
+    }
+    i = j;
+  }
+  return pages[0].length ? pages : [];
+}
+
+function listLines(v: Of<"list">, ui: UI): { n: string; text: string; first: boolean }[] {
+  const out: { n: string; text: string; first: boolean }[] = [];
+  v.items.forEach((it, i) => ui.wrap(it, LIST_W).forEach((l, k) => out.push({ n: k ? "" : `${i + 1}`, text: l, first: !k })));
   return out;
 }
 
-/** Drawn between y = top and 168, across the lens; page `p` of it. */
-export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 62): void {
-  let y = top;
-  if (v.title) { s.text(v.title.toUpperCase(), 40, y - 18, { font: "small", level: 8 }); }
+function recipeSteps(v: Of<"recipe">, ui: UI): { n: string; text: string; first: boolean }[] {
+  const out: { n: string; text: string; first: boolean }[] = [];
+  v.steps.forEach((st, i) => ui.wrap(st, STEP_W - 22, "read").forEach((l, k) => out.push({ n: k ? "" : `${i + 1}`, text: l, first: !k })));
+  return out;
+}
+
+function ingredientLines(v: Of<"recipe">, ui: UI): { first: boolean; text: string }[] {
+  const out: { first: boolean; text: string }[] = [];
+  v.ingredients.forEach(x => ui.wrap(x, ING_W - 14, "read").forEach((l, k) => out.push({ first: !k, text: l })));
+  return out;
+}
+
+/** `text` cut to `width` px, with "..." when it did not fit. */
+function clip(ui: UI, text: string, width: number, font: "read" | "small" | "text" = "read"): string {
+  if (ui.measure(text, font) <= width) return text;
+  let t = text;
+  while (t.length > 1 && ui.measure(`${t}...`, font) > width) t = t.slice(0, -1);
+  return `${t.trimEnd()}...`;
+}
+
+/**
+ * Drawn from y = `top` down to the hints, across the lens; page `p` of it. The title is the
+ * card's (its header), not drawn here.
+ */
+export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46): void {
+  const y = top, n = perPage(v, top);
   if (v.kind === "list") {
-    listLines(v, ui).slice(p * perPage(v), (p + 1) * perPage(v)).forEach((l, i) => {
+    (paginate(listLines(v, ui), n)[p] ?? []).forEach((l, i) => {
       if (l.n) s.text(l.n, 52, y + i * 27, { right: true, level: 8 });
       s.text(l.text, 64, y + i * 27, { level: 15 });
     });
   } else if (v.kind === "table") {
-    const rows = v.rows.slice(p * perPage(v), (p + 1) * perPage(v));
-    const cols = v.columns.length;
-    // Each column as wide as its widest cell (small font), the rest shared.
-    const w = v.columns.map((c, k) => Math.max(ui.measure(c.toUpperCase(), "small"), ...rows.map(r => ui.measure(r[k] ?? "", "small"))));
-    const total = w.reduce((a, b) => a + b, 0);
-    const gap = cols > 1 ? Math.max(12, Math.floor((560 - total) / (cols - 1))) : 0;
+    const rows = v.rows.slice(p * n, (p + 1) * n);
+    // Six columns at most on a lens (the phone shows them all).
+    const cols = Math.max(1, Math.min(6, v.columns.length));
+    // Each column as wide as its widest cell (of all the pages: they do not move from one to the
+    // next); too wide together, the widest give way, and a cell too long ends in "...".
+    const want = v.columns.slice(0, cols).map((c, k) => Math.max(ui.measure(c.toUpperCase(), "small"), ...v.rows.map(r => ui.measure(r[k] ?? "", "read"))));
+    const gap = 18, room = 560 - gap * (cols - 1);
+    const w = [...want];
+    while (w.reduce((a, b) => a + b, 0) > room) {
+      const k = w.indexOf(Math.max(...w));
+      const others = w.reduce((a, b) => a + b, 0) - w[k];
+      w[k] = Math.max(60, room - others, Math.floor(w[k] * 0.9));
+      if (w.every(x => x <= 60)) break;
+    }
+    const spare = Math.max(0, room - w.reduce((a, b) => a + b, 0));
+    const g = cols > 1 ? gap + Math.floor(spare / (cols - 1)) : 0;
     let x = 40;
-    const xs = w.map(cw => { const at = x; x += cw + gap; return at; });
-    v.columns.forEach((c, k) => s.text(c.toUpperCase(), xs[k], y - 2, { font: "small", level: 7 }));
-    s.box(40, y + 15, 560, 1, { fill: 3 });
-    rows.forEach((r, i) => r.forEach((c, k) => { if (k < cols) s.text(c, xs[k], y + 21 + i * 20, { font: "small", level: k ? 12 : 15 }); }));
+    const xs = w.map(cw => { const at = x; x += cw + g; return at; });
+    v.columns.forEach((c, k) => { if (k < cols) s.text(clip(ui, c.toUpperCase(), w[k], "small"), xs[k], y, { font: "small", level: 7 }); });
+    s.box(40, y + 19, 560, 1, { fill: 4 });
+    rows.forEach((r, i) => r.forEach((c, k) => {
+      if (k < cols) s.text(clip(ui, c, w[k]), xs[k], y + 24 + i * 22, { font: "read", level: k ? 12 : 15 });
+    }));
   } else if (v.kind === "bars") {
-    const items = v.items.slice(p * perPage(v), (p + 1) * perPage(v));
+    const items = v.items.slice(p * n, (p + 1) * n);
     const max = Math.max(...v.items.map(x => Math.abs(x.value)), 1e-9);
-    const lw = Math.min(170, Math.max(...items.map(x => ui.measure(x.label, "small"))) + 12);
+    const vw = Math.max(...v.items.map(x => ui.measure(`${fmt(x.value)}${v.unit ?? ""}`, "read"))) + 14;
+    const lw = Math.min(180, Math.max(...v.items.map(x => ui.measure(x.label, "read"))) + 14);
+    const bw = 560 - lw - vw;
     items.forEach((it, i) => {
-      const yy = y + i * 21;
-      s.text(it.label, 40, yy, { font: "small", level: 10 });
-      const len = Math.max(2, Math.round((Math.abs(it.value) / max) * (430 - lw)));
-      s.box(40 + lw, yy + 3, 430 - lw, 9, { fill: 2, radius: 4 });
-      s.box(40 + lw, yy + 3, len, 9, { fill: it.value < 0 ? 8 : 15, radius: 4 });
-      s.text(`${fmt(it.value)}${v.unit ?? ""}`, 600, yy, { font: "small", right: true, level: 13 });
+      const yy = y + i * 22;
+      s.text(clip(ui, it.label, lw - 14), 40, yy, { font: "read", level: 11 });
+      const len = Math.max(2, Math.round((Math.abs(it.value) / max) * bw));
+      s.box(40 + lw, yy + 6, bw, 8, { fill: 2, radius: 4 });
+      s.box(40 + lw, yy + 6, len, 8, { fill: it.value < 0 ? 7 : 15, radius: 4 });
+      s.text(`${fmt(it.value)}${v.unit ?? ""}`, 600, yy, { font: "read", right: true, level: 14 });
     });
   } else if (v.kind === "line") {
     const pts = v.points.filter(n => Number.isFinite(n));
     if (pts.length > 1) {
       const lo = Math.min(...pts), hi = Math.max(...pts);
-      const x0 = 40, w = 500, y0 = y + 2, h = 90;
+      const x0 = 40, w = 470, y0 = y + 4, h = Math.max(40, BOTTOM - 22 - y0);
       const yy = (n: number) => Math.round(y0 + h - (hi > lo ? ((n - lo) / (hi - lo)) * h : h / 2));
       s.box(x0, y0 + h + 2, w, 1, { fill: 3 });
-      const step = Math.max(1, Math.ceil(pts.length / 60));
+      // Guide lines, dim: the top and the middle.
+      s.box(x0, y0, w, 1, { fill: 1 });
+      s.box(x0, y0 + Math.round(h / 2), w, 1, { fill: 1 });
+      const step = Math.max(1, Math.ceil(pts.length / 80));
       const pick = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
-      for (let i = 1; i < pick.length; i++) {
-        s.line(Math.round(x0 + ((i - 1) / (pick.length - 1)) * w), yy(pick[i - 1]), Math.round(x0 + (i / (pick.length - 1)) * w), yy(pick[i]), 15);
-      }
-      s.text(`${fmt(hi)}${v.unit ?? ""}`, 600, y0 - 4, { font: "small", right: true, level: 9 });
-      s.text(`${fmt(lo)}${v.unit ?? ""}`, 600, y0 + h - 12, { font: "small", right: true, level: 9 });
+      const px = (i: number) => Math.round(x0 + (i / (pick.length - 1)) * w);
+      for (let i = 1; i < pick.length; i++) s.line(px(i - 1), yy(pick[i - 1]), px(i), yy(pick[i]), 15);
+      // The last point, a dot, with its value.
+      const last = pick[pick.length - 1];
+      s.box(px(pick.length - 1) - 3, yy(last) - 3, 7, 7, { fill: 15, radius: 3 });
+      s.text(`${fmt(hi)}${v.unit ?? ""}`, 600, y0 - 6, { font: "small", right: true, level: 8 });
+      s.text(`${fmt(lo)}${v.unit ?? ""}`, 600, y0 + h - 12, { font: "small", right: true, level: 8 });
+      s.text(`${fmt(last)}${v.unit ?? ""}`, 600, Math.min(y0 + h - 34, Math.max(y0 + 12, yy(last) - 9)), { font: "read", right: true, level: 15 });
       if (v.from) s.text(v.from.toUpperCase(), 40, y0 + h + 6, { font: "small", level: 6 });
-      if (v.to) s.text(v.to.toUpperCase(), 540, y0 + h + 6, { font: "small", right: true, level: 6 });
+      if (v.to) s.text(v.to.toUpperCase(), 510, y0 + h + 6, { font: "small", right: true, level: 6 });
     }
+  } else if (v.kind === "recipe") {
+    // The steps on the left, numbered; the ingredients on the right, a line between.
+    const steps = paginate(recipeSteps(v, ui), n)[p] ?? [];
+    const ing = paginate(ingredientLines(v, ui), n)[p] ?? [];
+    if (steps.length) s.text("STEPS", 40, y, { font: "small", level: 7 });
+    steps.forEach((l, i) => {
+      if (l.n) s.text(l.n, 54, y + 20 + i * 20, { font: "read", right: true, level: 8 });
+      s.text(l.text, 62, y + 20 + i * 20, { font: "read", level: 14 });
+    });
+    s.box(ING_X - 14, y + 2, 1, BOTTOM - y - 4, { fill: 3 });
+    if (ing.length) s.text("INGREDIENTS", ING_X, y, { font: "small", level: 7 });
+    ing.forEach((l, i) => {
+      if (l.first) s.box(ING_X, y + 28 + i * 20, 4, 4, { fill: 10, radius: 2 });
+      s.text(l.text, ING_X + 12, y + 20 + i * 20, { font: "read", level: 13 });
+    });
+  } else if (v.kind === "facts") {
+    // Three a row, two rows: the label small and dim, the value large.
+    v.items.slice(p * n, (p + 1) * n).forEach((f, i) => {
+      const x = 40 + (i % 3) * 190, yy = y + Math.floor(i / 3) * 58;
+      s.text(clip(ui, f.label.toUpperCase(), 176, "small"), x, yy, { font: "small", level: 7 });
+      s.text(clip(ui, f.value, 180, "text"), x, yy + 18, { level: 15 });
+    });
   } else if (v.kind === "rings") {
-    const items = v.items.slice(0, 4);
-    const r = 30, cy = y + 34;
+    const items = v.items.slice(p * n, (p + 1) * n);
+    const r = 32, cy = y + 40;
     const span = 560 / items.length;
     items.forEach((it, i) => {
       const cx = Math.round(40 + span * i + span / 2);
+      const part = Math.max(0, Math.min(1, it.value / (it.max || 1)));
       ring(s, cx, cy, r, 1, 3);
-      ring(s, cx, cy, r, Math.max(0, Math.min(1, it.value / (it.max || 1))), 15);
-      ring(s, cx, cy, r - 1, Math.max(0, Math.min(1, it.value / (it.max || 1))), 15);
+      ring(s, cx, cy, r, part, 15);
+      ring(s, cx, cy, r - 1, part, 15);
       s.text(`${fmt(it.value)}${it.unit ?? ""}`, cx, cy - 9, { font: "small", center: true, level: 15 });
-      s.text(it.label.toUpperCase(), cx, cy + r + 8, { font: "small", center: true, level: 8 });
+      s.text(clip(ui, it.label.toUpperCase(), span - 8, "small"), cx, cy + r + 8, { font: "small", center: true, level: 8 });
     });
   }
 }
@@ -186,6 +310,11 @@ export function visualHtml(v: Visual): string {
       const path = pts.map((n, i) => `${((i / (pts.length - 1)) * 300).toFixed(1)},${(80 - (hi > lo ? ((n - lo) / (hi - lo)) * 76 : 38) - 2).toFixed(1)}`).join(" ");
       return `<div class="vis">${title}<svg viewBox="0 0 300 80" preserveAspectRatio="none"><polyline points="${path}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="vis-range"><span>${esc(v.from ?? "")}</span><span>${fmt(lo)}–${fmt(hi)}${esc(v.unit ?? "")}</span><span>${esc(v.to ?? "")}</span></div></div>`;
     }
+    case "recipe":
+      return `<div class="vis recipe">${title}<div class="cols"><div><b>${esc("Ingredients")}</b><ul>${v.ingredients.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` +
+        `<div><b>${esc("Steps")}</b><ol>${v.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol></div></div>${v.note ? `<p>${esc(v.note)}</p>` : ""}</div>`;
+    case "facts":
+      return `<div class="vis facts">${title}<dl>${v.items.map(f => `<div><dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd></div>`).join("")}</dl></div>`;
     case "rings":
       return `<div class="vis">${title}<div class="rings">${v.items.map(x => {
         const part = Math.max(0, Math.min(1, x.value / (x.max || 1))), c = 2 * Math.PI * 26;

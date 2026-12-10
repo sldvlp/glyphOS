@@ -24,12 +24,14 @@ export function language(): Uint8Array {
   return Uint8Array.from([L2.LANG, langCode()]);
 }
 
-export function tabs(names: string[]): Uint8Array {
+/** The apps' names; the first `pages` have a page among the glasses' pages (the rest open by Juno). */
+export function tabs(names: string[], pages = names.length): Uint8Array {
   const parts: number[] = [L2.TABS, names.length];
   for (const n of names) {
     const name = latin1(n).slice(0, 20); // one byte a letter, as the glasses' fonts read it
     parts.push(name.length, ...name);
   }
+  parts.push(Math.min(pages, names.length));
   return Uint8Array.from(parts);
 }
 

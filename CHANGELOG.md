@@ -1,5 +1,373 @@
 # Changelog
 
+## 0.8.3 (2026-12-10)
+
+- Juno's card: what reads better drawn than said comes over the whole lens, on both lenses — a real
+  table (columns sized to their cells, long cells cut), bar and line charts, facts side by side, a
+  recipe with the steps on the left and the ingredients on the right, long lists. The model draws it
+  (show_card, any layout, all the data) or writes a table or a list; the words above it, or on pages
+  of their own when long. Tap: next page; double tap: back; on the last/first, it closes and the
+  glasses go back to what was on show. The right bar held over it: Juno listens; a new drawing comes
+  on the card, an answer in words closes it. Steps and ingredients never cut across two pages.
+- Numbers as written in the user's language (decimal comma), whole when whole ("120", not "120.0");
+  "€" shown as "EUR" (the lenses' fonts have no euro sign).
+- The phone's models: tool calls read in every way they write them (Hermes JSON, Qwen 3.5's own XML
+  `<function=…>`, Gemma's Python-like calls), never lost as text.
+- Faster, everywhere:
+  - Juno's fixed facts (where it runs, how it works, the apps) moved into its instructions, which the
+    phone reads once and keeps on file: each question now reads ~600 characters, not ~2,600. No date
+    in the instructions any more (it is in the question's context, with the time): nothing to read
+    again each morning.
+  - After a tool, the next round goes on from what the model already read (the rounds written back
+    as the model wrote them; for Qwen 3.5, its state at the end of the question kept in memory):
+    only the tool's result is read, not the whole question again.
+  - The talk's memory (KV cache) in 8 bits with flash attention: half the memory and half the file
+    to read back; 16 bits where a model or phone cannot.
+  - Automatic: the larger model, already in memory, answers the quick questions too, instead of
+    loading the small one and back (seconds each time).
+  - Whisper on the Neural Engine: compiled for it once in the background (minutes, the first time;
+    until then the GPU on screen and the CPU with the phone locked, as before), then used on screen
+    and locked alike — several times quicker than the CPU, which was all a locked phone had. With room
+    to spare, the phone's model stays in memory while Whisper listens (no reload before answering).
+  - Live text spaced by how long it takes; none for a while when it is too slow, so the sentence
+    never waits behind it.
+  - The talk kept short (a long answer's drawing is not read again at every question).
+
+## 0.8.2 (2026-12-10)
+
+- The phone's model: Qwen 3.5, made for calling tools (Gemma was not trained on the format Juno
+  uses: it answered "Analizza il dashboard e le informazioni che hai" to "indicazioni per…").
+  Automatic (the default): Qwen 3.5 2B (1.4 GB) for quick things, Qwen 3.5 4B (3 GB) for the
+  rest; each alone too; Gemma 3 4B and 1B still there. Its thinking aloud (<think>) skipped: it
+  answers at once. A model whose memory cannot be cut back (Qwen 3.5's recurrent layers) starts
+  from its instructions on file, not read again.
+- Claude for the hardest requests, with the user's own Anthropic key (Settings → Intelligence,
+  optional): the model hands over what is beyond it (ask_claude: hard reasoning, long writing,
+  analysis), and what the phone's model fails at goes to Claude with the same tools. Only those
+  requests go online.
+- "Ho messo il meteo al posto delle notifiche" (was "al posto di le notifiche"), in every language.
+
+## 0.8.1 (2026-12-10)
+
+- Juno does what is asked, or says it cannot: a request to do something (open, put, take off, add,
+  change, set, remember, start, write) that ends with no tool run is asked again, to do all of it;
+  still nothing: "Non sono riuscito a farlo, signore" (it said "Comprendo" and left the Dashboard
+  with an empty box). A question back to the user is let through.
+- After an action the answer is what the tools say they did, in the user's language ("Ho messo la
+  borsa al posto delle notifiche nella Home"), true by construction, plus the model's question if
+  it has one; never the model's own account of it.
+- The Dashboard tool: "togli X e metti Y" is one replace (same box), not a remove and a forgotten add.
+- Juno with no app on both lenses: listening, then "Juno needs the glyphOS app", showed on the right
+  lens only. The master tells the slave (the arms' link version 12: both arms must run 0.8.1).
+
+## 0.8.0 (2026-12-10)
+
+- The words quicker:
+  - What was heard while still listening is used as it is when it covers the sentence (what came
+    after it is silence, or almost nothing): no second pass, the answer starts at once.
+  - Otherwise only the last stretch is heard again (from where the words kept so far end), not
+    all of it.
+  - Whisper does one pass (no more passes "hotter" when unsure: up to five more, most of the wait
+    on a hard sentence) and no longer than a sentence needs. The live words every 0.9 s (were 1.1).
+- Juno never says it did what it did not: an answer that says something was done ("apro la Borsa",
+  "ho messo il meteo") with no tool run is asked again, to do it for real or to say it cannot; then
+  "Non sono riuscito a farlo, signore." It said "visualizzo l'app della borsa" and opened nothing.
+- The apps by the names the user knows them by ("Borsa" is Stocks), for the model and for opening
+  them: "apri la borsa" was answered "Dov'è la borsa?".
+- Automatic model: what asks to do something (open, put, add, set, remember, search) or for data
+  (the weather, the stocks, the news) goes to the 4B (the 1B does not call tools well); the 1B
+  keeps greetings, small talk and simple facts.
+
+## 0.7.9 (2026-12-10)
+
+- The phone's model, "Automatic" (now the default; the 4B chosen before became it): Gemma 3 1B
+  (0.8 GB, about three times quicker) answers the quick requests, Gemma 3 4B the rest. A request
+  is "deep" when it is long (more than 14 words) or asks a why, an explanation, a comparison,
+  something to write, a plan, a calculation, several things at once; "quick" otherwise (a
+  greeting, a short command, a simple fact). The 1B with no answer: the 4B, at once. Not
+  downloaded yet: the 4B answers everything. Each model keeps its own instructions on file.
+- Settings: Gemma 3 1B alone too; "Automatic" downloads (and deletes) both. The models' names in
+  every language.
+
+## 0.7.8 (2026-12-10)
+
+- Juno quicker:
+  - The answer on the lenses as it is written, a few words at a time (the phone's model sends it
+    piece by piece), not after the whole of it.
+  - Juno's instructions and tools (the same all day) read once and kept on file: when the model
+    is loaded again (it is freed while Whisper works), it starts from them in a fraction of a
+    second instead of reading them again at each question. The context (the time, the glasses,
+    the Dashboard, the memory) goes with the question, so the instructions do not change.
+  - The model loaded again as soon as Whisper has the sentence (while the app reads the words),
+    not when the question is sent.
+
+## 0.7.7 (2026-12-10)
+
+- Juno reasons on every request: no more words picked out of the sentence before the model (the
+  greetings, "torna alla home", the weather, the Dashboard, the stocks, the feeds, the mail, the
+  apps' own commands, the memory). The model reads the whole sentence with its context (what is on
+  the glasses, the Dashboard's layout, the stocks followed, the news sources, the weather's town,
+  what was asked before), then acts with its tools, several if needed; when unsure it asks one
+  short question; after an action it says in a sentence what it did. Only a reply to Juno's own
+  question ("La apro in Mail?" "Sì") is taken as such.
+- New tools for it: the Dashboard (add, remove, replace a widget, the bottom strip), the stocks
+  followed, the news sources, the weather's town, a mail (drafted, opened only after a yes), its
+  memory (keep a fact, find a past question), each app's own commands (app_command), translating or
+  writing down (live_mode), and the Dashboard among the apps it opens. All tools always (they were
+  chosen by words in the question).
+- No web search ahead of the model: it searches when the question needs it.
+- The phone's model: room for 8192 tokens (all the tools and the talk); a long talk loses its oldest
+  part, never the instructions and tools at the start (it kept only the end).
+
+## 0.7.6 (2026-12-10)
+
+- The touch bars in the app: two buttons under the lenses' picture, L and R, that act as the bars
+  do (a tap, a double tap, a hold and its let-go: the right one held is Juno listening until let
+  go). Told to the right arm with the side (the gesture message has a second byte, 0 right / 1 left,
+  and takes the let-go). In every language.
+- Juno understands the weather question instead of cutting it into words: "che meteo fa a Milano il
+  25 dicembre" answered "Non trovo dicembre". The quick path now only takes what it reads for
+  certain (a town, today, tomorrow, a weekday); a date, a month, a number, or a "town" that is not
+  one go to the model, which reads the whole sentence. Its weather tool takes a place now (it could
+  only give the weather at home) and works out the date itself.
+
+## 0.7.5 (2026-12-10)
+
+- The app closing during Juno (Whisper, then the weather): iOS closed it for memory (JetsamEvent
+  11:26, "fc-thrashing": 6.5 GB wired, the app the largest). The phone's model (Gemma) and Whisper
+  were both in memory on the GPU. Now the model is freed before Whisper runs (and before it loads
+  at start); it is loaded again from its file for the next question (a second or two).
+- The lenses apart (the right on, the left dark): a state "on" that came while the left was still
+  fading out left it fading, dark, with the view on. Now coming on stops the fade, and on each
+  frame a lens that is on but dark (or with nothing on show) shows its page again. An arm that
+  hears the other speak another link version says so in its log (update both).
+- "Mi sto preparando": said once and away after 3.5 s (it stayed, its count going round 5-4-3 again
+  and again); past the estimate "quasi pronto", never a new count. "Sono operativo" when ready.
+- Juno: "What's up Juno" (Whisper writes "WhatsApp Juno"), "yo", "hey there", "good afternoon":
+  greetings, answered as such ("Good morning, sir. How may I help you?").
+- The language changed: every text follows, also those set from code already translated (the
+  Whisper button stayed "Elimina" in English).
+- Debug: copied natively (the page's clipboard refused after the seconds the arms' logs take:
+  nothing could be pasted); "Reading the arms' logs…" while it gathers them.
+
+## 0.7.4 (2026-12-10)
+
+- One battery in the top bar: both arms' average, with its %.
+- Status: the frame time is both lenses' average, to the half ms, the same figure on both (the
+  slave tells the master its own; the arms' link version 11: both arms must run 0.7.4).
+- Status's quick settings outlined, never filled: the one chosen bright.
+- The Notifications app's icon: a real bell (knob, dome, rim, clapper). Weather: the sun behind a
+  cloud when it has no weather yet (with the weather: as it is now).
+- Debug: each arm's log from its start too (the boot: the touch controller), and the head lines
+  say the controller's firmware version and whether glyphOS wrote it again at start.
+
+## 0.7.3 (2026-12-10)
+
+- Battery: glasses put down are not worn. Tilted more than 70 degrees from looking ahead (the
+  calibrated pose, else a usual one) for 4 seconds: lying on a table, on a side, upside down,
+  folded in the case or a bag. The screen goes off and stays off, as in the case: no head-up, no
+  message, no Juno turns it on, until they are upright again (within 50 degrees, for 0.6 s).
+  Looking up for the screen (~30-45 degrees) and down at a phone stay well within it. The old rule
+  stays too: on and perfectly still for 2 minutes, off.
+- The apps among the pages only while the glyphOS app answers on the phone: with it closed, or
+  the phone away, they could not open anyway. The pages are then the Dashboard and Status; on an
+  app's page when the app goes away: the Dashboard. They come back with the app.
+- The apps: one page, a short list (a row each, small), the one chosen in a frame and a glance at
+  it on the right (its tile, the weather, the headline, the stocks). Going down the list only the
+  frame moves (160 ms): no page turn for each app. One mark for them under the pages. Page turns
+  quicker: 360 ms (were 520).
+
+## 0.7.2 (2026-12-10)
+
+- The left lens showing "RIAVVIO" with a bar going 0 to 100, over and over, with no update: the
+  update's figure travelled in byte 17 of the arms' packet, which is the packet's sequence number;
+  the left took the counter for the update. Now in byte 16 (the frame's time in ms in byte 15);
+  the arms' link version 10 (both arms must run 0.7.2).
+- The right touch bar: its controller (AW93203) did not start its own firmware (no start signal,
+  its version read back as garbage), so the bar never gave a touch. glyphOS now writes that
+  firmware into the controller again at start, the way Awinic's driver does (its update protocol,
+  else straight into its flash), and only when the controller does not start: the left arm's,
+  which works, is never touched. Awinic's driver and the controller's firmware image in
+  firmware/src/aw9320x/ (from the open G1 firmware; keep the repository private).
+- App and glasses must run the same version: when an arm runs another one (or the arms differ),
+  the app says so on top of its home ("Update needed", with the versions) and Juno says it on the
+  lenses once, as a warning.
+- Juno in the manner of J.A.R.V.I.S.: "Ciao Juno", "Ehi, ciao Juno", "come va" answered at once with
+  "Buongiorno, signore. Come posso aiutarla?" (it said "Ciao, capisco, è un saluto informale": more
+  greeting words before the name were not taken as a greeting). The model is told the same: a
+  courteous, efficient butler who calls the user "signore" and never comments on how he said things.
+- One debug button: the one by Settings copies everything (the app's log and trace, the session
+  before, the native crash, versions, the touch bars at a glance, and both arms' own logs, 12 KB
+  each, with a time limit). The Log section and the arm-log buttons in Settings are gone.
+
+## 0.7.1 (2026-12-10)
+
+- The update as one device: one bar and one percent, the same on both lenses (the right arm's
+  figure for both, the slower arm's), "RIAVVIO" when both have it all; ota.sh shows the same single
+  bar ("glasses"). Both arms are sent the build at the same pace and restart together.
+
+## 0.7.0 (2026-12-10)
+
+- In the case, charging: the screen off and kept off. It only went off on the Dashboard, and then
+  anything turned it on again (Juno's panel, an app, a message), running the battery down while
+  charging. Out of the case: as usual.
+
+## 0.6.9 (2026-12-10)
+
+- The right touch bar: its arm never logged a finger. Touches weaker than the threshold were thrown
+  away as noise (the right bar may give a weaker signal): the right arm's threshold is lower, and
+  what is turned away is logged with its strength; the first events and the interrupts counted,
+  and with every head up and down, the bar's interrupts, signal and line (the debug log shows them).
+- Stocks: the price big, top left, the five days drawn small under it, and on the right, labelled,
+  today's change, the day's range, the 52 weeks', the volume. The company's page: its name once,
+  sector and exchange, and five lines of who it is in the smaller font.
+- The crashes: the native side notes where it is (Whisper, the model), kept across a close, and the
+  debug log says which step the last run ended in; Juno's log lines saved at once, and whether it
+  answered itself or asked the model.
+
+## 0.6.8 (2026-12-10)
+
+- The glasses' pages, again with a way back: either bar, a tap the next page, a double tap the one
+  before (round); the left bar held opens what the page is for (the app; on Status the quick
+  setting; on the Dashboard, Juno). In an app, taps and double taps are its own again (News: a
+  double tap opens the article); the left bar held leaves it, back to its page.
+- No Juno app on the glasses (Juno is over everything); the Navigator has no page of its own:
+  Juno opens it ("portami a…"), or the phone. Juno's page stays in the phone app.
+- News: the article with its title on top (big on the first page, small after) and the text under
+  it in the smaller reading font, five lines a page.
+- The debug log: the arms' numbers asked again at that moment, and each arm's own log.
+
+## 0.6.7 (2026-12-10)
+
+- The glasses on their own, without Juno: after the Dashboard and Status, a page for each app
+  again. Either bar: a tap the next page (round), a double tap opens the app on its page (on
+  Status, the next quick setting; the left bar held opens it). In an app: a tap is the app's
+  (forward), a double tap leaves it, back to its page ("DOUBLE TAP LEAVE" on every app).
+- The head down with Juno's panel up: the screen stays, on both lenses (the left went off).
+
+## 0.6.6 (2026-12-10)
+
+- The app's lens shows both arms' batteries in its top bar, as the lenses do (only the left's was
+  there).
+- Settings and the other pages: their header covers the status bar too (the page showed above it
+  as it scrolled).
+- Arrows on the lenses: "Impostazioni > Intelligenza > Chi ascolta" (→ is not in the glasses'
+  fonts and was dropped).
+- On the phone, Gemma 3 4B only (Qwen and Llama gave poor answers), or another by name; a saved
+  Qwen or Llama becomes Gemma.
+- "Mi metti il ticker di Apple in notifiche", "il meteo nel riquadro del calendario": one widget
+  in another's place, said shorter.
+
+## 0.6.5 (2026-12-10)
+
+- The left lens on "RIAVVIO 100%" again after the update had been installed: the right arm echoed
+  back the left's last "100%" and the left took it for its own. An arm's own share is shown only
+  while it is really being updated.
+
+## 0.6.4 (2026-12-10)
+
+- ota.sh sends to both arms at the same pace (one ahead by more than 1% waits for the other), so
+  both lenses show the same numbers and both arms finish, and restart, together.
+- The update screen stuck on "RIAVVIO 100%": an arm that had received the build but whose restart
+  did not come kept telling the other "updating, 100%" for ever. Now that ends with its update.
+- ota.sh checks, after the restart, that each arm really runs the new build; one that did not
+  restart is restarted again. "Nothing to do" when both already have it.
+
+## 0.6.3 (2026-12-10)
+
+- The update on the lenses: one bar for the whole, and a bar for each arm (L, R) with its
+  percent; both lenses show the same numbers (the right arm's: its own and the left's as it has
+  them), not each its own. ota.sh restarts both arms at the same moment.
+- The app's splash: a finger dragged on it moves nothing (the page under it showed its scroll bar).
+- The weather on a day: "che tempo fa Roma lunedì prossimo" (the day's words, accents included,
+  are no longer taken for the city; "prossimo" on that same weekday is next week's).
+- The Dashboard, one widget in another's place: "metti la borsa di Apple al posto delle notifiche"
+  (the chart of Apple there, in its place and size).
+- A debug button by Settings on the home page: the whole log copied, to paste; the log says what
+  Juno was asked and what it answered.
+
+## 0.6.2 (2026-12-10)
+
+- Juno translates and writes down, in its panel: «traduci» (what is said, dim, in its language
+  above; below, in yours; what you say goes into theirs), «trascrivi» (all it hears, then saved in
+  Notes as "Trascrizione del 10 dicembre 2026 alle ore 10:15"). A tap ends it. The Translate and
+  Transcribe apps are gone.
+- Lists, tables, a recipe: in the panel, as lines (the Juno app no longer opens over what is on
+  show). The panel's words smaller (Inter 15): five lines, more on each.
+- The app closed or crashed: the glasses take Juno's panel away after 7 s (the app says it again
+  every 2 s while it is up; "Ti ascolto" stayed).
+- Juno getting ready: always a countdown ("pronto tra circa 12 s"), a new one if it takes longer
+  than the last time, never counting up.
+- "Ehi Juno, come va?", "come va?", "tutto bene?": answered at once.
+- A crash leaves a note (what the app was doing): in the debug file at the next start.
+
+## 0.6.1 (2026-12-10)
+
+- Juno's sign at the top right of the panel: listening, the ring opens sideways into the voice's
+  bar (bars that follow the voice, dashes in silence) and closes back into the ring when the words
+  are sent; thinking, its bars rise one after the other (the three dots are gone).
+- No app answering (closed, the phone away; the phone alone is not enough, iOS keeps it connected
+  for the notifications): Juno's sign crossed out in the top bar, by the phone's. Held all the
+  same, Juno opens on the glasses by itself, listening, its bars moving with the voice the
+  microphone hears; let go, it says the app is needed (open, then the phone can be locked).
+  The app tells the glasses it is there every 20 s.
+- Juno with the phone locked: Whisper on the CPU when the app is in the background (iOS refuses
+  the GPU there: "unable to compute the prediction"), back on the GPU on screen.
+- Juno says it is getting ready, not Whisper ("Mi sto preparando sul telefono: pronto tra circa
+  30 s"; "Sono pronto: tenga premuto e mi parli").
+- ota.sh: an image already in an arm's second slot (a try that stopped half way) is not sent
+  again ("no free slot"), only marked.
+
+## 0.6.0 (2026-12-10)
+
+- What you say, on the panel as you say it, all of it: the panel grows with the words (four
+  lines, the newest at the bottom). The live text goes by windows of at most 8 s, the words of
+  the ones before kept, so it stays quick on a long sentence.
+- The panel's top row: "JUNO", its sign, what it does, and the voice's bars always at the right;
+  more room above the sign.
+- No phone (the app closed, the phone away): Juno's sign crossed out at the top of the lenses.
+- The weather in a city: "Como" is Como, not the Comoros (a town, in the user's country first);
+  "che tempo fa Roma" without "a" finds Roma (it answered for Milano).
+- Whisper loading longer than the last time: the seconds it has been at it, counting up, not a
+  still "ancora qualche secondo".
+
+## 0.5.9 (2026-12-10)
+
+- Juno's sign after "JUNO", bigger (a 24 px ring, three bars in it, thin and clear); silent,
+  three dashes; thinking, the bars rise one after the other.
+- The app started again (after a crash): Juno's panel and the microphone reset on the glasses
+  ("Ti ascolto" stayed on the lenses, the bars still).
+- "Whisper è pronto" only when Juno had asked to wait for it, not at every start.
+- Juno never says to hold a bar to restart the glasses (holding the left one goes back); stuck:
+  close and open the app again.
+- The debug file: the session before (after a crash, what led to it), Juno's states with the
+  memory iOS still lets the app take, how long the live text takes.
+
+## 0.5.8 (2026-12-10)
+
+- Juno says what it is doing at three levels: INFO (Whisper loading, the countdown), WARNING /
+  ATTENZIONE (no sound, too short, no words), ERROR (something broken), each its own label and
+  ring on the panel.
+- Juno's sign: a lens with three bars of sound in it, in the app (instead of the four-point
+  star) and on the panel before "JUNO", alive: the bars follow the voice while listening, a wave
+  runs through them while thinking, the ring blinks on an error.
+- "Sto pensando" instead of "Ci penso"; "la sento", never "la percepisco".
+- Its name as Whisper writes it (Giuno, Giugno, Iuno) is Juno; "Ciao Juno, apri Borsa" opens
+  Borsa (the greeting before a request no longer hid it).
+- The app closing on longer sentences: less memory (the model's context without Gemma's window
+  layers in full) and the live text from the last 6 s only, not the whole sentence every second.
+
+## 0.5.7 (2026-12-10)
+
+- Juno faster with the model on the phone: the start of the last question kept in the model's
+  context (its instructions, the tools; the whole prompt again after a tool's result) and read
+  only once, not at each answer; the date in the instructions to the day, the time at the end;
+  answers 240 tokens at most.
+- Juno goes on with the app in the background or the phone locked: a background task, and the
+  model on the CPU when iOS refuses Metal there ("the model stopped" before).
+- The log says where the time goes: how long Whisper took, the web, the model, and how much it
+  was asked.
+
 ## 0.5.6 (2026-12-10)
 
 - The microphone, found with the debug log: a 9 s hold reached the phone as 3 pieces of 20 ms,

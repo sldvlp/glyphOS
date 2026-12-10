@@ -28,6 +28,7 @@ struct lens_numbers {
 	uint32_t frames;
 	uint32_t clock_min;     /* the master's clock, minutes since 1970: both lenses tell the same time */
 	uint8_t brightness;     /* the panel's level, 0..42: both lenses equally bright */
+	uint8_t juno_local;     /* Juno with no app: 0 none, 1 listening, 2 "the app is needed" (system.h) */
 };
 
 /* What the master shows: the system's view (system.h), and its numbers. */
@@ -73,7 +74,12 @@ int64_t lens_shared_now(void);
  * update comes in), for the other arm; and the other arm's. The lens shows an update of either.
  */
 void lens_set_own(uint8_t battery, uint8_t update);
+/* This arm's frame time (us), told to the master; the master: the slave's (0: not heard). */
+void lens_set_frame(uint32_t frame_us);
+uint32_t lens_peer_frame_us(void);
 uint8_t lens_peer_update(void);
+/* The update on both arms as one figure, the same on both lenses (the master's): 0 none, 1 + percent. */
+uint8_t lens_update_overall(void);
 int lens_peer_battery(void); /* on the master: the slave's, -1 unknown */
 /* On the master: how far ahead a change should start so the slave starts it at the same moment (ms). */
 uint16_t lens_sync_lead(void);

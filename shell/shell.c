@@ -25,7 +25,7 @@
  * (three times the average speed) jumped a sixth of the screen a frame; smoothstep peaks at
  * one and a half, and a little longer, it moves in steps the eye follows.
  */
-#define SLIDE_MS 520
+#define SLIDE_MS 360 /* a page turn (was 520: quicker, lighter) */
 #define SLIDE_EASE GX_SMOOTHSTEP
 
 #define ID_WORDMARK 1
@@ -114,6 +114,19 @@ static void phone_off(struct gx_dl *d, int x, int y)
 	gx_dl_line(d, gx_px(x - 1), gx_px(y - 1), gx_px(x + 14), gx_px(y + 16), 0, NULL);
 }
 
+/* Juno's sign (a ring, three bars of sound), crossed out: no app to answer. 16 px. */
+static void juno_off(struct gx_dl *d, int x, int y)
+{
+	struct gx_rr ring = {.fill = 0, .border = 9, .radius = 8, .outside = -1};
+	gx_dl_round_rect(d, gx_px(x), gx_px(y), 16, 16, &ring, NULL);
+	gx_dl_fill(d, gx_px(x + 4), gx_px(y + 6), gx_px(2), gx_px(4), 9);
+	gx_dl_fill(d, gx_px(x + 7), gx_px(y + 4), gx_px(2), gx_px(8), 9);
+	gx_dl_fill(d, gx_px(x + 10), gx_px(y + 6), gx_px(2), gx_px(4), 9);
+	gx_dl_line(d, gx_px(x - 1), gx_px(y - 1), gx_px(x + 16), gx_px(y + 16), 0, NULL);
+	gx_dl_line(d, gx_px(x), gx_px(y - 1), gx_px(x + 17), gx_px(y + 16), 15, NULL);
+	gx_dl_line(d, gx_px(x + 1), gx_px(y - 1), gx_px(x + 18), gx_px(y + 16), 0, NULL);
+}
+
 /* The time is known once a phone (or the arm's own memory of it) set the clock: not 1970. */
 static bool clock_known(void)
 {
@@ -198,9 +211,10 @@ static void page_status(struct gx_dl *d, const struct gx_move *m, uint32_t delay
 		const char *t = tr(what[i]);
 		int w = gx_text_width(SMALL, t) + 28;
 		bool on = i == sh.choice;
-		struct gx_rr pill = {.fill = on ? 15 : 0, .border = on ? 15 : 5, .radius = 13, .outside = -1};
+		/* Outlined, never filled: the one chosen bright, the others dim. */
+		struct gx_rr pill = {.fill = 0, .border = on ? 15 : 4, .radius = 13, .outside = -1};
 		gx_dl_round_rect(d, gx_mx(m, x), gx_my(m, 142), (uint16_t)w, 26, &pill, NULL);
-		gx_dl_text(d, &sh.glyphs, SMALL, t, x + 14, 147, m, on ? 0 : 9, NULL);
+		gx_dl_text(d, &sh.glyphs, SMALL, t, x + 14, 147, m, on ? 15 : 7, NULL);
 		x += w + 12;
 	}
 	const char *hint = tr("HOLD TO OPEN");
@@ -899,13 +913,22 @@ static bool app_icon(struct gx_dl *d, const char *nm, int cx, int cy, const stru
 		seg(d, cx - 5, cy - 22, cx + 5, cy - 22, L, m);
 		return true;
 	}
-	if (tr_any(nm, "Notifications")) { /* a bell */
-		struct gx_rr r = {.fill = 0, .border = L, .radius = 14, .outside = -1};
-		gx_dl_round_rect(d, gx_mx(m, cx - 14), gx_my(m, cy - 20), 28, 36, &r, NULL);
-		struct gx_rr cut = {.fill = 0, .border = -1, .radius = 0, .outside = -1};
-		gx_dl_round_rect(d, gx_mx(m, cx - 15), gx_my(m, cy + 6), 30, 12, &cut, NULL);
-		seg(d, cx - 20, cy + 8, cx + 20, cy + 8, L, m);
-		disc(d, cx, cy + 15, 4, L, m);
+	if (tr_any(nm, "Notifications")) { /* a bell: its knob, a rounded dome flaring to a rim, the clapper */
+		const int p[13][2] = {{cx - 3, cy - 18}, {cx + 3, cy - 18}, {cx + 9, cy - 15}, {cx + 13, cy - 9},
+				      {cx + 14, cy - 1}, {cx + 15, cy + 6}, {cx + 18, cy + 11}, {cx + 21, cy + 14},
+				      {cx - 21, cy + 14}, {cx - 18, cy + 11}, {cx - 15, cy + 6}, {cx - 14, cy - 1},
+				      {cx - 13, cy - 9}};
+		const int q[14][2] = {{p[0][0], p[0][1]}, {p[1][0], p[1][1]}, {p[2][0], p[2][1]}, {p[3][0], p[3][1]},
+				      {p[4][0], p[4][1]}, {p[5][0], p[5][1]}, {p[6][0], p[6][1]}, {p[7][0], p[7][1]},
+				      {p[8][0], p[8][1]}, {p[9][0], p[9][1]}, {p[10][0], p[10][1]}, {p[11][0], p[11][1]},
+				      {p[12][0], p[12][1]}, {cx - 9, cy - 15}};
+		outline(d, q, 14, L, m);
+		seg(d, cx, cy - 18, cx, cy - 22, L, m);
+		disc(d, cx, cy + 19, 3, L, m);
+		return true;
+	}
+	if (tr_any(nm, "Weather")) { /* the sun behind a cloud */
+		weather_icon(d, 2, cx - 24, cy - 24, 48, L, m);
 		return true;
 	}
 	if (tr_any(nm, "Transcribe")) { /* a microphone */
@@ -937,12 +960,12 @@ static const char *app_name(int i)
  * An app's page, among the Dashboard's and Status's: its tile, its name, a glance at what it has
  * (the weather now, the latest headline, the stocks, the notifications), and "tap to open".
  */
-static void page_app(struct gx_dl *d, int i, const struct gx_move *m)
+static void page_app(struct gx_dl *d, int i, const struct gx_move *m, int tx)
 {
 	const struct glyphos_dash *dash = sh.dash;
 	const char *nm = app_name(i);
 	char a[DASH_TEXT + 1], b[DASH_TEXT + 1], c[DASH_TEXT + 1], out[DASH_TEXT + 4];
-	const int tx = M, ty = 50, ts = 84, x = M + ts + 26, w = W - M - x;
+	const int ty = 50, ts = 84, x = tx + ts + 26, w = W - M - x;
 	/* Only its outline: a filled tile is drawn pixel by pixel at every frame of a page turn. */
 	struct gx_rr tile = {.fill = 0, .border = 12, .radius = 22, .outside = -1};
 	gx_dl_round_rect(d, gx_mx(m, tx), gx_my(m, ty), ts, ts, &tile, NULL);
@@ -1014,10 +1037,68 @@ static void page_app(struct gx_dl *d, int i, const struct gx_move *m)
 	label(d, hint, W - M - gx_text_width(SMALL, hint), 156, m, 6);
 }
 
+/*
+ * The apps: one page, a short list on the left (small, one row each), the one chosen bright in a
+ * frame; on the right a glance at it (its tile, the weather now, the headline, the stocks). Going
+ * down the list only the frame moves (a short slide) and the glance changes: no page turn.
+ */
+#define LIST_X M
+#define LIST_W 200
+#define LIST_Y 44
+#define ROW 24
+#define ROWS 5
+#define GLANCE_X 270
+
+static int list_first(int hl)
+{
+	int first = hl - ROWS / 2;
+	if (first > sh.apps - ROWS) {
+		first = sh.apps - ROWS;
+	}
+	return first < 0 ? 0 : first;
+}
+
+/* `from`: the row the frame comes from (a move down the list), -1: it is there already. */
+static void page_apps(struct gx_dl *d, int hl, int from, const struct gx_move *m)
+{
+	const struct gx_font *f = &glyphos_font_read;
+	int first = list_first(hl);
+	char out[DASH_TEXT + 4];
+	struct gx_rr frame = {.fill = 0, .border = 12, .radius = 7, .outside = -1};
+	int at = LIST_Y + (hl - first) * ROW - 3;
+	if (from >= 0 && list_first(from) == first) {
+		struct gx_timing t = gx_progress(160, 0);
+		gx_dl_round_rect(d, gx_px(LIST_X - 8), gx_anim(t, GX_EASE_OUT_CUBIC, LIST_Y + (from - first) * ROW - 3, at),
+				 LIST_W + 16, ROW, &frame, NULL);
+	} else {
+		gx_dl_round_rect(d, gx_mx(m, LIST_X - 8), gx_my(m, at), LIST_W + 16, ROW, &frame, NULL);
+	}
+	for (int k = first; k < sh.apps && k < first + ROWS; k++) {
+		const char *nm = fit(f, app_name(k), LIST_W, out, sizeof out);
+		gx_dl_text(d, &sh.glyphs, f, nm, LIST_X, LIST_Y + (k - first) * ROW, m, (uint8_t)(k == hl ? 15 : 6), NULL);
+	}
+	/* More above or below: a small mark. */
+	if (first > 0) {
+		label(d, "^", LIST_X + LIST_W - 6, LIST_Y - 18, m, 4);
+	}
+	if (first + ROWS < sh.apps) {
+		label(d, "v", LIST_X + LIST_W - 6, LIST_Y + ROWS * ROW - 2, m, 4);
+	}
+	/* The glance at the one chosen: still in a page turn, rising in a little going down the list. */
+	struct gx_move in = from >= 0 ? gx_slide(gx_progress(200, 40), GX_EASE_OUT_CUBIC, 0, 10, 0, 0) : *m;
+	page_app(d, hl, &in, GLANCE_X);
+}
+
+/* The page indicator: the apps are one mark. */
+static int mark_of(int page)
+{
+	return page >= PAGES ? PAGES : page;
+}
+
 static void draw_page(struct gx_dl *d, int page, const struct gx_move *m, uint32_t delay, bool sweep)
 {
 	if (page >= PAGES) {
-		page_app(d, page - PAGES, m);
+		page_apps(d, page - PAGES, -1, m);
 		return;
 	}
 	switch (page) {
@@ -1032,37 +1113,44 @@ static void draw_chrome(struct gx_dl *d, int page, const struct gx_move *title_m
 	struct gx_rr dot = {.fill = 15, .border = -1, .radius = 2, .outside = -1};
 	gx_dl_round_rect(d, gx_px(M), gx_px(BAR_Y + 4), 5, 5, &dot, NULL);
 	char t[24] = "";
-	if (page >= PAGES) { /* an app's page: its name */
-		snprintf(t, sizeof t, "%s", app_name(page - PAGES));
-		upper(t);
+	if (page >= PAGES) { /* the apps' page */
+		snprintf(t, sizeof t, "%s", tr("APPS"));
 	}
 	gx_dl_text(d, &sh.glyphs, SMALL, page >= PAGES ? t : tr(page_title[page]), M + 14, BAR_Y, title_move, 8, NULL);
 
-	/* Right to left: each arm's battery ("L 80 [] R 75 []"), a phone crossed out when none is
-	 * connected (the time, the calendar, the apps need it), the time on the other pages. */
+	/* Right to left: the battery (one: both arms' average, with its %), a phone crossed out when
+	 * none is connected (the time, the calendar, the apps need it), the time on the other pages. */
 	int x = W - M;
-	for (int side = 1; side >= 0; side--) {
-		int pct = sh.sys->battery_of ? sh.sys->battery_of(side == 1) : (side == (sh.sys->is_right() ? 1 : 0) ? sh.sys->battery() : -2);
-		if (pct == -2) {
-			continue;
+	{
+		int sum = 0, n = 0;
+		for (int side = 0; side < 2; side++) {
+			int pct = sh.sys->battery_of ? sh.sys->battery_of(side == 1) : (side == (sh.sys->is_right() ? 1 : 0) ? sh.sys->battery() : -2);
+			if (pct >= 0) {
+				sum += pct > 100 ? 100 : pct;
+				n++;
+			}
 		}
+		int pct = n ? (sum + n / 2) / n : -1;
 		x -= 23;
 		battery_icon(d, x, BAR_Y + 1, pct, 7);
-		char b[8];
-		snprintf(b, sizeof b, "%d", pct > 100 ? 100 : pct);
 		if (pct >= 0) {
+			char b[8];
+			snprintf(b, sizeof b, "%d%%", pct);
 			x -= 6 + gx_text_width(SMALL, b);
-			gx_dl_text(d, &sh.glyphs, SMALL, b, x, BAR_Y, NULL, 6, NULL);
+			gx_dl_text(d, &sh.glyphs, SMALL, b, x, BAR_Y, NULL, 8, NULL);
 		}
-		const char *arm = side ? "R" : "L";
-		x -= 5 + gx_text_width(SMALL, arm);
-		gx_dl_text(d, &sh.glyphs, SMALL, arm, x, BAR_Y, NULL, 4, NULL);
 		x -= 14;
 	}
-	if (!sh.sys->phone()) {
+	bool phone = sh.sys->phone(), app = phone && (!sh.sys->app || sh.sys->app());
+	if (!phone) {
 		x -= 10;
 		phone_off(d, x, BAR_Y - 1);
 		x -= 14;
+	}
+	if (!app) { /* the glyphOS app not answering: Juno cannot either */
+		x -= 16;
+		juno_off(d, x, BAR_Y - 1);
+		x -= 12;
 	}
 	if (page != 0) { /* the Dashboard has it big */
 		int hh, mm;
@@ -1094,7 +1182,7 @@ void shell_indicator(struct gx_dl *d, int count, int from, int to, struct gx_tim
 
 static void draw_dots(struct gx_dl *d, int from, int to, struct gx_timing t)
 {
-	shell_indicator(d, PAGES + sh.apps, from, to, t);
+	shell_indicator(d, PAGES + (sh.apps ? 1 : 0), mark_of(from), mark_of(to), t);
 }
 
 static bool present(struct gx_dl *d)
@@ -1154,6 +1242,15 @@ bool shell_turn(int to, int dir)
 	struct gx_dl d;
 	gx_dl_begin(&d, list_buf, GLYPHOS_LIST_CAP);
 	gx_dl_clear(&d, 0, NULL);
+	if (from >= PAGES && to >= PAGES) {
+		/* Down (or up) the apps' list: the same page, the frame moves. */
+		struct gx_move still = gx_still();
+		gx_glyphs_reset(&sh.glyphs);
+		draw_chrome(&d, to, &still);
+		page_apps(&d, to - PAGES, from - PAGES, &still);
+		draw_dots(&d, to, to, gx_progress(1, 0));
+		return present(&d);
+	}
 	struct gx_timing slide = gx_progress(SLIDE_MS, 0);
 	struct gx_move out = gx_slide(slide, SLIDE_EASE, 0, 0, -dir * W, 0);
 	struct gx_move in = gx_slide(slide, SLIDE_EASE, dir * W, 0, 0, 0);

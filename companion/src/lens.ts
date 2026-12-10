@@ -15,6 +15,7 @@ interface Exports {
   lens_view(len: number, now: number): void;
   lens_host(len: number, now: number): void;
   lens_frame(now: number): number;
+  lens_batteries?(left: number, right: number): void;
 }
 
 export class Lens {
@@ -71,6 +72,11 @@ export class Lens {
     v.setUint32(36, now, true);
     this.x.lens_view(this.put(p), performance.now());
     this.start();
+  }
+
+  /** Each arm's battery (-1 unknown): the top bar shows both, as the lenses do. */
+  batteries(left: number, right: number): void {
+    this.x?.lens_batteries?.(left, right);
   }
 
   /** A message the phone sent the glasses. */

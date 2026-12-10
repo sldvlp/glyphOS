@@ -1,126 +1,99 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Juno, as an app: the same Juno that answers over everything (the right bar held anywhere; the
-// left one on the Dashboard), on a page of its own, where the conversation stays on show.
-//   Tap: talk (it listens until you pause, or until the next tap); on a long answer, the next page.
-//   Double tap: stop listening.
-// Juno itself is runtime/src/juno.ts: this only draws it.
+// Juno's card: what Juno drew with its answer (a table, a chart, a recipe, facts, a long list),
+// over the whole lens, on both lenses alike. Juno opens it with the answer; closed, the glasses go
+// back to what was on show before it.
+//   Tap: the next page (on the last: close). Double tap: the page before (on the first: close).
+//   The right bar held: Juno listens over it; a new drawing comes on it, an answer in words closes it.
+// Juno itself is runtime/src/juno.ts: this only draws its last answer.
 import type { App, UI } from "../../runtime/src/api.ts";
 import { juno } from "../../runtime/src/juno.ts";
 import { drawVisual, visualPages } from "../../runtime/src/visual.ts";
 
-const WIDTH = 560;
-let view: UI | null = null;
-let off: (() => void) | null = null;
-let drawnAt = 0;
-let shown = "";
-let page = 0; // of the answer on show: what it drew first, then its words
-let shownReply = "";
+const WIDTH = 560, LINES = 5;
+let page = 0;
+let closing = false;
 
-/** The answer's pages here: the words, four lines each (the smaller reading font), then the visual's. */
-function answerPages(ui: UI): { visual: number; text: string[][] } {
-  const v = juno.visual ? visualPages(juno.visual, ui) : 0;
-  const lines = juno.reply ? ui.wrap(juno.reply, WIDTH, "read") : [];
-  const text: string[][] = [];
-  // The whole message first, four lines a page; then what it drew (a table, a list, a chart).
-  for (let i = 0; i < lines.length; i += 4) text.push(lines.slice(i, i + 4));
-  return { visual: v, text };
+/** `text` cut to `width` px. */
+function cut(ui: UI, text: string, width: number): string {
+  if (ui.measure(text, "small") <= width) return text;
+  let t = text;
+  while (t.length > 1 && ui.measure(`${t}...`, "small") > width) t = t.slice(0, -1);
+  return `${t.trimEnd()}...`;
 }
 
-function draw(ui: UI): void {
-  const st = juno.state;
-  // Not again for nothing: the voice moves the bars a few times a second at most.
-  if (juno.reply + juno.question !== shownReply) { shownReply = juno.reply + juno.question; page = 0; }
-  const key = `${st}|${page}|${juno.question}|${juno.reply}|${juno.heardSoFar}|${st === "listening" ? Math.round(juno.level * 6) : ""}`;
-  if (key === shown) return;
-  if (st === "listening" && Date.now() - drawnAt < 220 && shown.startsWith("listening")) return;
-  shown = key;
-  drawnAt = Date.now();
-  const s = ui.screen();
-  if (st === "listening" || st === "sending") {
-    s.header("Juno", "");
-    s.text("LISTENING", 320, 44, { font: "small", center: true, level: 9 });
-    // What it hears so far, written as you speak.
-    if (juno.heardSoFar) ui.wrap(`«${juno.heardSoFar}»`, WIDTH).slice(-1).forEach(l => s.text(l, 320, 136, { center: true, level: 11 }));
-    // A wave that follows your voice: thin bars swinging, taller in the middle and as you speak louder.
-    const BARS = 41, cy = 98, gap = 11, x0 = 320 - ((BARS - 1) * gap) / 2;
-    const loud = Math.min(1, juno.level);
-    for (let i = 0; i < BARS; i++) {
-      const k = Math.abs(i - (BARS - 1) / 2) / ((BARS - 1) / 2);
-      const reach = Math.max(2, Math.round((1 - k * k) * 30 * loud));
-      const h = ui.wave(Math.max(1, Math.round(reach * 0.15)), reach, 520 + ((i * 137) % 5) * 90, { phase: i * 97 });
-      const x = Math.round(x0 + i * gap), level = k < 0.5 ? 15 : k < 0.8 ? 11 : 7;
-      s.line(x, h.neg().add(cy), x, h.add(cy), level);
-    }
-    s.hints(["tap", "send"], ["double", "stop"]);
-  } else if (st === "thinking") {
-    s.header("Juno", "");
-    const asked = juno.heardSoFar || juno.question;
-    if (asked) ui.wrap(`«${asked}»`, WIDTH).slice(0, 2).forEach((l, i) => s.text(l, 40, 120 + i * 28, { level: 11 }));
-    const word = "Thinking", w = ui.measure(word), x = Math.round(320 - (w + 46) / 2);
-    s.text(word, x, 84, { level: 15 });
-    for (let i = 0; i < 3; i++) s.box(x + w + 10 + i * 13, ui.wave(104, 92, 900, { phase: -i * 150 }), 6, 6, { fill: 15, radius: 3 });
-  } else if (juno.reply || juno.visual) {
-    const { visual, text } = answerPages(ui);
-    const pages = visual + text.length || 1;
-    s.header("Juno", pages > 1 ? `${page + 1} / ${pages}` : "");
-    if (page >= text.length && juno.visual) {
-      // What it drew, after the words: the question above it, small.
-      s.text(fit(ui, juno.question), 40, 44, { font: "small", level: 7 });
-      drawVisual(s, ui, juno.visual, page - text.length, juno.visual.title ? 90 : 72);
-    } else {
-      s.text(fit(ui, juno.question), 40, 44, { font: "small", level: 7 });
-      (text[page] ?? []).forEach((l, i) => s.text(l, 40, 68 + i * 25, { font: "read", level: st === "error" ? 11 : 15 }));
-    }
-    s.hints(["tap", page + 1 < pages ? "next" : "talk"]);
-  } else {
-    s.header("Juno", "");
-    s.text("Tap and speak", 320, 66, { center: true, level: 15 });
-    s.text("or hold the right bar, anywhere", 320, 102, { center: true, font: "small", level: 7 });
-    s.hints(["tap", "talk"]);
+/**
+ * The pages: a short answer (a line) under the header of each page of the drawing; a longer one
+ * on pages of its own (the reading font, five lines a page), before it.
+ */
+function layout(ui: UI) {
+  const v = juno.visual;
+  const words = juno.reply.trim();
+  const caption = v && words && ui.measure(words, "small") <= WIDTH ? words : "";
+  const text: string[][] = [];
+  if (words && !caption) {
+    const lines = ui.wrap(words, WIDTH, "read");
+    for (let i = 0; i < lines.length; i += LINES) text.push(lines.slice(i, i + LINES));
   }
+  const top = caption ? 62 : 46;
+  const drawn = v ? visualPages(v, ui, top) : 0;
+  return { caption, text, top, drawn, pages: Math.max(1, text.length + drawn) };
+}
+
+function draw(ui: UI, slide: -1 | 0 | 1 = 0): void {
+  const v = juno.visual;
+  const at = layout(ui);
+  page = Math.max(0, Math.min(page, at.pages - 1));
+  const s = ui.screen(slide);
+  s.header(cut(ui, v?.title || "Juno", 430), at.pages > 1 ? `${page + 1} / ${at.pages}` : undefined);
+  if (page < at.text.length) {
+    at.text[page].forEach((l, i) => s.text(l, 40, 46 + i * 23, { font: "read", level: 15 }));
+  } else if (v) {
+    if (at.caption) s.text(at.caption, 40, 40, { font: "small", level: 10 });
+    drawVisual(s, ui, v, page - at.text.length, at.top);
+  }
+  s.hints(["tap", page + 1 < at.pages ? "next" : "close"], ["double", page > 0 ? "back" : "close"]);
   ui.show(s);
 }
 
-/** The question on one line: cut to the width, with "..." when it was longer. */
-function fit(ui: UI, text: string): string {
-  let t = text.toUpperCase();
-  if (ui.measure(t, "small") <= WIDTH) return t;
-  while (t.length > 3 && ui.measure(`${t}...`, "small") > WIDTH) t = t.slice(0, -1);
-  return `${t.trimEnd()}...`;
+/** Back to what was on show before the card (an app, or the glasses' own pages). */
+function close(ui: UI): void {
+  if (closing) return;
+  closing = true;
+  ui.open(juno.cardBack || "Dashboard");
 }
 
 export default {
   name: "Juno",
-  talks: true,
+  // Not among the pages: Juno opens it, with an answer to show.
+  page: false,
   juno: {
     does: {
-      en: ["Juno as an app: the conversation on show, with its lists, tables and charts"],
-      it: ["Juno come app: la conversazione a schermo, con liste, tabelle e grafici"],
+      en: ["Tables, charts, recipes and facts drawn over the whole lens, with the answer"],
+      it: ["Tabelle, grafici, ricette e dati disegnati su tutta la lente, con la risposta"],
+      es: ["Tablas, gráficos, recetas y datos dibujados en toda la lente, con la respuesta"],
+      fr: ["Tableaux, graphiques, recettes et chiffres dessinés sur tout le verre, avec la réponse"],
+      de: ["Tabellen, Diagramme, Rezepte und Fakten auf dem ganzen Glas, mit der Antwort"],
+      pt: ["Tabelas, gráficos, receitas e dados desenhados em toda a lente, com a resposta"],
     },
   },
   start(ui) {
-    view = ui;
-    shown = "";
-    juno.appOnShow = true;
-    juno.quiet();
-    off = juno.onChange(() => { if (view) draw(view); });
+    page = 0;
+    closing = false;
+    juno.cardShown({
+      redraw: () => { page = 0; closing = false; draw(ui); },
+      close: () => close(ui),
+    });
     draw(ui);
   },
   input(gesture, ui) {
+    const { pages } = layout(ui);
     if (gesture === "tap") {
-      const { visual, text } = answerPages(ui);
-      if (juno.state === "listening") juno.send();
-      else if ((juno.reply || juno.visual) && page + 1 < visual + text.length && juno.state !== "thinking") { page++; shown = ""; draw(ui); }
-      else if (juno.state !== "thinking" && juno.state !== "sending") juno.listen(on => ui.listen(on));
+      if (page + 1 < pages) { page++; draw(ui, 1); } else close(ui);
     } else if (gesture === "double") {
-      juno.cancel();
+      if (page > 0) { page--; draw(ui, -1); } else close(ui);
     }
   },
   stop() {
-    juno.cancel();
-    juno.appOnShow = false;
-    off?.();
-    off = null;
-    view = null;
+    juno.cardShown(null);
   },
 } satisfies App;

@@ -327,6 +327,8 @@ function draw(ui: UI): void {
 }
 
 export default {
+  // No page among the glasses' pages: Juno takes you there ("portami a…"), or the phone.
+  page: false,
   name: "Navigator",
   // What Juno can do with it ("cosa sai fare?" lists it).
   juno: {

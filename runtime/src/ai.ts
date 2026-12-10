@@ -36,13 +36,21 @@ export function setDeviceModel(m: { ready: boolean; name?: string }): void { dev
  */
 let whisperOnPhone: "none" | "preparing" | "ready" | null = null;
 let readyBy = 0; // when it should be loaded: the last load's length, counted from its start
+let loadingSince = 0;
 export function setWhisper(state: "none" | "preparing" | "ready", seconds = 0, expected = 45): void {
+  const by = Date.now() + (expected - seconds) * 1000;
+  // Loading still: the countdown kept (an extended one not moved back).
+  readyBy = state !== "preparing" ? 0 : whisperOnPhone === "preparing" ? Math.max(readyBy, by) : by;
   whisperOnPhone = state;
-  readyBy = state === "preparing" ? Date.now() + (expected - seconds) * 1000 : 0;
+  loadingSince = state === "preparing" ? Date.now() - seconds * 1000 : 0;
 }
+/** Seconds since Whisper began loading (the count, once the countdown is over and it still loads). */
+export function whisperFor(): number { return loadingSince ? Math.round((Date.now() - loadingSince) / 1000) : 0; }
 /** Seconds left until Whisper is loaded (a countdown; 0: any moment now); null when not loading. */
 export function whisperLeft(): number | null {
-  return whisperOnPhone === "preparing" ? Math.max(0, Math.round((readyBy - Date.now()) / 1000)) : null;
+  if (whisperOnPhone !== "preparing") return null;
+  // Longer than the last time: a new countdown, a quarter of the time so far (at least 5 s).
+  return Math.max(0, Math.round((readyBy - Date.now()) / 1000));
 }
 export const hasWhisper = (): boolean => whisperOnPhone === "ready" || whisperOnPhone === "preparing";
 
@@ -55,25 +63,37 @@ export function missing(kind: "chat" | "speech"): string | null {
     if (kind === "speech" && whisperOnPhone === "preparing") {
       const left = whisperLeft() ?? 0;
       const soon: Record<string, string> = {
-        it: "Whisper si sta caricando sul telefono: pronto tra circa {s}. Glielo dico io",
-        en: "Whisper is loading on the phone: ready in about {s}. I'll tell you",
-        es: "Whisper se está cargando en el teléfono: listo en unos {s}. Yo le aviso",
-        fr: "Whisper se charge sur le téléphone : prêt dans environ {s}. Je vous préviens",
-        de: "Whisper lädt auf dem Telefon: bereit in etwa {s}. Ich sage Bescheid",
-        pt: "O Whisper está a carregar no telefone: pronto dentro de cerca de {s}. Eu aviso",
+        it: "Mi sto preparando sul telefono: pronto tra circa {s}. Glielo dico io",
+        en: "I'm getting ready on the phone: ready in about {s}. I'll tell you",
+        es: "Me estoy preparando en el teléfono: listo en unos {s}. Yo le aviso",
+        fr: "Je me prépare sur le téléphone : prêt dans environ {s}. Je vous préviens",
+        de: "Ich bereite mich auf dem Telefon vor: bereit in etwa {s}. Ich sage Bescheid",
+        pt: "Estou a preparar-me no telefone: pronto dentro de cerca de {s}. Eu aviso",
       };
-      const now: Record<string, string> = {
-        it: "Whisper si sta caricando sul telefono: ancora qualche secondo. Glielo dico io",
-        en: "Whisper is loading on the phone: a few more seconds. I'll tell you",
-        es: "Whisper se está cargando en el teléfono: unos segundos más. Yo le aviso",
-        fr: "Whisper se charge sur le téléphone : encore quelques secondes. Je vous préviens",
-        de: "Whisper lädt auf dem Telefon: noch ein paar Sekunden. Ich sage Bescheid",
-        pt: "O Whisper está a carregar no telefone: mais uns segundos. Eu aviso",
+      const late: Record<string, string> = {
+        it: "Mi sto preparando sul telefono da {s}: quasi pronto. Glielo dico io",
+        en: "I've been getting ready on the phone for {s}: almost there. I'll tell you",
+        es: "Llevo {s} preparándome en el teléfono: casi listo. Yo le aviso",
+        fr: "Je me prépare sur le téléphone depuis {s} : presque prêt. Je vous préviens",
+        de: "Ich bereite mich seit {s} auf dem Telefon vor: fast bereit. Ich sage Bescheid",
+        pt: "Estou a preparar-me no telefone há {s}: quase pronto. Eu aviso",
       };
       const me = ai().me || "it";
-      if (left <= 2) return now[me] ?? now.en;
-      const s = left >= 60 ? `${Math.floor(left / 60)} min ${left % 60} s` : `${left} s`;
-      return (soon[me] ?? soon.en).replace("{s}", s);
+      const secs = (n: number) => n >= 60 ? `${Math.floor(n / 60)} min ${n % 60} s` : `${n} s`;
+      // Longer than the last time: a new countdown, a quarter of the time so far (never a still
+      // "a few seconds", never counting up).
+      void late;
+      // Past the estimate: "almost ready", no new count (it went round 5-4-3 again and again).
+      const almost: Record<string, string> = {
+        it: "Mi sto preparando sul telefono: quasi pronto. Glielo dico io",
+        en: "I'm getting ready on the phone: almost there. I'll tell you",
+        es: "Me estoy preparando en el teléfono: casi listo. Yo le aviso",
+        fr: "Je me prépare sur le téléphone : presque prêt. Je vous préviens",
+        de: "Ich bereite mich auf dem Telefon vor: fast bereit. Ich sage Bescheid",
+        pt: "Estou a preparar-me no telefone: quase pronto. Eu aviso",
+      };
+      if (left <= 2) return almost[me] ?? almost.en;
+      return (soon[me] ?? soon.en).replace("{s}", secs(left));
     }
     if (kind === "speech" && whisperOnPhone === "none") {
       const said: Record<string, string> = {
@@ -181,9 +201,30 @@ export type Turn = { role: "user" | "assistant"; content: string };
  * An answer to `turns`, using `tools` as the model asks (a few rounds at
  * most). `progress` hears what is going on ("Searching the web...").
  */
-export async function chat(system: string, turns: Turn[], tools: Tool[] = [], progress?: (s: string) => void): Promise<string> {
+/**
+ * How much thinking a request needs: "quick" (a greeting, a short command, a simple fact) or
+ * "deep" (a why, an explanation, a comparison, something to write, several things at once, a
+ * long request). On the phone, "Automatic" answers the first with the small model (much quicker)
+ * and the second with the larger one.
+ */
+export type Effort = "quick" | "deep";
+const DEEP = /\b(perch[eé]|come mai|spiega\w*|spiegami|confronta\w*|differenz\w*|analizz\w*|riassum\w*|scrivi\w*|scrivere|mail|email|lettera|piano|pianifica\w*|organizza\w*|consigli\w*|conviene|meglio|valuta\w*|calcola\w*|traduci\w*|e poi|e anche|dopo|prima di|se |why|explain\w*|compare|difference|analy[sz]e|summari[sz]e|write|draft|plan|recommend\w*|should i|better|calculate|translate|and then|and also|if |por qu[eé]|explica\w*|compara\w*|pourquoi|explique\w*|compare\w*|warum|erklär\w*|vergleich\w*|porqu[eê]|explica\w*)/i;
+/**
+ * Something to do (open, put, add, set, remember, search) or data to fetch (the weather, the stocks,
+ * the news): tools, which the small model does not call well ("apri la borsa" → "Dov'è la borsa?").
+ * Those go to the larger one; the small one keeps greetings, small talk and simple facts.
+ */
+const ACTS = /\b(apri\w*|chiudi|metti\w*|togli\w*|aggiungi\w*|rimuovi|sostituisci|cambia\w*|imposta\w*|ricorda\w*|segna\w*|cerca\w*|trova\w*|mostra\w*|fammi|portami|naviga\w*|avvia|ferma|timer|sveglia|nota|note|mail|meteo|tempo fa|piove|borsa|titol\w*|azion\w*|notizie|notifiche|dashboard|home|calendario|promemoria|traduci|trascrivi|open|close|put|remove|add|replace|change|set|remember|search|find|show|take me|navigate|start|stop|weather|rain|stocks?|news|notifications|calendar|remind|abre|pon|quita|añade|ouvre|mets|ajoute|öffne|setze|füge|abra|põe|adiciona)\b/i;
+/** Something to draw (a recipe, a table, a chart, a ranking): show_card, which the larger model fills well. */
+const DRAWN = /\b(ricett\w*|ingredienti|tabell\w*|grafic\w*|classifica|elenc\w*|lista|passaggi|confronto|top \d+|recipes?|ingredients|tables?|charts?|graphs?|ranking|list|steps|receta\w*|tablas?|gr[aá]fic\w*|lista|recett\w*|tableau\w*|graphique\w*|liste|rezept\w*|tabelle\w*|diagramm\w*|receit\w*|tabela\w*)\b/i;
+export function effortOf(question: string): Effort {
+  const words = question.trim().split(/\s+/).length;
+  return words > 14 || DEEP.test(question) || ACTS.test(question) || DRAWN.test(question) ? "deep" : "quick";
+}
+
+export async function chat(system: string, turns: Turn[], tools: Tool[] = [], progress?: (s: string) => void, onText?: (t: string) => void, effort: Effort = "deep"): Promise<string> {
   const c = ai().chat;
-  if (c.provider === "device") return onDevice(system, turns, tools, progress);
+  if (c.provider === "device") return onDevice(system, turns, tools, progress, onText, effort);
   return c.provider === "anthropic" ? claude(c, system, turns, tools, progress) : openai(c, system, turns, tools, progress);
 }
 
@@ -213,6 +254,17 @@ async function openai(c: AiConfig["chat"], system: string, turns: Turn[], tools:
     }
   }
   return "I could not finish that.";
+}
+
+/** Claude with the user's expert key (config ai.expert), whatever answers otherwise; null: no key. */
+export function expert(): AiConfig["chat"] | null {
+  const e = ai().expert;
+  return e?.key ? { provider: "anthropic", key: e.key, model: e.model || "claude-sonnet-5-5" } : null;
+}
+export async function askExpert(system: string, turns: Turn[], tools: Tool[] = [], progress?: (s: string) => void): Promise<string> {
+  const c = expert();
+  if (!c) throw new Error("No Claude key in the settings");
+  return claude(c, system, turns, tools, progress);
 }
 
 async function claude(c: AiConfig["chat"], system: string, turns: Turn[], tools: Tool[], progress?: (s: string) => void): Promise<string> {
@@ -255,7 +307,7 @@ async function claude(c: AiConfig["chat"], system: string, turns: Turn[], tools:
  * the system prompt; the model answers <tool_call>{"name", "arguments"}</tool_call>; the result
  * goes back as <tool_response>, a few rounds at most.
  */
-async function onDevice(system: string, turns: Turn[], tools: Tool[], progress?: (s: string) => void): Promise<string> {
+async function onDevice(system: string, turns: Turn[], tools: Tool[], progress?: (s: string) => void, onText?: (t: string) => void, effort: Effort = "deep"): Promise<string> {
   let sys = system;
   if (tools.length) {
     sys += "\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n" +
@@ -266,23 +318,108 @@ async function onDevice(system: string, turns: Turn[], tools: Tool[], progress?:
   }
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [{ role: "system", content: sys }, ...turns];
   for (let round = 0; round < 4; round++) {
-    const answer = await platform().deviceChat!(messages);
-    const calls = [...answer.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)];
+    // The words as they come, unless it is calling a tool (then the tool's result is what counts).
+    const piece = onText ? (t: string) => { const x = t.trimStart(); if (x && !/^[<`[]/.test(x) && !/<tool_call|<function=|```/.test(x)) onText(x); } : undefined;
+    // A thinking model's reasoning (<think>…</think>) is not the answer.
+    const answer = (await platform().deviceChat!(messages, piece, effort)).replace(/<think>[\s\S]*?<\/think>\s*/g, "").replace(/^[\s\S]*<\/think>\s*/, "");
+    const calls = toolCalls(answer);
     if (!calls.length || !tools.length) return answer.replace(/<\/?tool_call>/g, "").trim();
     messages.push({ role: "assistant", content: answer });
     const results: string[] = [];
-    for (const m of calls) {
-      let name = "", args = "{}";
-      try {
-        const j = JSON.parse(m[1]);
-        name = j.name;
-        args = JSON.stringify(j.arguments ?? {});
-      } catch { /* the model's JSON */ }
-      results.push(`<tool_response>\n${await use(tools, name, args, progress)}\n</tool_response>`);
+    for (const c of calls) {
+      results.push(`<tool_response>\n${c ? await use(tools, c.name, JSON.stringify(c.args), progress) : "The call could not be read: write it as JSON in <tool_call></tool_call>."}\n</tool_response>`);
     }
     messages.push({ role: "user", content: results.join("\n") });
   }
   return "I could not finish that.";
+}
+
+/**
+ * The tool calls in a model's answer, as each model writes them: Hermes JSON in <tool_call> (what the
+ * instructions ask), Qwen 3.5's own XML (<function=name><parameter=k>v</parameter></function>), a
+ * Python-like call (Gemma: name(k="v")). null: a call that could not be read (it is told so).
+ */
+export function toolCalls(answer: string): ({ name: string; args: Record<string, unknown> } | null)[] {
+  const blocks = [...answer.matchAll(/<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g)].map(m => m[1]).filter(b => b.trim());
+  // Qwen's XML with no <tool_call> around it.
+  if (!blocks.length) for (const m of answer.matchAll(/<function=[\s\S]*?(?:<\/function>|$)/g)) blocks.push(m[0]);
+  // Gemma's ```tool_code``` block.
+  if (!blocks.length) for (const m of answer.matchAll(/```(?:tool_code|tool_call|python)\s*([\s\S]*?)```/g)) blocks.push(m[1]);
+  return blocks.flatMap(b => {
+    const got = readCall(b);
+    return got.length ? got : [null];
+  });
+}
+
+function readCall(b: string): { name: string; args: Record<string, unknown> }[] {
+  b = b.trim();
+  // {"name": ..., "arguments": {...}} (one, or a list of them).
+  if (/^[[{]/.test(b) && /"name"\s*:/.test(b)) {
+    try {
+      const j = JSON.parse(b);
+      return (Array.isArray(j) ? j : [j]).map((x: any) => {
+        const a = x.arguments ?? x.parameters ?? x.function?.arguments ?? {};
+        return { name: String(x.name ?? x.function?.name ?? ""), args: typeof a === "string" ? JSON.parse(a) : a };
+      }).filter(x => x.name);
+    } catch { /* not JSON after all: the others below */ }
+  }
+  // <function=open_app><parameter=name>Stocks</parameter></function>
+  const fns = [...b.matchAll(/<function=([\w.-]+)>([\s\S]*?)(?:<\/function>|$)/g)];
+  if (fns.length) {
+    return fns.map(f => {
+      const args: Record<string, unknown> = {};
+      for (const p of f[2].matchAll(/<parameter=([\w.-]+)>\s*([\s\S]*?)\s*(?:<\/parameter>|(?=<parameter=)|$)/g)) args[p[1]] = literal(p[2]);
+      return { name: f[1], args };
+    });
+  }
+  // open_app(name="Stocks"), [a(x=1), b(y="z")]
+  const out: { name: string; args: Record<string, unknown> }[] = [];
+  for (const c of splitTop(b.replace(/^\[|\]$/g, ""), ",").map(x => x.trim())) {
+    const m = /^([A-Za-z_][\w.]*)\s*\(([\s\S]*)\)$/.exec(c);
+    if (!m) continue;
+    const args: Record<string, unknown> = {};
+    for (const kv of splitTop(m[2], ",")) {
+      const k = kv.indexOf("=");
+      if (k > 0) args[kv.slice(0, k).trim()] = literal(kv.slice(k + 1).trim());
+    }
+    out.push({ name: m[1].split(".").pop()!, args });
+  }
+  return out;
+}
+
+/** A value as a model wrote it: JSON, a Python literal, or plain text. */
+function literal(v: string): unknown {
+  v = v.trim();
+  try { return JSON.parse(v); } catch { /* the others */ }
+  const q = /^'([\s\S]*)'$/.exec(v);
+  if (q) return q[1].replace(/\\'/g, "'");
+  if (/^(True|False|None)$/.test(v)) return v === "True" ? true : v === "False" ? false : null;
+  if (/^[[{]/.test(v)) {
+    try { return JSON.parse(v.replace(/'/g, '"').replace(/\bTrue\b/g, "true").replace(/\bFalse\b/g, "false").replace(/\bNone\b/g, "null")); } catch { /* text */ }
+  }
+  return v;
+}
+
+/** `s` split on `sep` outside quotes and brackets. */
+function splitTop(s: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0, quote = "", cur = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      cur += ch;
+      if (ch === "\\") { cur += s[++i] ?? ""; continue; }
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if ("([{".includes(ch)) depth++;
+    if (")]}".includes(ch)) depth--;
+    if (ch === sep && depth === 0) { out.push(cur); cur = ""; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
 }
 
 async function use(tools: Tool[], name: string, args: string, progress?: (s: string) => void): Promise<string> {

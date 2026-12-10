@@ -130,8 +130,14 @@ previous|indietro|anterior|precedent|zuruck|anterior
 Translating|Traduco|Traduciendo|Traduction|Ubersetze|A traduzir
 Loading the article|Carico l'articolo|Cargando el articulo|Chargement de l'article|Lade den Artikel|A carregar o artigo
 close|chiudi|cerrar|fermer|schliessen|fechar
+Steps|Passaggi|Pasos|Etapes|Schritte|Passos
+Ingredients|Ingredienti|Ingredientes|Ingredients|Zutaten|Ingredientes
 back|indietro|atras|retour|zuruck|voltar
 home|home|inicio|accueil|Start|inicio
+leave|esci|salir|quitter|beenden|sair
+day range|min-max oggi|rango del dia|plage du jour|Tagesspanne|intervalo do dia
+52 weeks|52 settimane|52 semanas|52 semaines|52 Wochen|52 semanas
+volume|volume|volumen|volume|Volumen|volume
 chart|grafico|grafico|graphique|Diagramm|grafico
 company|azienda|empresa|entreprise|Firma|empresa
 Tap and speak|Tocchi e parli|Toca y habla|Touche et parle|Tippen und sprechen|Toca e fala

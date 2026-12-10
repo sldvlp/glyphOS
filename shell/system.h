@@ -28,7 +28,7 @@
 
 #define GSYS_MAX_APPS 14
 #define GSYS_NAME_MAX 20
-#define JUNO_MAX_LINES 4 /* Juno's panel: lines of words */
+#define JUNO_MAX_LINES 5 /* Juno's panel: lines of words */
 
 /* What the system needs from the program around it. */
 struct gsys_port {
@@ -59,6 +59,8 @@ struct gsys_port {
 	void (*listen)(void *user, bool on);
 	/* The host chose a language for glyphOS's own screens (lang.h): keep it. May be NULL. */
 	void (*set_lang)(void *user, uint8_t lang);
+	/* The voice the microphone hears now, 0-255 (Juno listening with no phone). May be NULL. */
+	uint8_t (*mic_level)(void *user);
 };
 
 /* What one lens shows, so that the other can show the same (the lenses' link). */
@@ -88,6 +90,9 @@ struct gsys {
 	uint8_t prev_highlight;
 	uint8_t apps;                              /* app tabs the host announced */
 	char names[GSYS_MAX_APPS][GSYS_NAME_MAX + 1];
+	uint8_t juno_followed;                     /* the slave: the master's local Juno as last followed */
+	int pages_were;                            /* APP_PAGES as last drawn (the app came or went) */
+	uint8_t app_pages;                         /* the first apps, that have a page among the pages */
 	uint8_t app_tab;                           /* the tab the app context holds (L2_BEGIN), 0 none */
 	uint8_t app_count;                         /* its frames (28) received */
 	uint8_t app_shown;                         /* of them, the one on show */
@@ -122,7 +127,7 @@ struct gsys {
 	bool host;                                 /* a host said hello */
 	struct glyphos_dash dash;                  /* the Dashboard's lines, from the host */
 	/* Juno, the assistant, over whatever is on show (L2_JUNO): its panel, drawn by gsys_overlay. */
-	uint8_t juno;                              /* 0 none, 1 listening, 2 thinking, 3 answer, 4 error */
+	uint8_t juno;                              /* 0 none, 1 listening, 2 thinking, 3 answer, 4 error, 5 info, 6 warning, 7 translating, 8 transcribing */
 	uint8_t juno_level;                        /* the voice, listening (0-255) */
 	uint8_t juno_page, juno_pages;
 	uint8_t juno_n;                            /* lines */
@@ -133,6 +138,18 @@ struct gsys {
 	bool juno_hold;                            /* the right bar held: Juno listening */
 	bool juno_mic_open;                        /* let go: the microphone left on for the host to close */
 	int64_t juno_mic_at;                       /* since when (30 s at most) */
+	/* Held with no app answering: Juno here, on its own, says the app is needed. */
+	bool juno_asked;                           /* held: the host told (6), its answer awaited */
+	int64_t juno_ask_at;
+	bool juno_local;                           /* the panel is this lens's own, not the host's */
+	bool juno_let_go;                          /* let go while local: the message next */
+	int64_t juno_local_until;
+	int64_t juno_host_at;                      /* the host's last word on the panel (it says it again every 2 s) */
+	/* Juno's sign: a ring that opens into the voice's bar while listening, and closes again. */
+	int juno_hw_from, juno_hw_to;              /* its half-width, from and to (12: the ring) */
+	int64_t juno_morph_at;
+	bool juno_morphing;
+	bool docked;                               /* in the case, charging: the screen off, nothing turns it on */
 };
 
 void gsys_init(struct gsys *s, const struct gsys_port *port);
@@ -168,6 +185,8 @@ void gsys_assist(struct gsys *s, int64_t now);
 
 /* The screen on or off, wherever it is (gsys_head leaves an app on when the head goes down). */
 void gsys_screen(struct gsys *s, bool on, int64_t now);
+/* In the case (charging) or out: in it the screen goes off and stays off. */
+void gsys_dock(struct gsys *s, bool docked, int64_t now);
 
 /*
  * Settings made on the phone, shown on the glasses as they are made: GSYS_PREVIEW_BRIGHT with the
@@ -193,5 +212,9 @@ void gsys_cal_live(struct gsys *s, int degrees, int64_t now);
  */
 bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving);
 bool gsys_animating(const struct gsys *s);
+
+/* Juno with no app (the master's own panel): 0 none, 1 listening, 2 "the app is needed"; the slave follows it. */
+uint8_t gsys_juno_local(const struct gsys *s);
+void gsys_follow_juno_local(struct gsys *s, uint8_t state, int64_t now);
 
 #endif

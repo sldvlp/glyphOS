@@ -88,7 +88,9 @@ export class Glasses {
   /** (Re)loads the apps: on a computer a fresh module instance for these glasses (node-apps.ts). */
   async load(): Promise<string[]> {
     // Juno is not a tab: it is over everything (the right bar held, anywhere).
-    this.apps = (await this.loader(this.name)).filter(a => a.app.name !== "Assistant");
+    // The apps with a page first; those without (the Navigator: Juno opens it) after them.
+    const all = (await this.loader(this.name)).filter(a => a.app.name !== "Assistant");
+    this.apps = [...all.filter(a => a.app.page !== false), ...all.filter(a => a.app.page === false)];
     return this.apps.map(a => a.app.name);
   }
 
@@ -97,8 +99,12 @@ export class Glasses {
     this.connected = true;
     this.link.send(hello());
     this.link.send(language());
-    this.link.send(tabs(this.apps.map(a => tr(a.app.name))));
+    this.link.send(tabs(this.apps.map(a => tr(a.app.name)), this.apps.filter(a => a.app.page !== false).length));
     this.link.send(time());
+    // Juno's panel and microphone as they are here (the app restarted: nothing listening), not as
+    // the glasses kept them ("Ti ascolto" stayed on the lenses after the app had closed).
+    this.link.send(Uint8Array.of(L2.MIC, 0));
+    this.link.send(Uint8Array.of(L2.JUNO, 0, 0, 0, 0));
     for (const m of this.host?.messages() ?? []) this.link.send(m);
     if (timer.state.running || timer.state.left < timer.state.total) this.badge();
   }
@@ -111,7 +117,7 @@ export class Glasses {
   /** After the apps were reloaded: the new tabs, and the app on show again. */
   async reloaded(): Promise<void> {
     if (!this.connected) return;
-    this.link.send(tabs(this.apps.map(a => tr(a.app.name))));
+    this.link.send(tabs(this.apps.map(a => tr(a.app.name)), this.apps.filter(a => a.app.page !== false).length));
     if (this.tab > 0) await this.start(this.tab);
   }
 
@@ -119,7 +125,7 @@ export class Glasses {
   async languageChanged(): Promise<void> {
     if (!this.connected) return;
     this.link.send(language());
-    this.link.send(tabs(this.apps.map(a => tr(a.app.name))));
+    this.link.send(tabs(this.apps.map(a => tr(a.app.name)), this.apps.filter(a => a.app.page !== false).length));
     if (this.tab > 0) await this.start(this.tab);
   }
 

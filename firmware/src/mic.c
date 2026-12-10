@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "mic.h"
 
+#include <math.h>
 #include <string.h>
 #include <hal/nrf_pdm.h>
 #include <zephyr/audio/dmic.h>
@@ -43,7 +44,7 @@ K_MSGQ_DEFINE(pieces, sizeof(struct piece), 64, 4);
 static uint32_t dropped, waited;
 
 static const struct device *const dmic = DEVICE_DT_GET(DT_NODELABEL(pdm0));
-static atomic_t want, primed;
+static atomic_t want, primed, level;
 static bool running, ready;
 static K_SEM_DEFINE(wake, 0, 1);
 
@@ -186,6 +187,20 @@ static void run(void *a, void *b, void *c)
 			uint8_t lo = adpcm_sample(&st, pcm[i]), hi = adpcm_sample(&st, pcm[i + 1]);
 			*out++ = (uint8_t)(lo | hi << 4);
 		}
+		/* How loud, as the ear hears it (as the app reckons it): Juno's bars with no phone. */
+		{
+			uint64_t sum = 0;
+			for (size_t i = 0; i < n; i++) {
+				sum += (int32_t)pcm[i] * pcm[i];
+			}
+			float rms = sqrtf((float)sum / (float)(n ? n : 1));
+			rms = rms > 8000.0f ? 8000.0f : rms; /* the app's scale (audio.ts, level) */
+			float db = 20.0f * log10f(rms + 1.0f);
+			float l = (db - 42.0f) / 30.0f;
+			int v = (int)(255.0f * (l < 0 ? 0 : l > 1 ? 1 : l));
+			int was = (int)atomic_get(&level);
+			atomic_set(&level, v > was ? v : was * 4 / 5);
+		}
 		k_mem_slab_free(&blocks, buf);
 		p.len = (uint8_t)(out - p.data);
 		p.live = atomic_get(&want);
@@ -281,6 +296,11 @@ void mic_prime(bool on)
 uint32_t mic_dropped(void)
 {
 	return dropped;
+}
+
+uint8_t mic_level(void)
+{
+	return running ? (uint8_t)atomic_get(&level) : 0;
 }
 
 bool mic_on(void)

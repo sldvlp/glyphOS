@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "touch.h"
+#include "board.h"
+#include "aw9320x/aw9320x_glyph.h"
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
@@ -41,6 +43,7 @@ static void (*notify)(void);
 #define IRQ_DOWN BIT(1)
 #define IRQ_UP BIT(2)
 #define NOISE_SIGNAL 20000 /* a touch-down weaker than this (signal >> 10) is noise */
+#define NOISE_SIGNAL_RIGHT 6000 /* the right arm: its bar gave no touch at 20000 */
 
 /*
  * The controller's configuration for the G1's bar, (register, value):
@@ -111,11 +114,62 @@ static void scan_bus(void)
 	LOG_INF("I2C devices that answer:%s", n ? list : " none");
 }
 
+static atomic_t irqs;
+
+uint32_t touch_irqs(void)
+{
+	return (uint32_t)atomic_get(&irqs);
+}
+
 static void on_irq(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
+	atomic_inc(&irqs);
 	if (notify) {
 		notify();
 	}
+}
+
+/* For Awinic's driver: the same bus, its own framing. */
+static int32_t aw_write(uint8_t *buf, uint32_t len)
+{
+	return i2c_write_dt(&bus, buf, len) ? -1 : 0;
+}
+
+static int32_t aw_read(uint8_t *addr, uint8_t addr_len, uint8_t *data, uint32_t len)
+{
+	return i2c_write_read_dt(&bus, addr, addr_len, data, len) ? -1 : 0;
+}
+
+/* 0 not needed, 1 written again, -1 written and failed (to the log and the probe) */
+static int repair;
+
+int touch_repaired(void)
+{
+	return repair;
+}
+
+/* A soft reset, up to three times, until the controller says it has started: its interrupt source. */
+static uint32_t start(int *err)
+{
+	uint32_t src = 0;
+	for (int attempt = 0; attempt < 3 && !(src & IRQ_RESET); attempt++) {
+		*err = write32(REG_KEY, KEY_UNLOCK);
+		*err |= write32(REG_WAKE, WAKE_ON);
+		k_msleep(1);
+		*err |= write32(REG_MODE, 0);
+		k_msleep(20);
+		*err |= write32(REG_RESET_ALL, 0x3C);
+		k_msleep(25);
+		*err |= write32(REG_WAKE, WAKE_OFF);
+		for (int i = 0; i < 300 && !(src & IRQ_RESET); i++) {
+			read32(REG_IRQ_SOURCE, &src);
+			k_msleep(1);
+		}
+		if (!(src & IRQ_RESET)) {
+			LOG_WRN("touch bar: no start signal after reset %d", attempt + 1);
+		}
+	}
+	return src;
 }
 
 int touch_init(void (*irq)(void))
@@ -151,23 +205,23 @@ int touch_init(void (*irq)(void))
 	 * real power-up it can take longer than after a restart of ours, where
 	 * the controller had been running all along: wait for it, and try again.
 	 */
-	uint32_t src = 0;
-	for (int attempt = 0; attempt < 3 && !(src & IRQ_RESET); attempt++) {
-		err = write32(REG_KEY, KEY_UNLOCK);
-		err |= write32(REG_WAKE, WAKE_ON);
-		k_msleep(1);
-		err |= write32(REG_MODE, 0);
-		k_msleep(20);
-		err |= write32(REG_RESET_ALL, 0x3C);
-		k_msleep(25);
-		err |= write32(REG_WAKE, WAKE_OFF);
-		for (int i = 0; i < 300 && !(src & IRQ_RESET); i++) {
-			read32(REG_IRQ_SOURCE, &src);
-			k_msleep(1);
-		}
-		if (!(src & IRQ_RESET)) {
-			LOG_WRN("touch bar: no start signal after reset %d", attempt + 1);
-		}
+	uint32_t src = start(&err);
+	if (!(src & IRQ_RESET)) {
+		/*
+		 * Its own firmware does not run (the right arm's bar, since the beginning: its version
+		 * read back as garbage). Written again into the controller, the way Awinic's driver
+		 * does, then started again. Only a controller that does not start: a working one
+		 * (the other arm) is never touched.
+		 */
+		uint32_t was = 0;
+		read32(REG_FIRMWARE, &was);
+		LOG_WRN("touch bar: its controller does not start (firmware 0x%08x): writing its firmware 0x%08x",
+			was, aw9320x_glyph_version());
+		int64_t t0 = k_uptime_get();
+		repair = aw9320x_glyph_repair(aw_write, aw_read, true) ? -1 : 1;
+		LOG_WRN("touch bar: firmware %s in %d ms", repair > 0 ? "written" : "NOT written",
+			(int)(k_uptime_get() - t0));
+		src = start(&err);
 	}
 	err |= configure();
 	k_msleep(30);
@@ -183,8 +237,9 @@ int touch_init(void (*irq)(void))
 		k_msleep(30);
 		read32(REG_STATE, &state);
 	}
-	LOG_INF("touch bar: started %s, state 0x%08x, firmware 0x%08x, interrupts 0x%x",
-		src & IRQ_RESET ? "yes" : "NO", state, fw, irqen);
+	LOG_INF("touch bar: started %s, state 0x%08x, firmware 0x%08x, interrupts 0x%x%s",
+		src & IRQ_RESET ? "yes" : "NO", state, fw, irqen,
+		repair > 0 ? " (firmware written again)" : repair < 0 ? " (writing its firmware failed)" : "");
 	if (err) {
 		LOG_ERR("touch bar setup: %d", err);
 		return -EIO;
@@ -205,13 +260,30 @@ enum touch_event touch_read(void)
 	if (read32(REG_IRQ_SOURCE, &src)) {
 		return TOUCH_NONE;
 	}
+	static uint32_t seen;
+	if (seen++ < 12) {
+		LOG_INF("touch: event 0x%x (interrupts so far %u)", src, touch_irqs());
+	}
 	if (src & IRQ_RESET) {
 		configure();
 	}
 	if (src & IRQ_DOWN) {
 		uint32_t signal = 0;
 		read32(REG_SIGNAL0, &signal);
-		return (signal >> 10) >= NOISE_SIGNAL ? TOUCH_DOWN : TOUCH_NONE;
+		/*
+		 * Weaker than noise: not a finger. The right arm's bar never gave a touch at all: its signal
+		 * may be weaker than the left's (another threshold for it), so each one turned away is
+		 * logged with its strength, to see.
+		 */
+		uint32_t need = board_is_right() ? NOISE_SIGNAL_RIGHT : NOISE_SIGNAL;
+		if ((signal >> 10) < need) {
+			static uint32_t told;
+			if (told++ < 20) {
+				LOG_INF("touch: down too weak (signal %u, needs %u)", signal >> 10, need);
+			}
+			return TOUCH_NONE;
+		}
+		return TOUCH_DOWN;
 	}
 	if (src & IRQ_UP) {
 		return TOUCH_UP;

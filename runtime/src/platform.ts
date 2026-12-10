@@ -27,7 +27,8 @@ export interface Platform {
   /** Where the user is, as it changes (the phone's GPS); returns a function that stops it. */
   watchPosition?(fix: (p: Position) => void): () => void;
   /** A language model on this device (Apple's, or Qwen run by the app): no network. */
-  deviceChat?(messages: { role: "system" | "user" | "assistant"; content: string }[]): Promise<string>;
+  /** `piece`: the answer so far, while it is written (shown at once). */
+  deviceChat?(messages: { role: "system" | "user" | "assistant"; content: string }[], piece?: (text: string) => void, effort?: "quick" | "deep"): Promise<string>;
   /**
    * Places and addresses as typed, near a point (iPhone: Apple Maps' search: shops, stations,
    * house numbers). Without it: OpenStreetMap's Photon.

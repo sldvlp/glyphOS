@@ -4,6 +4,7 @@
 //     llama.cpp (LocalLLM.swift), downloaded once;
 //   - speech: Whisper large-v3-turbo on the phone (Whisper.swift), glyphOS's own; not Apple's.
 import Foundation
+import os
 import Capacitor
 import AVFoundation
 import UIKit
@@ -28,8 +29,20 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "whisperStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "whisperDownload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "whisperDelete", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "shareFile", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "shareFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lastCrash", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "copyText", returnType: CAPPluginReturnPromise)
     ]
+
+    /// Text to the clipboard, natively: the web page's clipboard refuses once the tap is a few
+    /// seconds old (the debug log waits for the arms' logs), and nothing was copied.
+    @objc func copyText(_ call: CAPPluginCall) {
+        let text = call.getString("text") ?? ""
+        DispatchQueue.main.async {
+            UIPasteboard.general.string = text
+            call.resolve(["length": text.count])
+        }
+    }
 
     /// A file the app made (the last audio Juno heard), to the share sheet: AirDrop, Files, Messages.
     @objc func shareFile(_ call: CAPPluginCall) {
@@ -46,6 +59,15 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    override public func load() {
+        CrashNote.install() // a crash leaves a note, for the next start (CrashNote.swift)
+    }
+
+    /// What the app was doing when it last crashed (once), for the debug log.
+    @objc func lastCrash(_ call: CAPPluginCall) {
+        call.resolve(["text": CrashNote.take() ?? "", "step": CrashNote.lastStep()])
+    }
+
     // ── Whisper, glyphOS's own recognizer (Whisper.swift) ─────────────────────
 
     @objc func whisperStatus(_ call: CAPPluginCall) {
@@ -59,6 +81,11 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         if let e = w.prepareError { out["error"] = e }
         out["seconds"] = w.preparingFor
         out["expected"] = w.expectedSeconds
+        // What iOS still lets the app take, in MB (it closes the app at 0): for the debug log.
+        out["memFree"] = Int(os_proc_available_memory() / 1_048_576)
+        // The Neural Engine: compiled for it (once, in the background), and in use now.
+        out["ane"] = LocalWhisper.aneReady
+        out["aneUsed"] = w.usingAne
         call.resolve(out)
     }
 
@@ -142,11 +169,28 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         // Metal while the app is on screen (fast); the CPU with the phone locked (Metal is refused then).
         let active = { UIApplication.shared.applicationState == .active }
         let gpu = Thread.isMainThread ? active() : DispatchQueue.main.sync(execute: active)
+        let size = messages.reduce(0) { $0 + $1.1.count }
         Task.detached(priority: .userInitiated) {
+            CrashNote.step("model: \(size) characters asked")
+            defer { CrashNote.step("model done") }
+            // Going on if the app leaves the screen (iOS gives it some time; the Bluetooth background
+            // mode keeps the app alive): on the CPU then, since Metal is refused in the background.
+            let bg = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "juno") }
+            defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(bg) } }
             do {
-                let text = try await LocalLLM.shared.generate(model: model, messages: messages, maxTokens: maxTokens, gpu: gpu)
+                // The answer as it is written: the app shows it on the lenses at once.
+                let text = try await LocalLLM.shared.generate(model: model, messages: messages, maxTokens: maxTokens, gpu: gpu,
+                                                              piece: { [weak self] t in self?.notifyListeners("chatPiece", data: ["text": t]) })
                 call.resolve(["text": text, "by": "local"])
             } catch {
+                let onScreen = await MainActor.run { UIApplication.shared.applicationState == .active }
+                if gpu && !onScreen {
+                    do {
+                        let text = try await LocalLLM.shared.generate(model: model, messages: messages, maxTokens: maxTokens, gpu: false)
+                        call.resolve(["text": text, "by": "local"])
+                        return
+                    } catch {}
+                }
                 call.reject("on-phone model: \(error.localizedDescription)")
             }
         }
@@ -193,12 +237,27 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve(["text": "", "language": ""])
             return
         }
+        let quick = (call.getString("language") ?? "").hasPrefix("quick:") // what is shown while listening
         let asked = (call.getString("language") ?? "").replacingOccurrences(of: "quick:", with: "")
         let code: String? = asked.isEmpty || asked.hasPrefix("auto") ? nil : String(asked.prefix(2)).lowercased()
         let samples = LocalWhisper.samples(fromWav: data)
         Task {
             do {
+                // The phone's model out of memory first, when the two do not fit together (on the GPU they
+                // were too much: iOS closed the app). Whisper on the Neural Engine with room to spare:
+                // it stays, and answers without loading again (a second or two less each question).
+                if await LocalLLM.shared.isLoaded, !LocalWhisper.shared.roomBeside {
+                    CrashNote.step("model released for whisper")
+                    await LocalLLM.shared.release()
+                }
+                CrashNote.step("whisper: \(samples.count / 16000) s of sound, \(code ?? "any")")
                 let r = try await LocalWhisper.shared.transcribe(samples, language: code)
+                CrashNote.step("whisper done")
+                // The model back in memory now, while the app reads the words (not when it asks).
+                if !quick { // the sentence, not what is shown while still listening
+                    let screen = await MainActor.run { UIApplication.shared.applicationState == .active }
+                    Task.detached(priority: .userInitiated) { await LocalLLM.shared.preload(gpu: screen) }
+                }
                 call.resolve(["text": r.text, "language": String(r.language.prefix(2)), "by": "whisper"])
             } catch {
                 call.resolve(["text": "", "language": "", "error": "Whisper: \(error.localizedDescription)"])

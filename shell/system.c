@@ -14,7 +14,18 @@
 
 /* Pages for the apps after Status: none. Two pages, the Dashboard and Status; the apps open by
  * Juno ("apri il meteo"), or from the phone. */
-#define APP_PAGES 0
+/* A page for each app after the Dashboard and Status (a tap the next page, a double tap opens it). */
+/*
+ * The apps among the pages: only while the glyphOS app answers on the phone (they run there: with
+ * it closed, or the phone away, they could not open). (The left lens hears it from the right.)
+ */
+static int app_pages_now(const struct gsys *s)
+{
+	const struct glyphos_sys *y = s->port.sys;
+	bool up = !y || (y->app ? y->app() : !y->phone || y->phone());
+	return up ? (int)s->app_pages : 0;
+}
+#define APP_PAGES app_pages_now(s)
 
 #define W 640
 #define H 200
@@ -106,7 +117,7 @@ static void use_shell(struct gsys *s)
 {
 	shell_use(s->port.instance);
 	shell_set_dash(&s->dash);
-	shell_set_apps(APP_PAGES, &s->names[0][0], GSYS_NAME_MAX + 1); /* no app pages (Juno opens the apps) */
+	shell_set_apps(APP_PAGES, &s->names[0][0], GSYS_NAME_MAX + 1);
 	/* Status's quick setting, from the view (both lenses alike: the leader's was left as it was). */
 	shell_set_choice(s->v.tab == 0 && s->v.page == 1 && !s->v.switcher ? s->v.highlight : 0);
 	glyphos_list_buf = s->home_list;
@@ -678,6 +689,7 @@ static void hold(struct gsys *s, bool on);
 static void juno_listen(struct gsys *s, bool on, bool left);
 static int juno_height(const struct gsys *s);
 static void go_back(struct gsys *s, int64_t now);
+static void go_back_to_page(struct gsys *s, int64_t now);
 
 static void select_tab(struct gsys *s, uint8_t tab, int64_t now)
 {
@@ -700,8 +712,8 @@ static void select_tab(struct gsys *s, uint8_t tab, int64_t now)
 
 static void screen_on(struct gsys *s, int64_t now)
 {
-	if (s->v.on) {
-		return;
+	if (s->v.on || s->docked) {
+		return; /* in the case, charging: the screen stays off, whatever asks */
 	}
 	s->v.on = 1;
 	s->v.switcher = 0;
@@ -738,6 +750,7 @@ void gsys_init(struct gsys *s, const struct gsys_port *port)
 {
 	memset(s, 0, sizeof *s);
 	s->port = *port;
+	s->pages_were = -1;
 }
 
 void gsys_head(struct gsys *s, bool up, int64_t now)
@@ -750,11 +763,19 @@ void gsys_head(struct gsys *s, bool up, int64_t now)
 	}
 	if (up) {
 		screen_on(s, now);
-	} else if (s->v.tab == 0 || s->v.switcher) {
-		screen_off(s, now);
+	} else if ((s->v.tab == 0 || s->v.switcher) && !s->juno) {
+		screen_off(s, now); /* not with Juno's panel up (the left lens went off, the right stayed) */
 	}
 	/* In an app the screen stays when the head goes down: you are using it. The left bar held
 	 * 3 s goes to the Dashboard, which follows the head again. */
+}
+
+void gsys_dock(struct gsys *s, bool docked, int64_t now)
+{
+	s->docked = docked;
+	if (docked && s->v.on) {
+		screen_off(s, now);
+	}
 }
 
 void gsys_screen(struct gsys *s, bool on, int64_t now)
@@ -801,6 +822,12 @@ static void juno_listen(struct gsys *s, bool on, bool left)
 	 */
 	s->juno_mic_open = !on;
 	s->juno_mic_at = 0;
+	if (on) {
+		s->juno_asked = true; /* the host answers at once (Juno listening); if not, gsys_frame */
+		s->juno_ask_at = 0;
+	} else if (s->juno_local) {
+		s->juno_let_go = true;
+	}
 	/* The host first (6: a new listening), then the sound: its first pieces are Juno's. */
 	if (s->port.right) {
 		send2(s, L2_INPUT, on ? 6 : 7);
@@ -818,6 +845,17 @@ static void go_back(struct gsys *s, int64_t now)
 	s->v.highlight = 0;
 	s->v.page = 0; /* the apps have no page: back is the Dashboard */
 	s->v.tab = 0xff; /* shown afresh */
+	select_tab(s, 0, now);
+}
+
+/* Out of an app, to its page among the pages (a double tap in the app). */
+static void go_back_to_page(struct gsys *s, int64_t now)
+{
+	uint8_t tab = s->v.tab;
+	s->app_holding = false;
+	s->v.switcher = 0;
+	s->v.highlight = 0;
+	s->v.page = tab && tab <= s->apps ? (uint8_t)(SHELL_PAGES + tab - 1) : 0;
 	select_tab(s, 0, now);
 }
 
@@ -851,7 +889,7 @@ static void turn_page(struct gsys *s, int dir, int64_t now)
 	}
 	if (s->home && s->showing == s->home) {
 		use_shell(s);
-		int total = SHELL_PAGES; /* the Dashboard and Status: the apps open by Juno, or the phone */
+		int total = SHELL_PAGES + APP_PAGES; /* the Dashboard, Status, a page for each app */
 		int to = ((s->v.page + dir) % total + total) % total;
 		/* The page slides the way the marks under it move: to a later page from the right, to an
 		 * earlier one from the left (round from the last to the first: back, from the left). */
@@ -982,6 +1020,10 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 	 * the answer, or away), whatever is under it.
 	 */
 	if (s->juno && !s->juno_hold && (g == GESTURE_TAP || g == GESTURE_DOUBLE_TAP)) {
+		if (s->juno_local) {
+			s->juno_local_until = 1; /* away (gsys_frame) */
+			return;
+		}
 		if (s->port.right) {
 			send2(s, L2_INPUT, g == GESTURE_TAP ? 8 : 9);
 		}
@@ -998,34 +1040,24 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 		} else if (s->v.tab == 0 && s->v.page == 1) {
 			status_open(s, now);
 		} else if (!open_app_page(s, now)) {
-			go_back(s, now);
+			go_back_to_page(s, now); /* in an app: out, to its page */
 		}
 		s->home_block = true; /* held on to 3 s: nothing more */
 		return;
 	}
 	if (s->v.tab == 0) {
-		if (left) {
-			/* The left bar on the pages: tap the next, double tap the one before. */
+		/*
+		 * The pages (the Dashboard, Status, a page for each app), either bar: a tap the next one, a
+		 * double tap the one before (round). The left bar held opens what the page is for.
+		 */
+		if (s->v.page == 1 && !left && g == GESTURE_TAP) {
+			status_choose(s, 1, now); /* Status, the right bar: the next quick setting */
+		} else {
 			turn_page(s, g == GESTURE_TAP ? 1 : -1, now);
-			return;
 		}
-		if (s->v.page == 1) { /* Status: its quick settings, tap the next, double tap opens it */
-			if (g == GESTURE_TAP) {
-				status_choose(s, 1, now);
-			} else {
-				status_open(s, now);
-			}
-			return;
-		}
-		/* An app's page: a tap opens the app, a double tap the page before. */
-		if (g == GESTURE_TAP && open_app_page(s, now)) {
-			return;
-		}
-		/* The Dashboard: the right bar turns the pages too. */
-		turn_page(s, g == GESTURE_TAP ? 1 : -1, now);
 		return;
 	}
-	/* An app: taps and double taps, on either bar, are its own. */
+	/* An app: taps and double taps are its own (next, open); the left bar held leaves it. */
 	if (s->port.right) {
 		send2(s, L2_INPUT, (uint8_t)g);
 	}
@@ -1069,6 +1101,8 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 			s->apps++;
 			at += n;
 		}
+		/* After the names: how many have a page (the rest, last, open only by Juno or the phone). */
+		s->app_pages = at < len && m[at] <= s->apps ? m[at] : s->apps;
 		if (s->v.tab > s->apps) {
 			select_tab(s, 0, now);
 		} else if (s->v.on && s->v.switcher) {
@@ -1121,6 +1155,10 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 	}
 	case L2_JUNO: {
 		int was_h = s->juno_h;
+		s->juno_asked = false; /* the host answered: its panel */
+		s->juno_host_at = now;
+		s->juno_local = false;
+		s->juno_let_go = false;
 		s->juno = len > 1 ? m[1] : 0;
 		s->juno_level = len > 2 ? m[2] : 0;
 		s->juno_page = len > 3 ? m[3] : 0;
@@ -1269,6 +1307,12 @@ static void follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 		return;
 	}
 	bool was_on = s->v.on;
+	if (!was_on || s->closing) {
+		/* Coming on (or on again while still fading out): not black. The fade-out kept going
+		 * with the view on, and this lens stayed dark while the other showed the page. */
+		s->closing = false;
+		was_on = was_on && !s->showing ? false : was_on;
+	}
 	if (v->switcher == SW_CALIBRATE || v->switcher == SW_BRIGHT) {
 		bool fresh = s->v.switcher != v->switcher || s->v.highlight != v->highlight || !was_on;
 		s->v = *v;
@@ -1373,6 +1417,122 @@ static void fade(uint8_t *fb, float level, int dy)
 	}
 }
 
+/* Juno's panel set here, by this lens: what it does, and its words wrapped to the panel. */
+static void juno_set_local(struct gsys *s, uint8_t code, const char *text)
+{
+	int was_h = s->juno_h;
+	s->juno = code;
+	s->juno_page = 0;
+	s->juno_pages = 0;
+	s->juno_n = 0;
+	memset(s->juno_lines, 0, sizeof s->juno_lines);
+	const int width = 556;
+	char line[80] = "";
+	for (const char *w = text; *w && s->juno_n < JUNO_MAX_LINES;) {
+		const char *e = w;
+		while (*e && *e != ' ') {
+			e++;
+		}
+		char next[80];
+		snprintf(next, sizeof next, "%s%s%.*s", line, line[0] ? " " : "", (int)(e - w), w);
+		if (line[0] && gx_text_width(&glyphos_font_read, next) > width) {
+			snprintf(s->juno_lines[s->juno_n++], sizeof s->juno_lines[0], "%s", line);
+			snprintf(line, sizeof line, "%.*s", (int)(e - w), w);
+		} else {
+			snprintf(line, sizeof line, "%s", next);
+		}
+		w = *e ? e + 1 : e;
+	}
+	if (line[0] && s->juno_n < JUNO_MAX_LINES) {
+		snprintf(s->juno_lines[s->juno_n++], sizeof s->juno_lines[0], "%s", line);
+	}
+	s->juno_dirty = true;
+	if (was_h && (!s->juno || juno_height(s) < was_h) && s->showing) {
+		s->animating = true;
+	}
+}
+
+/*
+ * Held with no app to answer (closed, the phone away): Juno opens here all the same, listening,
+ * its bars moving with the voice the microphone hears; let go, it says the app is needed.
+ */
+/* The master's Juno with no app (shell/system.h): 0 none, 1 listening, 2 "the app is needed". */
+uint8_t gsys_juno_local(const struct gsys *s)
+{
+	if (!s->juno_local) {
+		return 0;
+	}
+	return s->juno == 1 ? 1 : s->juno == 6 ? 2 : 0;
+}
+
+/* The slave: the same local panel as the master (it was on the right lens only). */
+void gsys_follow_juno_local(struct gsys *s, uint8_t state, int64_t now)
+{
+	if (s->port.right || state == s->juno_followed) {
+		return;
+	}
+	s->juno_followed = state;
+	if (state == 0) {
+		if (s->juno_local) {
+			s->juno_local = false;
+			juno_set_local(s, 0, "");
+		}
+		return;
+	}
+	s->juno_local = true;
+	if (!s->v.on) {
+		screen_on(s, now);
+	}
+	if (state == 1) {
+		juno_set_local(s, 1, "");
+	} else {
+		juno_set_local(s, 6, tr("Juno needs the glyphOS app open on the phone (then you can lock it). Open the app and hold the bar again."));
+	}
+}
+
+static void juno_local_frame(struct gsys *s, int64_t now)
+{
+	if (!s->port.right) {
+		return;
+	}
+	if (s->juno_asked && s->juno_hold && !s->juno_local) {
+		if (!s->juno_ask_at) {
+			s->juno_ask_at = now;
+		} else if (now - s->juno_ask_at > 900) {
+			s->juno_asked = false;
+			s->juno_local = true;
+			if (!s->v.on) {
+				screen_on(s, now);
+			}
+			juno_set_local(s, 1, "");
+		}
+	}
+	if (!s->juno_local) {
+		return;
+	}
+	if (s->juno == 1 && s->port.mic_level) {
+		uint8_t l = s->port.mic_level(s->port.user);
+		if (l != s->juno_level) {
+			s->juno_level = l;
+			s->juno_dirty = true;
+		}
+	}
+	if (s->juno_let_go) {
+		s->juno_let_go = false;
+		s->juno_mic_open = false; /* no host to close it: off now */
+		if (s->port.listen) {
+			s->port.listen(s->port.user, false);
+		}
+		juno_set_local(s, 6, tr("Juno needs the glyphOS app open on the phone (then you can lock it). Open the app and hold the bar again."));
+		s->juno_local_until = now + 8000;
+	}
+	if (s->juno_local_until && now > s->juno_local_until && !s->juno_hold) {
+		s->juno_local_until = 0;
+		s->juno_local = false;
+		juno_set_local(s, 0, "");
+	}
+}
+
 bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 {
 	*moving = false;
@@ -1387,6 +1547,24 @@ bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 			}
 		}
 	}
+	juno_local_frame(s, now);
+	/*
+	 * Both lenses always alike: on means on. On, yet fading out or with nothing on show (a state
+	 * that came in the middle of a fade, a lost message): shown again, now.
+	 */
+	static int64_t reshown[SHELL_INSTANCES];
+	if (s->v.on && (s->closing || !s->showing) && !s->docked && now - reshown[s->port.instance] > 400) {
+		reshown[s->port.instance] = now;
+		s->closing = false;
+		show_tab(s, now);
+		s->fade_at = now;
+		s->animating = true;
+	}
+	/* The host's panel, and the host gone quiet (the app closed or crashed): away after 7 s. */
+	if (s->juno && !s->juno_local && s->juno_host_at && now - s->juno_host_at > 7000) {
+		s->juno_host_at = 0;
+		juno_set_local(s, 0, "");
+	}
 	dash_refresh(s, now);
 	/* The follower: an app frame the leader shows and we have, not on show (a message that came
 	 * in a different order): on show now. */
@@ -1400,6 +1578,27 @@ bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 		apply_root(s); /* the leader never said: the counts went apart; ours, rather than stuck */
 		if (s->v.on && !s->v.switcher && app_on_show(s)) {
 			present(s, s->app, now);
+		}
+	}
+	/*
+	 * The app went away (or came back): its pages go (or come). On one of them: the Dashboard.
+	 * The right lens decides, the left one follows its view.
+	 */
+	{
+		int pages = APP_PAGES;
+		if (pages != s->pages_were) {
+			s->pages_were = pages;
+			if (s->port.right && s->v.tab == 0 && s->v.page >= SHELL_PAGES + pages) {
+				s->v.page = 0;
+				s->v.changes++;
+			}
+			if (s->home && s->showing == s->home && !s->animating) {
+				use_shell(s);
+				shell_set_page(s->v.page);
+				if (shell_redraw()) {
+					present(s, s->home, now);
+				}
+			}
 		}
 	}
 	/* The right lens refreshes Home (the time, the numbers, the ticker); the left one follows it. */
@@ -1577,7 +1776,7 @@ static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 #define JUNO_X0 24
 #define JUNO_X1 (W - 24)
 #define JUNO_BOTTOM (H - 4)
-#define JUNO_LINE 22 /* its words: the reading font, four lines at most */
+#define JUNO_LINE 19 /* its words: the reading font, five lines at most */
 
 static int juno_height(const struct gsys *s)
 {
@@ -1585,9 +1784,9 @@ static int juno_height(const struct gsys *s)
 		return 0;
 	}
 	if ((s->juno == 1 || s->juno == 2) && !s->juno_n) {
-		return 52;
+		return 40; /* the label's row only */
 	}
-	return 34 + (s->juno_n ? s->juno_n : 1) * JUNO_LINE;
+	return 40 + (s->juno_n ? s->juno_n : 1) * JUNO_LINE;
 }
 
 static int ov_text(uint8_t *fb, const struct gx_font *f, const char *t, int x, int y, uint8_t level, int x_max)
@@ -1622,7 +1821,7 @@ static int ov_text(uint8_t *fb, const struct gx_font *f, const char *t, int x, i
 
 bool gsys_overlay_moving(const struct gsys *s)
 {
-	return s->v.on && (s->juno == 1 || s->juno == 2);
+	return s->v.on && (s->juno == 1 || s->juno == 2 || s->juno == 4 || s->juno >= 7 || s->juno_morphing);
 }
 
 static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
@@ -1630,6 +1829,8 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 	int h = juno_height(s);
 	if (!h || !s->v.on || s->closing || !s->showing) {
 		s->juno_h = 0;
+		s->juno_hw_from = s->juno_hw_to = 0; /* next time, from the ring */
+		s->juno_morphing = false;
 		return false;
 	}
 	int step = (int)(now / 70); /* the animation's steps */
@@ -1652,62 +1853,99 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 			badge_px(fb, x, y, edge || cx + cy == 3 ? 5 : 0);
 		}
 	}
-	/* "JUNO", a dot before it (bright while listening), and what it does. */
-	uint8_t dot = s->juno == 1 ? 15 : 9;
-	for (int y = -3; y <= 3; y++) {
-		for (int x = -3; x <= 3; x++) {
-			if (x * x + y * y <= 9) {
-				badge_px(fb, JUNO_X0 + 18 + x, y0 + 15 + y, dot);
-			}
-		}
-	}
-	int x = ov_text(fb, &glyphos_font_small, "JUNO", JUNO_X0 + 28, y0 + 7, 12, JUNO_X1);
-	const char *what = s->juno == 1 ? tr("LISTENING") : s->juno == 2 ? tr("THINKING") : s->juno == 4 ? tr("ERROR") : "";
+	/*
+	 * "JUNO", then its sign, a little bigger, then what it does. The sign (the app's too): a ring
+	 * with three bars of sound in it, alive as Juno is: listening, the bars follow the voice;
+	 * thinking, they rise one after the other; answering, at rest; an error, the ring blinks.
+	 */
+	int x = ov_text(fb, &glyphos_font_small, "JUNO", JUNO_X0 + 16, y0 + 10, 12, JUNO_X1);
+	const char *what = s->juno == 1 ? tr("LISTENING") : s->juno == 2 ? tr("THINKING") : s->juno == 4 ? tr("ERROR")
+			 : s->juno == 5 ? tr("INFO") : s->juno == 6 ? tr("WARNING") : s->juno == 7 ? tr("TRANSLATING")
+			 : s->juno == 8 ? tr("TRANSCRIBING") : "";
 	if (*what) {
-		ov_text(fb, &glyphos_font_small, what, x + 12, y0 + 7, 6, JUNO_X1);
+		ov_text(fb, &glyphos_font_small, what, x + 12, y0 + 10, 6, JUNO_X1);
 	}
-	if (s->juno_pages > 1) {
-		char p[12];
-		snprintf(p, sizeof p, "%u/%u", s->juno_page + 1, s->juno_pages);
-		ov_text(fb, &glyphos_font_small, p, JUNO_X1 - 16 - gx_text_width(&glyphos_font_small, p), y0 + 7, 7, JUNO_X1);
-	}
-	bool words = s->juno_n > 0; /* listening, thinking: what it heard so far, under the label */
-	if (s->juno == 1) {
-		/* The voice: bars swinging, taller in the middle and as the voice is louder (small, in the
-		 * label's row, when the words heard take the room below). */
-		const int bars = words ? 17 : 31, gap = words ? 6 : 8;
-		const int cx = words ? JUNO_X1 - 70 : (JUNO_X0 + JUNO_X1) / 2 + 60, cy = words ? y0 + 15 : y0 + 28;
-		/* Silence: a flat line; they rise only with the voice it hears. */
-		int loud = s->juno_level * (words ? 8 : 19) / 255;
-		for (int i = 0; i < bars; i++) {
-			int k = i - bars / 2;
-			int reach = loud * (bars / 2 + 1 - (k < 0 ? -k : k)) / (bars / 2 + 1);
-			int wob = (step * (3 + i % 4) + i * 5) % 8;
-			int hh = 1 + reach * (wob < 4 ? wob + 4 : 12 - wob) / 8;
-			int bx = cx + k * gap;
-			for (int y = cy - hh; y <= cy + hh; y++) {
-				badge_px(fb, bx, y, k > -6 && k < 6 ? 15 : 10);
-				badge_px(fb, bx + 1, y, k > -6 && k < 6 ? 15 : 10);
-			}
+	/*
+	 * Its sign, at the top right: a ring with three bars of sound in it. Listening, it opens
+	 * sideways into the voice's bar (bars that follow the voice, still in silence), and closes
+	 * back into the ring when the words are sent; thinking, its bars rise one after the other;
+	 * an error, the ring blinks.
+	 */
+	{
+		const int r = 12, wide = 96;
+		bool hearing = s->juno == 1 || s->juno == 7 || s->juno == 8; /* listening, translating, transcribing */
+		int target = hearing ? wide : r;
+		int hw_now = s->juno_hw_to ? s->juno_hw_to : r;
+		if (target != s->juno_hw_to) { /* a new shape: from where it is now */
+			int t0 = s->juno_morph_at ? (int)(now - s->juno_morph_at) : 9999;
+			int from = s->juno_hw_from ? s->juno_hw_from : r;
+			hw_now = t0 >= 220 ? hw_now : from + (hw_now - from) * t0 / 220;
+			s->juno_hw_from = hw_now;
+			s->juno_hw_to = target;
+			s->juno_morph_at = now;
 		}
-	} else if (s->juno == 2) {
-		/* Thinking: three dots, one after the other brighter. */
-		for (int i = 0; i < 3; i++) {
-			uint8_t lv = (step / 4) % 3 == i ? 15 : 5;
-			int bx = words ? JUNO_X1 - 70 + i * 16 : (JUNO_X0 + JUNO_X1) / 2 + 40 + i * 16, by = words ? y0 + 15 : y0 + 30;
-			for (int y = -3; y <= 3; y++) {
-				for (int xx = -3; xx <= 3; xx++) {
-					if (xx * xx + y * y <= 9) {
-						badge_px(fb, bx + xx, by + y, lv);
-					}
+		int t = (int)(now - s->juno_morph_at);
+		int hw = s->juno_hw_to;
+		if (t < 220) { /* out quick, in slow (smoothstep) */
+			int k = t * 1000 / 220;
+			int e = k * k / 1000 * (3000 - 2 * k) / 1000;
+			hw = s->juno_hw_from + (s->juno_hw_to - s->juno_hw_from) * e / 1000;
+		}
+		s->juno_morphing = t < 220;
+		const int cx = JUNO_X1 - 16 - hw, cy = y0 + 18, straight = hw - r;
+		uint8_t ring = s->juno == 4 ? ((step / 6) % 2 ? 15 : 4) : s->juno == 5 ? 9 : 15;
+		for (int y = -r - 2; y <= r + 2; y++) {
+			for (int xx = -hw - 2; xx <= hw + 2; xx++) {
+				int dx = xx < -straight ? xx + straight : xx > straight ? xx - straight : 0;
+				int d = dx * dx + y * y;
+				uint8_t v = d >= 110 && d <= 132 ? ring : (d >= 99 && d < 110) || (d > 132 && d <= 146) ? ring * 2 / 5 : 0;
+				if (v) {
+					badge_px(fb, cx + xx, cy + y, v);
+				} else if (d < 99) {
+					badge_px(fb, cx + xx, cy + y, 0); /* inside: black */
 				}
 			}
 		}
+		/* The bars: three in the ring, more as it opens (5 px apart). */
+		int n = 3 + 2 * (straight / 5);
+		for (int i = 0; i < n; i++) {
+			int k = i - n / 2, ak = k < 0 ? -k : k;
+			int hh;
+			if (hearing) {
+				/* The voice: taller in the middle, swinging a little, flat in silence. */
+				int half = n / 2 + 1;
+				int reach = s->juno_level * 10 * (half - ak) / half / 255;
+				int wob = (step * (3 + i % 4) + i * 5) % 8;
+				hh = reach ? reach * (wob < 4 ? wob + 5 : 13 - wob) / 9 : 0;
+			} else if (s->juno == 2) {
+				int q = (step + (n - 1 - i) * 3) % 8;
+				hh = 1 + (q < 4 ? q : 8 - q);
+			} else {
+				hh = ak == 0 ? 5 : 3;
+			}
+			hh = hh > 8 ? 8 : hh;
+			int bx = cx + k * 5 - 1;
+			for (int y = -hh; y <= hh; y++) {
+				badge_px(fb, bx, cy + y, 15);
+				badge_px(fb, bx + 1, cy + y, 15);
+			}
+		}
+		if (s->juno_pages > 1) {
+			char p[12];
+			snprintf(p, sizeof p, "%u/%u", s->juno_page + 1, s->juno_pages);
+			ov_text(fb, &glyphos_font_small, p, cx - hw - 12 - gx_text_width(&glyphos_font_small, p), y0 + 10, 7, JUNO_X1);
+		}
 	}
+	bool words = s->juno_n > 0; /* listening, thinking: what it heard so far, under the label */
 	if (s->juno >= 3 || words) {
 		for (int i = 0; i < s->juno_n; i++) {
-			uint8_t lv = s->juno == 4 ? 11 : s->juno <= 2 ? 10 : 15; /* heard: a little dimmer than an answer */
-			ov_text(fb, &glyphos_font_read, s->juno_lines[i], JUNO_X0 + 16, y0 + 29 + i * JUNO_LINE, lv, JUNO_X1 - 8);
+			uint8_t lv = s->juno == 3 || s->juno >= 7 ? 15 : s->juno <= 2 ? 10 : 12; /* heard, or about itself: a little dimmer */
+			const char *line = s->juno_lines[i];
+			if (line[0] == 1) { /* marked dim: what was said, above its translation */
+				line++;
+				lv = 8;
+			}
+			ov_text(fb, &glyphos_font_read, line, JUNO_X0 + 16, y0 + 35 + i * JUNO_LINE, lv, JUNO_X1 - 8);
 		}
 	}
 	return true;

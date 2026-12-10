@@ -7,6 +7,7 @@ import { setIntent } from "./intent.ts";
 import { minutes, timer } from "./timer.ts";
 import { navigation } from "./nav.ts";
 import { platform } from "./platform.ts";
+import { findCity } from "./places.ts";
 
 const UA = { "User-Agent": "Mozilla/5.0 (glyphOS assistant)" };
 
@@ -97,24 +98,36 @@ export async function forecast(days: number, date?: string, where?: { place: str
  * What the assistant can do. `apps`: the glasses' apps by name; `open`: puts one on show, after
  * the answer (the assistant says what it found, then the app comes).
  */
-export function assistantTools(apps: string[] = [], open?: (name: string) => void): Tool[] {
+export function assistantTools(apps: string[] = [], open?: (name: string) => void, label: (name: string) => string = n => n): Tool[] {
   const p = platform();
   const tools: Tool[] = [
     {
       name: "get_weather",
-      description: "The weather where the user is: now, and any day of the next 16. For a given day pass its date " +
-        "(YYYY-MM-DD, work it out from today's date) and days 1; for the next week, days 7.",
+      description: "The weather anywhere: now, and any day of the next 16. `place`: the town the user names " +
+        "(\"Milano\", \"Rome\"), empty for where the user is. For a given day pass its date (YYYY-MM-DD, worked out " +
+        "from today's date: \"il 25 dicembre\", \"next Friday\") and days 1; for the next week, days 7.",
       parameters: {
         type: "object",
-        properties: { days: { type: "integer", minimum: 1, maximum: 16 }, date: { type: "string", description: "YYYY-MM-DD" } },
+        properties: {
+          place: { type: "string", description: "a town, as the user said it; empty: where the user is" },
+          days: { type: "integer", minimum: 1, maximum: 16 },
+          date: { type: "string", description: "YYYY-MM-DD" },
+        },
         required: ["days"],
       },
-      run: async a => forecast(Number(a.days ?? 1), a.date ? String(a.date) : undefined),
+      run: async a => {
+        const named = a.place ? String(a.place).trim() : "";
+        const hit = named ? await findCity(named, config().ai.me || "it") : null;
+        if (named && !hit) return JSON.stringify({ error: `No town called ${named} found.` });
+        return forecast(Number(a.days ?? 1), a.date ? String(a.date) : undefined,
+          hit ? { place: hit.name, latitude: hit.latitude, longitude: hit.longitude } : undefined);
+      },
     },
     ...(open && apps.length ? [{
       name: "open_app",
       description: `Open an app on the glasses after your answer, ONLY when the user asks for what that app shows ` +
-        `(the weather, the way somewhere, notes, a timer) or asks to open it. Never otherwise. Apps: ${apps.join(", ")}. ` +
+        `(the weather, the way somewhere, notes, a timer) or asks to open it. Never otherwise. Apps, with the name the ` +
+        `user calls them: ${apps.map(a => label(a) !== a ? `${a} ("${label(a)}")` : a).join(", ")}. ` +
         `For Weather, view "days" (the next days) or "hours" (today).`,
       parameters: {
         type: "object",
@@ -122,7 +135,9 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
         required: ["name"],
       },
       run: async (a: Record<string, any>) => {
-        const name = apps.find(n => n.toLowerCase() === String(a.name).toLowerCase());
+        // By its name, or the one the user calls it ("Borsa").
+        const asked = String(a.name).toLowerCase();
+        const name = apps.find(n => n.toLowerCase() === asked || label(n).toLowerCase() === asked);
         if (!name) return `No app called ${a.name}.`;
         if (a.view) setIntent(name, { view: a.view });
         open(name);

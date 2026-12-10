@@ -97,6 +97,11 @@ export interface AiConfig {
   hearFor?: { translate?: string; transcribe?: string };
   /** The languages "auto" chooses among (default: the user's, English, French, Spanish, German). */
   hearAmong?: string[];
+  /**
+   * Claude, for what the phone's model cannot do well (the hardest requests): the user's own key.
+   * Unset: the phone's model does everything.
+   */
+  expert?: { key: string; model?: string };
 }
 
 export const DEFAULT_CONFIG: Required<Config> = {

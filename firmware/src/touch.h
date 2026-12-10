@@ -12,6 +12,8 @@ int touch_init(void (*irq)(void));
 
 /* The controller has an event waiting (its interrupt line is low): read it. */
 bool touch_pending(void);
+/* The controller's interrupts so far (the debug log: does the right bar signal at all?). */
+uint32_t touch_irqs(void);
 
 /* Reads what happened (once per interrupt). */
 enum touch_event touch_read(void);
@@ -27,5 +29,8 @@ struct touch_probe {
 	uint32_t firmware; /* the controller's own firmware version */
 };
 int touch_probe(struct touch_probe *p);
+
+/* the controller's own firmware at start: 0 fine, 1 written again, -1 writing it failed */
+int touch_repaired(void);
 
 #endif

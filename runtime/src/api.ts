@@ -117,6 +117,8 @@ export interface App {
   stop?(): void;
   /** It needs a computer (it runs programs or reads the Mac): not in the phone app. */
   desktop?: boolean;
+  /** false: no page of its own among the glasses' pages (Juno or the phone opens it: the Navigator). */
+  page?: boolean;
   /** It listens (Translate, Transcribe): the microphone turned off when it goes (on with ui.listen). */
   talks?: boolean;
   /** The glasses' microphone: 16 kHz mono, 20 ms at a time, while it is on (ui.listen). */

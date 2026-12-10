@@ -29,7 +29,7 @@ import { money, pct, quote, shortName } from "../../runtime/src/stocks.ts";
 import { weatherWords } from "../../runtime/src/dashboard.ts";
 import type { CustomWidget, DashPlace } from "../../runtime/src/config.ts";
 import { Pair, type Arm } from "./ble.ts";
-import { cities, geocode, keepRunning, placeAt, loadSettings, mobileApps, probeNative, readText, saveSettings, useMobilePlatform, writeText } from "./mobile.ts";
+import { AUTO_BIG, AUTO_SMALL, cities, geocode, GEMMA_4B, keepRunning, placeAt, loadSettings, mobileApps, probeNative, readText, saveSettings, useMobilePlatform, writeText } from "./mobile.ts";
 import { GlyphNative, toBase64 } from "./native.ts";
 import { Lens } from "./lens.ts";
 import { setLanguage, t } from "./i18n.ts";
@@ -37,11 +37,21 @@ import { Preferences } from "@capacitor/preferences";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const logLines: string[] = [];
+// The last session's log, kept across a crash (the debug file shows what came before it).
+let lastSession: string[] = [];
+try { lastSession = JSON.parse(localStorage.getItem("glyph.log") ?? "[]"); } catch { /* none */ }
+let logSave: ReturnType<typeof setTimeout> | null = null;
+function saveLog(): void {
+  if (!logSave) logSave = setTimeout(() => { logSave = null; try { localStorage.setItem("glyph.log", JSON.stringify([...logLines.slice(0, 120), ...traceTail()])); } catch { /* full */ } }, 500);
+}
 function log(s: string): void {
   const line = `${new Date().toLocaleTimeString()}  ${s}`;
   console.log(line);
   logLines.unshift(line);
   logLines.length = Math.min(logLines.length, 200);
+  // Juno's lines at once (a crash right after must not lose them); the rest a moment later.
+  if (s.startsWith("Juno")) { try { localStorage.setItem("glyph.log", JSON.stringify([...logLines.slice(0, 120), ...traceTail()])); } catch { /* full */ } }
+  else saveLog();
   const el = $("#log");
   if (el) el.textContent = logLines.join("\n");
   // The glasses' Status page shows the last lines too (not more than once a few seconds).
@@ -99,10 +109,30 @@ const renderSoon = () => { if (!renderLater) renderLater = setTimeout(() => { re
 // What happened, for the debug file (Juno's page, Debug): the messages, how late they were dealt
 // with, the microphone's pieces a half second at a time.
 const trace: string[] = [];
-const traced = (line: string) => { trace.push(`${(performance.now() / 1000).toFixed(3)}  ${line}`); if (trace.length > 1500) trace.splice(0, 300); };
+const traced = (line: string) => { trace.push(`${(performance.now() / 1000).toFixed(3)}  ${line}`); if (trace.length > 1500) trace.splice(0, 300); saveLog(); };
+// Juno's state as it changes, with the memory iOS still lets the app take (it closes the app at 0).
+let junoWas = "";
+juno.onChange(() => {
+  if (juno.state === junoWas) return;
+  junoWas = juno.state;
+  const st = juno.state;
+  GlyphNative.whisperStatus().then(w => traced(`juno ${st}, ${(w as any).memFree ?? "?"} MB free`)).catch(() => traced(`juno ${st}`));
+});
 let au = { n: 0, first: -1, last: -1, lag: 0, since: 0 };
 const auFlush = () => { if (au.n) traced(`audio ×${au.n} seq ${au.first}-${au.last}, late by ≤${au.lag.toFixed(0)} ms (juno ${juno.state})`); au = { n: 0, first: -1, last: -1, lag: 0, since: performance.now() }; };
 (globalThis as any).glyphTrace = trace;
+// The last crash (the native side wrote what it was doing): into the log, and the debug file.
+let lastCrash = "";
+let armLog: (side: "L" | "R", bytes?: number) => Promise<string> = async () => "";
+let armLogHead: (side: "L" | "R", bytes?: number) => Promise<string> = async () => "";
+let lastStep = "";
+GlyphNative.lastCrash().then(r => {
+  lastStep = r.step ?? "";
+  if (r.text) { lastCrash = r.text; log(`the app had crashed: ${r.text.split("\n")[0]}`); }
+  // The last run ended inside a native step (no "done"): closed there (iOS, or a crash).
+  if (lastStep && !/done$/.test(lastStep)) log(`the last run ended during: ${lastStep}`);
+}).catch(() => {});
+function traceTail(): string[] { return trace.slice(-60).map(t => `trace ${t}`); }
 pair.onMessage = m => {
   if (m[0] === L2.VIEW) return lens.view(m.subarray(1)); // what the lenses show: the app's lens
   if (m[0] === L2.FRAME) return; // pixels: not asked for any more
@@ -147,7 +177,8 @@ pair.onChange = () => {
 
 await glasses.load();
 dashboard.start();
-setInterval(() => glasses.tick(), 60_000);
+// Every 20 s: the glasses know the app answers (Juno can work; crossed out on the lenses if not, firmware app_alive).
+setInterval(() => glasses.tick(), 20_000);
 
 // ── the glasses' state ────────────────────────────────────────────────────────
 
@@ -215,7 +246,8 @@ declare const __OS_VERSION__: string, __APP_VERSION__: string;
 /** A line drawing for each app (24 px box, stroked in the lenses' green). */
 const ICONS: Record<string, string> = {
   Dashboard: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15V11M11 15V9M15 15v-3"/>',
-  Juno: '<path d="M12 3l1.8 4.9L19 9.7l-4.6 2.4L12 17l-2.4-4.9L5 9.7l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z"/>',
+  // Juno: a lens with three bars of sound in it (the same sign, alive, on the glasses' panel).
+  Juno: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 10.5v3M12 8v8M15.5 10.5v3"/>',
   Navigator: '<path d="M4 11l16-7-7 16-2-7z"/>',
   Translate: '<path d="M4 6h9M8.5 4v2M6 6c.8 3 3 5.5 6 7M11 6c-.8 3-3 5.5-6 7"/><path d="M13 20l4-9 4 9M14.5 17h5"/>',
   Transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>',
@@ -257,6 +289,44 @@ function toast(text: string): void {
   (toast as any).timer = setTimeout(() => (t.hidden = true), 2200);
 }
 
+/**
+ * The app and both arms must run the same glyphOS (one version for all): otherwise the arms' link
+ * or the app's messages may not match, and strange things happen. The glasses' versions when one
+ * is not this app's (or the arms differ), "L 0.7.1, R 0.7.2" when they differ between them; "" if all match.
+ */
+function versionsOff(): string {
+  const v = (side: "L" | "R") => (pair.arms[side]?.connected ? info[side]?.version : undefined);
+  const L = v("L"), R = v("R");
+  if ((!L || L === __APP_VERSION__) && (!R || R === __APP_VERSION__)) return "";
+  return L && R && L !== R ? `L ${L}, R ${R}` : (L ?? R)!;
+}
+
+/** Said once for each difference: here on top, and on the lenses by Juno (a warning). */
+let toldOff = "";
+function updateNeeded(off: string): void {
+  const box = $("#update-needed");
+  box.hidden = !off;
+  if (!off) { toldOff = ""; return; }
+  box.innerHTML = t("<b>Update needed.</b> The glasses run glyphOS {g}, this app {a}: they must be the same. On the Mac: <code>scripts/update.sh</code>.")
+    .replace("{g}", off).replace("{a}", __APP_VERSION__);
+  if (off === toldOff) return;
+  toldOff = off;
+  const said: Record<string, string> = {
+    it: "Signore, serve un aggiornamento: occhiali {g}, app {a}. Devono avere la stessa versione: lo faccia dal Mac.",
+    en: "An update is needed: glasses {g}, app {a}. They must be the same version: update from the Mac.",
+    es: "Hace falta actualizar: gafas {g}, app {a}. Deben tener la misma versión: actualice desde el Mac.",
+    fr: "Une mise à jour est nécessaire : lunettes {g}, app {a}. Elles doivent avoir la même version : faites-la depuis le Mac.",
+    de: "Ein Update ist nötig: Brille {g}, App {a}. Sie müssen dieselbe Version haben: bitte vom Mac aus aktualisieren.",
+    pt: "É preciso atualizar: óculos {g}, app {a}. Devem ter a mesma versão: atualize a partir do Mac.",
+  };
+  const l = config().ai.me || "it";
+  // A moment after connecting: the glasses' own hello screen first.
+  setTimeout(() => {
+    if (versionsOff() === off) juno.warn((said[l] ?? said.en).replace("{g}", off).replace("{a}", __APP_VERSION__));
+  }, 3000);
+  traced(`versions differ: glasses ${off}, app ${__APP_VERSION__}`);
+}
+
 function render(): void {
   // The two arms: a battery each.
   const battery = (pct: number | null) => {
@@ -270,9 +340,14 @@ function render(): void {
     const pct = on && i && i.battery !== 255 ? i.battery : null;
     return `<div class="batt ${on ? "on" : searching ? "searching" : ""}">${side}${battery(pct)}${pct == null ? (on ? "" : "–") : pct + "%"}</div>`;
   }).join("");
+  // The app's lens: both arms' batteries in its top bar.
+  const pctOf = (side: "L" | "R") => { const i = info[side]; return pair.arms[side]?.connected && i && i.battery !== 255 ? i.battery : -1; };
+  lens.batteries(pctOf("L"), pctOf("R"));
   const r = info.R ?? info.L;
   // One version: the glasses' only when it is not this app's (an update to do).
-  $("#versions").textContent = r?.version && r.version !== __APP_VERSION__ ? `glyphOS ${__APP_VERSION__} · ${t("glasses")} ${r.version}` : `glyphOS ${__APP_VERSION__}`;
+  const off = versionsOff();
+  $("#versions").textContent = off ? `glyphOS ${__APP_VERSION__} · ${t("glasses")} ${off}` : `glyphOS ${__APP_VERSION__}`;
+  updateNeeded(off);
   $("#status-line").textContent = pair.ready
     ? `${t("Connected")}${r?.safe ? ` · ${t("safe mode")}` : ""}${pair.arms.L?.connected ? "" : ` · ${t("right only")}`}`
     : searching ? "Looking for the glasses…" : "Glasses not connected";
@@ -280,13 +355,14 @@ function render(): void {
   $<HTMLButtonElement>("#connect").className = `${pair.ready ? "ghost" : "primary"} wide`;
 
   // The apps: the Dashboard (the glasses' Home) first.
-  const apps = [{ name: "Dashboard", tab: 0 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
+  // Juno: its page here (chat, memory, audio); not an app on the glasses (the right bar held, anywhere).
+  const apps = [{ name: "Dashboard", tab: 0 }, { name: "Juno", tab: -1 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
   $("#apps").innerHTML = apps.map(a =>
     `<button class="tile ${pair.ready && glasses.currentTab === a.tab ? "open" : ""}" data-tab="${a.tab}" data-name="${a.name}">${icon(a.name)}<span>${a.name}</span></button>`).join("");
   for (const b of document.querySelectorAll<HTMLButtonElement>("#apps .tile")) {
     b.onclick = () => openSheet(b.dataset.name!, Number(b.dataset.tab));
   }
-  for (const b of document.querySelectorAll<HTMLButtonElement>(".needs-glasses")) b.disabled = !pair.ready;
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".needs-glasses, .bars .bar")) b.disabled = !pair.ready;
   $<HTMLButtonElement>("#sheet-open").disabled = !pair.ready;
 
   // Settings: what the glasses are.
@@ -346,7 +422,11 @@ function splash(): void {
   const el = $("#splash");
   // The end: the splash fades out while the app fades in (no folding away).
   document.body.classList.add("booting");
-  setTimeout(() => { el.classList.add("gone"); document.body.classList.remove("booting"); }, 3300);
+  // A finger on the splash moves nothing (the page under it, its scroll bar).
+  const still = (e: Event) => e.preventDefault();
+  el.addEventListener("touchmove", still, { passive: false });
+  document.addEventListener("touchmove", still, { passive: false });
+  setTimeout(() => { el.classList.add("gone"); document.body.classList.remove("booting"); document.removeEventListener("touchmove", still); }, 3300);
   setTimeout(() => el.remove(), 4000);
 }
 
@@ -359,39 +439,73 @@ async function setup(): Promise<void> {
   $("#connect").onclick = () => connect();
   $("#wake").onclick = () => pair.arms.R?.send(Uint8Array.of(0x11, 1));
   $("#sleep").onclick = () => pair.arms.R?.send(Uint8Array.of(0x11, 0));
+
+  // The touch bars, from the phone: as on the glasses (a tap, two, a hold and its let-go), told to
+  // the right arm (it decides for both), with the side. Held: the long press at 550 ms, as the bar.
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".bars .bar")) {
+    const side = Number(b.dataset.side);
+    const send = (g: number) => {
+      const arm = pair.arms.R?.connected ? pair.arms.R : null;
+      if (!arm) return toast(t("Connect the glasses first"));
+      arm.send(Uint8Array.of(0x12, g, side));
+      traced(`bar ${side ? "L" : "R"} from the phone: ${["", "tap", "double tap", "hold", "let go"][g]}`);
+    };
+    let holdTimer: ReturnType<typeof setTimeout> | null = null, tapTimer: ReturnType<typeof setTimeout> | null = null;
+    let held = false, taps = 0;
+    b.onpointerdown = e => {
+      e.preventDefault();
+      b.setPointerCapture(e.pointerId);
+      b.classList.add("down");
+      held = false;
+      holdTimer = setTimeout(() => {
+        held = true;
+        b.classList.add("held");
+        if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; taps = 0; }
+        navigator.vibrate?.(15);
+        send(3);
+      }, 550);
+    };
+    const up = () => {
+      b.classList.remove("down", "held");
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (held) { held = false; send(4); return; }
+      taps++;
+      if (tapTimer) clearTimeout(tapTimer);
+      if (taps >= 2) { taps = 0; tapTimer = null; send(2); return; }
+      tapTimer = setTimeout(() => { tapTimer = null; taps = 0; send(1); }, 250);
+    };
+    b.onpointerup = up;
+    b.onpointercancel = () => { b.classList.remove("down", "held"); if (holdTimer) clearTimeout(holdTimer); if (held) { held = false; send(4); } };
+  }
   $("#refresh").onclick = () => refreshInfo();
 
   // An arm's own log (over SMP, as scripts/glasses.sh log): the last few KB, to see what it did.
-  for (const side of ["R", "L"] as const) {
-    $(`#log-${side}`).onclick = async () => {
-      const arm = pair.arms[side];
-      const out = $("#arm-log");
-      out.hidden = false;
-      out.textContent = "Reading…";
-      if (!arm?.connected) return void (out.textContent = "That arm is not connected.");
-      try {
-        const first = await arm.smp(0, 64, 1, { from: 0 });
-        let at = Math.max(0, Number(first.total) - 6000), text = "";
-        for (let i = 0; i < 20; i++) {
-          const r = await arm.smp(0, 64, 1, { from: at });
-          const t = new TextDecoder().decode(new Uint8Array(r.t));
-          text += t;
-          at = Number(r.at) + r.t.length;
-          if (!r.t.length || at >= Number(r.total)) break;
-        }
-        out.textContent = text || t("(empty)");
-        $("#arm-log-copy").hidden = false;
-        out.scrollTop = out.scrollHeight;
-      } catch (e) {
-        out.textContent = (e as Error).message;
-      }
-    };
-  }
-  $("#arm-log-copy").onclick = async () => {
-    await navigator.clipboard.writeText($("#arm-log").textContent ?? "").catch(() => {});
-    toast("Copied");
+  armLog = async (side: "L" | "R", bytes = 6000): Promise<string> => {
+    const arm = pair.arms[side];
+    if (!arm?.connected) return "(not connected)";
+    const first = await arm.smp(0, 64, 1, { from: 0 });
+    let at = Math.max(0, Number(first.total) - bytes), text = "";
+    for (let i = 0; i < 20; i++) {
+      const r = await arm.smp(0, 64, 1, { from: at });
+      text += new TextDecoder().decode(new Uint8Array(r.t));
+      at = Number(r.at) + r.t.length;
+      if (!r.t.length || at >= Number(r.total)) break;
+    }
+    return text;
   };
-
+  // Its start: the first lines it kept (the boot, when it is still there).
+  armLogHead = async (side: "L" | "R", bytes = 6000): Promise<string> => {
+    const arm = pair.arms[side];
+    if (!arm?.connected) return "(not connected)";
+    let at = 0, text = "";
+    for (let i = 0; i < 20 && text.length < bytes; i++) {
+      const r = await arm.smp(0, 64, 1, { from: at });
+      text += new TextDecoder().decode(new Uint8Array(r.t));
+      at = Number(r.at) + r.t.length;
+      if (!r.t.length || at >= Number(r.total)) break;
+    }
+    return text.slice(0, bytes);
+  };
   // Brightness: the right arm decides for both (0x07: 0..42, 255 automatic).
   const range = $<HTMLInputElement>("#bright"), auto = $<HTMLInputElement>("#bright-auto");
   const sendBright = () => pair.arms.R?.send(Uint8Array.of(0x07, auto.checked ? 255 : Number(range.value)));
@@ -1066,24 +1180,63 @@ async function setup(): Promise<void> {
   setInterval(() => { if (lastAudio.at !== shownAt) audioInfo(); }, 1000);
   // Debug: everything that says where the voice stops, as a file to send.
   $("#juno-debug").onclick = async () => {
+    const text = await debugText();
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+    try { await GlyphNative.shareFile({ data: toBase64(new TextEncoder().encode(text)), name: `glyphos-debug-${stamp}.txt` }); }
+    catch (e) { toast((e as Error).message); }
+  };
+  // The same, copied (the button by Settings, on the home page): to paste it in a message.
+  $("#copy-debug").onclick = async () => {
+    toast(t("Reading the arms' logs…"));
+    const text = await debugText();
+    // Natively first (the page's clipboard refuses after the seconds the arms' logs take).
+    try { await GlyphNative.copyText({ text }); toast(t("Debug log copied")); return; } catch { /* an older app: the page's */ }
+    try { await navigator.clipboard.writeText(text); toast(t("Debug log copied")); }
+    catch {
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+      await GlyphNative.shareFile({ data: toBase64(new TextEncoder().encode(text)), name: `glyphos-debug-${stamp}.txt` }).catch(e => toast((e as Error).message));
+    }
+  };
+  async function debugText(): Promise<string> {
     auFlush();
+    // The arms' numbers now (not as they were at connecting: the touches since), and their own logs.
+    await refreshInfo().catch(() => {});
+    const armLogs: string[] = [];
+    const within = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error(`no answer in ${ms / 1000} s`)), ms))]);
+    for (const side of ["R", "L"] as const) {
+      // Its start (the boot: the touch bar's controller, the IMU), then its last 12 KB.
+      const head = await within(armLogHead(side, 6000), 10000).catch(e => `(could not read it: ${(e as Error).message})`);
+      const text = await within(armLog(side, 12000), 15000).catch(e => `(could not read it: ${(e as Error).message})`);
+      armLogs.push("", `── ${side === "R" ? "right" : "left"} arm's own log: its start (first 6 KB kept) ──`, head || "(empty)",
+        "", `── ${side === "R" ? "right" : "left"} arm's own log (last 12 KB) ──`, text || "(empty)");
+    }
+    // The touch bars at a glance: errors, touches counted, the controller's chip.
+    const bars = (["L", "R"] as const).map(side => {
+      const i = info[side];
+      return i ? `${side}: touch ${i.touch ? `error ${i.touch}` : "ok"}, touches ${i.touches}, gestures ${i.tech?.gestures ?? "?"}, chip 0x${(i.tech?.touchChip ?? 0).toString(16)}`
+        : `${side}: ${pair.arms[side]?.connected ? "no numbers" : "not connected"}`;
+    });
     const w = await GlyphNative.whisperStatus().catch(() => null);
     const c = config().ai;
     const text = [
       `glyphOS ${__APP_VERSION__} debug, ${new Date().toISOString()}`,
       `arms: ${JSON.stringify(info)}`,
       `connected: L ${!!pair.arms.L?.connected} R ${!!pair.arms.R?.connected}`,
+      `versions: app ${__APP_VERSION__}, L ${info.L?.version ?? "?"}, R ${info.R?.version ?? "?"}`,
+      `touch bars: ${bars.join(" · ")}`,
       `juno: state ${juno.state}, last audio ${juno.lastPcm ? (juno.lastPcm.length / 16000).toFixed(2) + " s" : "none"}, ${JSON.stringify(lastAudio)}`,
       `whisper: ${JSON.stringify(w)}`,
       `settings: me ${c.me}, chat ${c.chat.provider}, speech ${c.speech.provider}`,
       `ua: ${navigator.userAgent}`,
       "", "── log (newest first) ──", ...logLines,
       "", "── trace (oldest first) ──", ...trace,
+      "", "── the session before (newest first; after a crash: what led to it) ──", ...lastSession,
+      "", "── the last crash (native) ──", lastCrash || "none noted (if the app closed, iOS may have closed it for memory)",
+      `the last native step of the run before: ${lastStep || "none"}`,
+      ...armLogs,
     ].join("\n");
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-    try { await GlyphNative.shareFile({ data: toBase64(new TextEncoder().encode(text)), name: `glyphos-debug-${stamp}.txt` }); }
-    catch (e) { toast((e as Error).message); }
-  };
+    return text;
+  }
   // The same audio as a file, to send (AirDrop, Messages): to hear it elsewhere, or to look into it.
   $("#juno-share").onclick = async () => {
     const pcm = juno.lastPcm;
@@ -1346,6 +1499,7 @@ async function setup(): Promise<void> {
   const v = (id: string) => $<HTMLInputElement>(`#${id}`);
   v("chat-provider").value = ai.chat.provider;
   v("chat-key").value = ai.chat.key ?? "";
+  v("expert-key").value = ai.expert?.key ?? "";
   v("chat-url").value = ai.chat.url ?? "";
   v("chat-model").value = ai.chat.model ?? "";
   v("speech-provider").value = ai.speech.provider;
@@ -1372,9 +1526,18 @@ async function setup(): Promise<void> {
   const deviceModel = $<HTMLSelectElement>("#device-model");
   const modelName = $<HTMLInputElement>("#model-name");
   const saved = ai.chat.provider === "device" ? ai.chat.model : "";
-  if (saved && [...deviceModel.options].some(o => o.value === saved)) deviceModel.value = saved;
+  if (saved === GEMMA_4B && !localStorage.getItem("glyph.autoModel")) {
+    // Once: the 4B alone becomes Automatic (the 1B for quick things, the 4B for the rest).
+    localStorage.setItem("glyph.autoModel", "1");
+    deviceModel.value = "auto";
+    void saveSettings({ ai: { ...ai, chat: { ...ai.chat, model: "auto" } } });
+  } else if (saved && [...deviceModel.options].some(o => o.value === saved)) deviceModel.value = saved;
   else if (saved && saved.includes("/")) { deviceModel.value = "custom"; modelName.value = saved; }
-  else deviceModel.value = deviceModel.options[0].value;
+  else {
+    // Gemma only (the small ones gave poor answers): an old choice (Qwen, Llama) becomes Gemma, automatic.
+    deviceModel.value = deviceModel.options[0].value;
+    if (saved) void saveSettings({ ai: { ...ai, chat: { ...ai.chat, model: deviceModel.value } } });
+  }
   let resolved = deviceModel.value === "custom" ? modelName.value : deviceModel.value;
   /** "owner/repo" (or a link): the repo's Q4_K_M GGUF, as "owner/repo/file.gguf". */
   const resolve = async (name: string): Promise<string> => {
@@ -1391,6 +1554,18 @@ async function setup(): Promise<void> {
   const modelState = async () => {
     $<HTMLElement>(".custom-model").hidden = deviceModel.value !== "custom";
     resolved = deviceModel.value === "custom" ? modelName.value.trim() : deviceModel.value;
+    if (deviceModel.value === "auto") {
+      // Both Gemmas: the small one for quick things, the larger for the rest.
+      const [big, small] = await Promise.all([AUTO_BIG, AUTO_SMALL].map(m => GlyphNative.available({ model: m }).catch(() => null)));
+      const both = !!(big?.local && small?.local);
+      if (config().ai.chat.provider === "device") setDeviceModel({ ready: !!big?.local, name: "Qwen 3.5" }); // the 4B is enough: quick things fall back to it
+      $("#model-state").textContent = both
+        ? t("Downloaded: it answers on this phone, with no network.")
+        : `${t("Not downloaded yet")} (${[big?.local ? "" : "4B 3 GB", small?.local ? "" : "2B 1.4 GB"].filter(Boolean).join(" + ")}): ${t("it runs on the phone itself; download it once, on Wi-Fi.")}`;
+      $("#model-dl").textContent = both ? "Delete" : "Download";
+      ($("#model-dl") as HTMLButtonElement).dataset.state = both ? "delete" : "download";
+      return;
+    }
     const ready = !!resolved && (deviceModel.value !== "custom" || /\.gguf$/i.test(resolved));
     const a = ready ? await GlyphNative.available({ model: resolved }).catch(() => null) : null;
     if (!ready) {
@@ -1427,9 +1602,10 @@ async function setup(): Promise<void> {
         modelName.value = await resolve(modelName.value);
         resolved = modelName.value;
       }
-      if (b.dataset.state === "delete") await GlyphNative.deleteModel({ model: resolved });
+      const all = deviceModel.value === "auto" ? [AUTO_BIG, AUTO_SMALL] : [resolved];
+      if (b.dataset.state === "delete") for (const m of all) await GlyphNative.deleteModel({ model: m });
       else {
-        await GlyphNative.downloadModel({ model: resolved });
+        for (const m of all) await GlyphNative.downloadModel({ model: m });
         // Downloaded: the one that answers from now on.
         await saveSettings({ ai: { ...config().ai, chat: { provider: "device", model: resolved } } });
         v("chat-provider").value = "device";
@@ -1465,8 +1641,9 @@ async function setup(): Promise<void> {
     setWhisper(!w.downloaded ? "none" : w.ready ? "ready" : "preparing", w.seconds ?? 0, w.expected ?? 45);
     hasWhisperReady = !!w.ready;
     // Ready after waiting: Juno says so, on the glasses.
-    if (w.ready && was === false) {
-      const ready: Record<string, string> = { it: "Whisper è pronto: tenga premuto e mi parli.", en: "Whisper is ready: hold the bar and talk to me.", es: "Whisper está listo: mantenga pulsado y hábleme.", fr: "Whisper est prêt : maintenez la barre et parlez-moi.", de: "Whisper ist bereit: halten Sie die Leiste und sprechen Sie.", pt: "O Whisper está pronto: mantenha premido e fale comigo." };
+    if (w.ready && was === false && juno.toldToWait) {
+      juno.toldToWait = false;
+      const ready: Record<string, string> = { it: "Sono operativo, signore: tenga premuto e mi parli.", en: "At your service, sir: hold the bar and talk to me.", es: "A su servicio, señor: mantenga pulsado y hábleme.", fr: "À votre service, monsieur : maintenez la barre et parlez-moi.", de: "Zu Ihren Diensten, Sir: halten Sie die Leiste und sprechen Sie.", pt: "Ao seu dispor, senhor: mantenha premido e fale comigo." };
       juno.notice(ready[config().ai.me || "it"] ?? ready.en);
       toast(t("Whisper ready: it listens now"));
     }
@@ -1474,9 +1651,10 @@ async function setup(): Promise<void> {
     const loading = w.downloaded && !w.ready; // a failed load is tried again by itself
     if (loading) whisperPoll = setTimeout(whisperState, 1000);
     const left = whisperLeft() ?? 0;
+    const secs = (n: number) => n >= 60 ? `${Math.floor(n / 60)} min ${n % 60} s` : `${n} s`;
     const wait = left > 2
-      ? t("Whisper is loading on this phone: ready in about {s}").replace("{s}", left >= 60 ? `${Math.floor(left / 60)} min ${left % 60} s` : `${left} s`)
-      : t("Whisper is loading on this phone: a few more seconds");
+      ? t("Whisper is loading on this phone: ready in about {s}").replace("{s}", secs(left))
+      : t("Whisper has been loading on this phone for {s}: almost ready").replace("{s}", secs(w.seconds ?? 0));
     said("#whisper-state", w.downloaded
       ? w.ready ? t("Whisper is on this phone: it hears every language, with no network.")
         : wait
@@ -1555,6 +1733,7 @@ async function setup(): Promise<void> {
         search: "duckduckgo",
         speak: false,
         me: $<HTMLSelectElement>("#me").value,
+        expert: v("expert-key").value.trim() ? { key: v("expert-key").value.trim() } : undefined,
       },
     });
     toast("Saved");
@@ -1601,10 +1780,6 @@ async function setup(): Promise<void> {
   };
   notif();
 
-  $("#log-copy").onclick = async () => {
-    await navigator.clipboard.writeText(logLines.join("\n")).catch(() => {});
-    toast("Copied");
-  };
   // Android: the phone's notifications, those already in its list too; cleared there, gone here.
   GlyphNative.addListener("notification", n => dashboard.notify(n.app, n.title ? `${n.title}: ${n.text}` : n.text, n.key ? `and:${n.key}` : undefined)).catch(() => {});
   GlyphNative.addListener("notificationRemoved", n => dashboard.forget(`and:${n.key}`)).catch(() => {});

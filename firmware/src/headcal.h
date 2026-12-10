@@ -23,5 +23,7 @@ int headcal_progress(const float g[3]);
 int headcal_span(void);
 /* Calibrating (after step 0): degrees from the "ahead" just recorded; -999 otherwise. */
 int headcal_from_ahead(const float g[3]);
+/* Degrees from looking ahead (the calibrated pose, else a usual one), any direction: 0..180. */
+float headcal_off_ahead(const float g[3]);
 
 #endif

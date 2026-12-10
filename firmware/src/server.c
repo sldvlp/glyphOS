@@ -81,6 +81,7 @@ static void level_tick(int64_t now)
 }
 static int light_err = -ENODEV;
 static bool in_case;                       /* on power: in the case, charging */
+static bool parked;                        /* tilted far from upright: put down, not worn (poll_head) */
 static int64_t last_input;
 /* For the diagnostics (debug_message): how the arm came up, and what it has seen. */
 static int touch_err = -EAGAIN, imu_err = -EAGAIN;
@@ -220,31 +221,31 @@ void server_update_version(int major, int minor, int revision)
 }
 
 /*
- * The update, the same on both lenses: "GLYPHOS v0.34.0", what is happening, one bar for both
- * arms, and under it each arm's own: "L 45%   R 40%" ("L --" for one not updating).
+ * The update, the same on both lenses (the master's figure, the slower arm's): "GLYPHOS v0.7.1",
+ * what is happening, one bar and its percent: the glasses as one device.
  */
-static void update_screen(int left, int right)
+static void update_bar(int x0, int y0, int w, int h, int pm, uint8_t on)
+{
+	for (int x = x0; x < x0 + w; x++) {
+		uint8_t lv = x < x0 + w * pm / 1000 ? on : 3;
+		for (int y = y0; y < y0 + h; y++) {
+			fb_px(x, y, lv);
+		}
+	}
+}
+
+static void update_screen(int pm)
 {
 	memset(fb, 0, sizeof fb);
 	char title[32];
 	snprintf(title, sizeof title, "GLYPHOS%s%s", update_version[0] ? " " : "", update_version);
-	fb_text(title, DISPLAY_W / 2, 26, 4, 15);
-	bool done = (left < 0 || left >= 1000) && (right < 0 || right >= 1000);
-	fb_text(tr(done ? "RESTARTING" : "UPDATING"), DISPLAY_W / 2, 70, 2, 8);
-	int n = (left >= 0) + (right >= 0);
-	int pm = n ? ((left >= 0 ? MIN(left, 1000) : 0) + (right >= 0 ? MIN(right, 1000) : 0)) / n : 0;
-	const int x0 = 100, w = 440, y0 = 104;
-	for (int x = x0; x < x0 + w; x++) {
-		uint8_t lv = x < x0 + w * pm / 1000 ? 14 : 3;
-		for (int y = y0; y < y0 + 8; y++) {
-			fb_px(x, y, lv);
-		}
-	}
-	char l[16], r[16], both[40];
-	if (left < 0) snprintf(l, sizeof l, "L --"); else snprintf(l, sizeof l, "L %d%%", MIN(left, 1000) / 10);
-	if (right < 0) snprintf(r, sizeof r, "R --"); else snprintf(r, sizeof r, "R %d%%", MIN(right, 1000) / 10);
-	snprintf(both, sizeof both, "%s      %s", l, r);
-	fb_text(both, DISPLAY_W / 2, 128, 2, 12);
+	fb_text(title, DISPLAY_W / 2, 30, 4, 15);
+	bool done = pm >= 1000;
+	fb_text(tr(done ? "RESTARTING" : "UPDATING"), DISPLAY_W / 2, 80, 2, 8);
+	update_bar(100, 112, 440, 10, MIN(pm, 1000), 15);
+	char all[8];
+	snprintf(all, sizeof all, "%d%%", MIN(pm, 1000) / 10);
+	fb_text(all, DISPLAY_W / 2, 136, 3, 12);
 }
 
 /* Sends the rows of fb that changed since the last frame. */
@@ -266,6 +267,7 @@ static void push(uint32_t c0)
 	}
 	stat_frame_us = (stat_frame_us * 7 + k_cyc_to_us_floor32(k_cycle_get_32() - c0)) / 8;
 	stat_frames++;
+	lens_set_frame(stat_frame_us);
 }
 
 /* ── what the shell asks of the glasses ────────────────────────────────── */
@@ -300,6 +302,18 @@ static int sys_battery_of(bool right)
 	return board_battery_percent();
 }
 static bool sys_phone(void) { return from_master() ? master_numbers.link != 0 : radio_connected(); }
+/*
+ * The glyphOS app answering (Juno can work): a message from it in the last 90 s (it sends the
+ * time every 20 s). The phone alone is not enough: iOS keeps the connection (notifications) with
+ * the app closed.
+ */
+static atomic_t host_seen_s;
+static bool app_alive(void)
+{
+	atomic_val_t at = atomic_get(&host_seen_s);
+	return radio_connected() && at && k_uptime_get() / 1000 - at < 90;
+}
+static bool sys_app(void) { return from_master() ? (master_numbers.link & 2) != 0 : app_alive(); }
 static bool sys_right(void) { return board_is_right(); }
 static void sys_stats(struct glyphos_stats *st)
 {
@@ -316,7 +330,10 @@ static void sys_stats(struct glyphos_stats *st)
 	}
 	st->uptime_s = (uint32_t)(k_uptime_get() / 1000);
 	st->frames = stat_frames;
-	st->frame_us = stat_frame_us;
+	/* The frame: both lenses' average (the slave tells its own), to the half ms: the very figure
+	 * the slave is sent, so both lenses show the same. */
+	uint32_t peer = lens_peer_frame_us(), f = peer ? (stat_frame_us + peer) / 2 : stat_frame_us;
+	st->frame_us = (f + 250) / 500 * 500;
 	st->heap_free = heap_free();
 	st->heap_size = heap_size();
 	st->link_messages = link_messages;
@@ -328,6 +345,7 @@ static const struct glyphos_sys sys = {
 	.battery = sys_battery,
 	.battery_of = sys_battery_of,
 	.phone = sys_phone,
+	.app = sys_app,
 	.is_right = sys_right,
 	.text = &glyphos_font_text,
 	.digits = &glyphos_font_digits,
@@ -391,11 +409,17 @@ static void power_tick(void)
 	in_case = vbus == 1;
 	if (in_case != was) {
 		LOG_INF("%s the case", in_case ? "in" : "out of");
-		if (in_case && board_is_right() && gs.v.on) {
-			gsys_head(&gs, false, now); /* the screen goes off */
+	}
+	/*
+	 * In the case: the screen off, and kept off (Juno's panel, a message, the head: nothing turns it
+	 * on there; it went on again and the battery ran down while charging). Out: as usual.
+	 */
+	if (board_is_right() && (in_case || parked) != gs.docked) { /* (the lock is held: power_tick's caller) */
+		gsys_dock(&gs, in_case || parked, now);
+		if (gs.docked) {
 			head_up = false;
-			publish();
 		}
+		publish();
 	}
 	if (!board_is_right()) {
 		return;
@@ -463,6 +487,12 @@ static void port_set_lang(void *user, uint8_t lang)
 	}
 }
 
+static uint8_t port_mic_level(void *user)
+{
+	ARG_UNUSED(user);
+	return board_is_right() ? mic_level() : 0;
+}
+
 static void port_listen(void *user, bool on)
 {
 	ARG_UNUSED(user);
@@ -489,7 +519,7 @@ static void publish(void)
 	memset(&st, 0, sizeof st); /* padding too: the states are compared whole */
 	st.view = gsys_view(&gs);
 	st.numbers = (struct lens_numbers){.battery = pct < 0 ? 255 : (uint8_t)pct,
-			    .link = radio_connected(),
+			    .link = (uint8_t)((radio_connected() ? 1 : 0) | (app_alive() ? 2 : 0)),
 			    .lang = (uint8_t)(shell_lang + 1),
 			    .heap_free_kb = (uint16_t)(n.heap_free < 0 ? 0 : n.heap_free / 1024),
 			    .heap_size_kb = (uint16_t)(n.heap_size < 0 ? 0 : n.heap_size / 1024),
@@ -498,7 +528,8 @@ static void publish(void)
 			    .uptime_s = n.uptime_s,
 			    .frames = n.frames,
 			    .clock_min = sys_now() / 60,
-			    .brightness = level};
+			    .brightness = level,
+			    .juno_local = gsys_juno_local(&gs)};
 	if (memcmp(&st, &published, sizeof st) != 0) {
 		published = st;
 		lens_publish(&st);
@@ -552,6 +583,7 @@ static void follow(void)
 		clock_base = st.numbers.clock_min * 60 - (uint32_t)(k_uptime_get() / 1000);
 	}
 	master_numbers = st.numbers; /* before the view: a refresh shows them */
+	gsys_follow_juno_local(&gs, st.numbers.juno_local, k_uptime_get()); /* the same local Juno panel */
 	/* The master's language: both lenses speak the same (and the left one keeps it too). */
 	if (st.numbers.lang) {
 		gsys_language(&gs, (uint8_t)(st.numbers.lang - 1), k_uptime_get());
@@ -660,6 +692,10 @@ static int64_t tilt_at, tilt_since;
 #define AHEAD_RECENT_MS 10000 /* the head looked ahead (or down) this recently: it can look up now */
 #define MOVED_RECENT_MS 15000
 #define STILL_OFF_MS 120000  /* on, and not a tremor for this long: not on a head */
+#define PARK_DEG 70.0f    /* tilted beyond this from upright, for PARK_MS: put down, the screen off */
+#define PARK_MS 4000
+#define UNPARK_DEG 50.0f  /* upright within this again, for UNPARK_MS: picked up */
+#define UNPARK_MS 600
 #define ROLL_MAX 0.64f       /* sideways component of gravity (unit, ~40 degrees): beyond, not worn upright */
 
 static int64_t ahead_at, moved_at;
@@ -694,6 +730,44 @@ static void poll_head(void)
 	}
 	memcpy(last_g, u, sizeof last_g);
 	have_last_g = true;
+	/*
+	 * Tilted far from how a head looks ahead (lying on a table, on a side, upside down, folded in the
+	 * case or a bag): not on a head. For PARK_MS on end: the screen off, and kept off (as in the case: no
+	 * head-up, no message, no Juno turns it on), until the glasses are upright again for UNPARK_MS.
+	 * (Looking up for the screen is ~30-45 degrees from ahead; down at a phone, ~45.)
+	 */
+	{
+		float tilt = headcal_off_ahead(u); /* from looking ahead, any way: 0..180 */
+		static int64_t steep_since, upright_since;
+		if (tilt > PARK_DEG) {
+			upright_since = 0;
+			steep_since = steep_since ? steep_since : now;
+		} else if (tilt < UNPARK_DEG) {
+			steep_since = 0;
+			upright_since = upright_since ? upright_since : now;
+		} else {
+			steep_since = upright_since = 0;
+		}
+		bool want = parked ? !(upright_since && now - upright_since >= UNPARK_MS)
+				   : steep_since && now - steep_since >= PARK_MS && !gsys_calibrating(&gs);
+		if (want != parked) {
+			parked = want;
+			LOG_INF("%s (tilted %d degrees from upright)", parked ? "put down: screen off, kept off" : "upright again",
+				(int)tilt);
+			k_mutex_lock(&lock, K_FOREVER);
+			if ((in_case || parked) != gs.docked) {
+				gsys_dock(&gs, in_case || parked, now);
+			}
+			if (parked) {
+				head_up = false;
+			}
+			publish();
+			k_mutex_unlock(&lock);
+		}
+		if (parked) {
+			return;
+		}
+	}
 	if (gsys_calibrating(&gs)) {
 		/* Calibrating: how far up the head is now, live on the glasses. */
 		int from = headcal_from_ahead(g);
@@ -766,8 +840,13 @@ static void poll_head(void)
 		return;
 	}
 	head_up = up;
-	LOG_INF("head %s (%d%s), system heap %d bytes free", up ? "up" : "down", deg,
-		headcal_valid() ? "% of the calibrated angle" : " degrees", heap_free());
+	struct touch_probe tp = {0};
+	touch_probe(&tp);
+	LOG_INF("head %s (%d%s), system heap %d bytes free; touch bar: %u interrupts, signal %d, line %d, "
+		"controller 0x%08x, its firmware %s",
+		up ? "up" : "down", deg, headcal_valid() ? "% of the calibrated angle" : " degrees", heap_free(),
+		touch_irqs(), (int)tp.signal, (int)tp.line, tp.firmware,
+		touch_repaired() > 0 ? "written again at start" : touch_repaired() < 0 ? "NOT written (failed)" : "as it was");
 	k_mutex_lock(&lock, K_FOREVER);
 	gsys_head(&gs, up, now);
 	publish();
@@ -879,9 +958,20 @@ static bool debug_message(const uint8_t *msg, uint32_t len)
 		}
 		return true;
 	case L2_GESTURE:
-		if (len >= 2 && msg[1] >= GESTURE_TAP && msg[1] <= GESTURE_LONG_PRESS) {
+		/*
+		 * The phone's touch bars (the app's two buttons): [gesture, side 0 right / 1 left], the
+		 * let-go too (a hold there: Juno listens until it is let go). The master decides.
+		 */
+		if (len >= 2 && msg[1] >= GESTURE_TAP && msg[1] <= GESTURE_RELEASE) {
+			bool left = len >= 3 && msg[2] == 1;
 			k_mutex_lock(&lock, K_FOREVER);
-			gesture((enum gesture)msg[1]);
+			if (board_is_right()) {
+				LOG_INF("%s on the %s bar, from the phone", gesture_name((enum gesture)msg[1]), left ? "left" : "right");
+				gesture_count++;
+				act((enum gesture)msg[1], left);
+			} else {
+				gesture((enum gesture)msg[1]); /* to the master, as this arm's own */
+			}
 			k_mutex_unlock(&lock);
 		}
 		return true;
@@ -1034,6 +1124,7 @@ static void host_messages(void)
 			k_mutex_lock(&lock, K_FOREVER);
 			bool ok = gsys_host_message(&gs, it.msg, it.len, k_uptime_get());
 			link_messages++;
+			atomic_set(&host_seen_s, k_uptime_get() / 1000 ? k_uptime_get() / 1000 : 1);
 			publish();
 			k_mutex_unlock(&lock);
 			if (!ok) {
@@ -1318,20 +1409,24 @@ static void run(void *a, void *b, void *c)
 		if (pm >= 0 && quiet > (pm >= 1000 ? 60000u : 15000u)) {
 			atomic_set(&update_pm, -1);
 			pm = -1;
+			/* Over for the other arm too: it was told "updating, 100%" for ever ("RIAVVIO" stuck). */
+			lens_set_own(255, 0);
 		}
-		/* Both arms (scripts/ota.sh sends to both at once): each one's progress, on both lenses. */
-		uint8_t peer = lens_peer_update();
-		int other = peer ? (peer - 1) * 10 : -1;
-		int left = board_is_right() ? other : pm, right = board_is_right() ? pm : other;
-		if (pm < 0 && other >= 0) {
-			pm = other;
+		/*
+		 * The update as one device: one figure on both lenses (the master's, the slower arm's), not
+		 * each arm its own. Shown while this arm, or the other, is being updated.
+		 */
+		uint8_t all = lens_update_overall();
+		bool other = lens_peer_update() != 0 || (!board_is_right() && all != 0);
+		if (pm >= 0 || other) {
+			pm = all ? (all - 1) * 10 : (pm >= 0 ? pm : 0);
 		}
 		if (pm >= 0) {
 			updating = true;
-			int key = (left + 10) / 10 * 1000 + (right + 10) / 10;
+			int key = pm / 10;
 			if (key != update_drawn) {
 				update_drawn = key;
-				update_screen(left, right);
+				update_screen(pm);
 				push(c0);
 			}
 			k_mutex_unlock(&lock);
@@ -1347,6 +1442,12 @@ static void run(void *a, void *b, void *c)
 		level_tick(now);
 		uint32_t lead_ms = MIN(drawn_us / 1000, 150u);
 		bool drew = gsys_frame(&gs, now + lead_ms, fb, &moving);
+		/* The master's local Juno changed (no app: listening, then "the app is needed"): the slave told. */
+		static uint8_t juno_was;
+		if (board_is_right() && gsys_juno_local(&gs) != juno_was) {
+			juno_was = gsys_juno_local(&gs);
+			publish();
+		}
 		if (gsys_overlay(&gs, now, fb, drew) || drew) {
 			push(c0);
 		}
@@ -1418,6 +1519,7 @@ int server_start(void)
 		.calibrate = port_calibrate,
 		.brightness = port_brightness,
 		.listen = port_listen,
+		.mic_level = port_mic_level,
 		.set_lang = port_set_lang,
 		.report = board_is_right() ? NULL : port_report,
 		.paired = board_is_right(),

@@ -14,24 +14,22 @@ import news from "../../apps/news/app.ts";
 import stocks from "../../apps/stocks/app.ts";
 import notes from "../../apps/notes/app.ts";
 import notifications from "../../apps/notifications/app.ts";
-import transcribe from "../../apps/transcribe/app.ts";
-import juno from "../../apps/juno/app.ts";
-import translate from "../../apps/translate/app.ts";
 import weather from "../../apps/weather/app.ts";
+import card from "../../apps/juno/app.ts";
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>("BackgroundGeolocation");
 
 /** The apps that run on a phone (the others need a computer: `desktop: true`). */
 const APPS: { dir: string; app: App }[] = [
-  { dir: "juno", app: juno },
   { dir: "navigator", app: navigator },
-  { dir: "translate", app: translate },
-  { dir: "transcribe", app: transcribe },
+  // Translate and Transcribe: Juno does them now ("traduci", "trascrivi"), in its panel.
   { dir: "news", app: news },
   { dir: "stocks", app: stocks },
   { dir: "notes", app: notes },
   { dir: "notifications", app: notifications },
   { dir: "weather", app: weather },
+  // Juno's card (tables, charts, recipes): no page of its own, Juno opens it with an answer.
+  { dir: "juno", app: card },
 ];
 export const mobileApps: AppLoader = async () => APPS.filter(a => !a.app.desktop);
 
@@ -59,6 +57,23 @@ async function calendar(): Promise<void> {
   await CapacitorCalendar.requestFullCalendarAccess().catch(() => {});
   await CapacitorCalendar.requestFullRemindersAccess().catch(() => {});
   calendarAllowed = true;
+}
+
+export const GEMMA_4B = "bartowski/google_gemma-3-4b-it-GGUF/google_gemma-3-4b-it-Q4_K_M.gguf";
+export const GEMMA_1B = "bartowski/google_gemma-3-1b-it-GGUF/google_gemma-3-1b-it-Q4_K_M.gguf";
+/** Automatic: Qwen 3.5, made for tools (Gemma did not call them, or called them wrong). */
+export const AUTO_BIG = "bartowski/Qwen_Qwen3.5-4B-GGUF/Qwen_Qwen3.5-4B-Q4_K_M.gguf";
+export const AUTO_SMALL = "bartowski/Qwen_Qwen3.5-2B-GGUF/Qwen_Qwen3.5-2B-Q4_K_M.gguf";
+/** The model the last answer came from, and when: the one most likely still in the phone's memory. */
+let lastModel = { id: "", at: 0 };
+
+/** The answer being written on the phone, piece by piece, to whoever asked (one question at a time). */
+let chatPiece: ((text: string) => void) | null = null;
+let chatPieceOn = false;
+function listenChatPieces(): void {
+  if (chatPieceOn) return;
+  chatPieceOn = true;
+  GlyphNative.addListener("chatPiece", p => chatPiece?.(p.text)).catch(() => { chatPieceOn = false; });
 }
 
 export function useMobilePlatform(): void {
@@ -121,11 +136,34 @@ export function useMobilePlatform(): void {
       u.onerror = () => resolve();
       synth.speak(u);
     }),
-    deviceChat: native.chat ? async messages => {
+    deviceChat: native.chat ? async (messages, piece, effort) => {
+      listenChatPieces();
+      chatPiece = piece ?? null;
       const system = messages.filter(m => m.role === "system").map(m => m.content).join("\n");
       const prompt = messages.filter(m => m.role !== "system").map(m => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`).join("\n");
       // Android's side takes system + prompt; the iPhone's the whole conversation (and Qwen's tools).
-      return (await GlyphNative.chat({ messages, system, prompt, model: config().ai.chat.model || undefined })).text;
+      // Answers for the lenses are short: 240 tokens at most (each one costs time on the phone).
+      try {
+        // "Automatic": the small model for quick things (much quicker), the larger for the rest; but
+        // the larger already in memory (asked in the last minutes) answers the quick ones too: going
+        // to the other model and back costs more (the phone loads it again) than it saves.
+        const chosen = config().ai.chat.model || undefined;
+        const bigWarm = lastModel.id === AUTO_BIG && Date.now() - lastModel.at < 5 * 60_000;
+        const model = chosen === "auto" ? (effort === "quick" && !bigWarm ? AUTO_SMALL : AUTO_BIG) : chosen;
+        lastModel = { id: model ?? "", at: Date.now() };
+        // Words for the lenses are short; a drawing (show_card: a recipe, a table) needs room for its data.
+        const maxTokens = effort === "quick" ? 200 : 520;
+        try {
+          return (await GlyphNative.chat({ messages, system, prompt, model, maxTokens })).text;
+        } catch (e) {
+          // The small one not downloaded yet: the larger answers.
+          if (chosen !== "auto" || model !== AUTO_SMALL) throw e;
+          lastModel = { id: AUTO_BIG, at: Date.now() };
+          return (await GlyphNative.chat({ messages, system, prompt, model: AUTO_BIG, maxTokens: 520 })).text;
+        }
+      } finally {
+        chatPiece = null;
+      }
     } : undefined,
     deviceTranscribe: native.speech ? async (wav, language, quick) => {
       // "any:it,en": whichever of those it is surest of (Juno: the user's language and English).

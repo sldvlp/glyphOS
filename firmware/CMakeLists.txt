@@ -28,6 +28,7 @@ target_sources(app PRIVATE
   src/board.c
   src/display.c
   src/touch.c
+  src/aw9320x/aw9320x.c
   src/imu.c
   src/headcal.c
   src/recovery.c

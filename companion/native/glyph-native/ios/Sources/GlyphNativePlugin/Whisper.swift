@@ -7,6 +7,7 @@ import CoreML
 import Foundation
 import UIKit
 import WhisperKit
+import os
 
 actor LocalWhisper {
     static let shared = LocalWhisper()
@@ -76,8 +77,71 @@ actor LocalWhisper {
     func prepare() async {
         // Going on with the app in the background too (iOS gives it some time: enough, usually).
         let bg = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "whisper") }
-        do { try await load() } catch { Self.flags.failed = error.localizedDescription }
+        await LocalLLM.shared.release() // not both models in memory at once (iOS closed the app)
+        do { try await load(gpu: await Self.onScreen()) } catch { Self.flags.failed = error.localizedDescription }
         await MainActor.run { UIApplication.shared.endBackgroundTask(bg) }
+        // The Neural Engine made ready behind it (minutes, once): nobody waits for it.
+        Task { await self.readyNeuralEngine() }
+    }
+
+    // ── the Neural Engine ────────────────────────────────────────────────────────
+
+    /// Whisper on the Neural Engine: several times quicker than the CPU, which is all iOS leaves an
+    /// app in the background (the phone locked, in the pocket: how the glasses are used), and none
+    /// of the GPU's memory (the phone's model keeps it). Core ML first compiles the model for it,
+    /// once, which on this size takes minutes: done once in the background (below); until then,
+    /// the GPU on screen and the CPU in the background, as before.
+    private static var aneKey: String { "glyph.whisper.ane.\(variant)" }
+    static var aneReady: Bool { UserDefaults.standard.bool(forKey: aneKey) }
+    /// Tries that did not finish (the app closed while it compiled) or failed: two at most (no loop
+    /// of crashes at each start), until the model changes.
+    private static var aneTriesKey: String { "glyph.whisper.aneTries.\(variant)" }
+    private var aneRunning = false
+
+    /// The compiling for the Neural Engine, once, while the app has nothing else for Whisper to do:
+    /// the models loaded as Whisper loads them (WhisperKit's own load), so Core ML keeps what it made
+    /// for the loads that follow, and let go.
+    private func readyNeuralEngine() async {
+        guard !Self.aneReady, !aneRunning, let f = folder else { return }
+        let tries = UserDefaults.standard.integer(forKey: Self.aneTriesKey)
+        guard tries < 2, os_proc_available_memory() > 1_500_000_000 else { return }
+        UserDefaults.standard.set(tries + 1, forKey: Self.aneTriesKey)
+        aneRunning = true
+        defer { aneRunning = false }
+        let task = Task.detached(priority: .background) { () -> Bool in
+            do {
+                // Loaded for the Neural Engine (that is what makes Core ML compile it), then let go.
+                let config = WhisperKitConfig(modelFolder: f.path, computeOptions: LocalWhisper.compute(.ane), verbose: false, prewarm: false, load: true, download: false)
+                let kit = try await WhisperKit(config)
+                await kit.unloadModels()
+                return true
+            } catch {
+                return false
+            }
+        }
+        if await task.value {
+            UserDefaults.standard.set(true, forKey: Self.aneKey)
+        }
+    }
+
+    enum Unit { case ane, gpu, cpu }
+
+    static func compute(_ unit: Unit) -> ModelComputeOptions {
+        switch unit {
+        case .ane: return ModelComputeOptions(melCompute: .cpuOnly, audioEncoderCompute: .cpuAndNeuralEngine, textDecoderCompute: .cpuAndNeuralEngine)
+        case .gpu: return ModelComputeOptions(melCompute: .cpuAndGPU, audioEncoderCompute: .cpuAndGPU, textDecoderCompute: .cpuAndGPU)
+        case .cpu: return ModelComputeOptions(melCompute: .cpuOnly, audioEncoderCompute: .cpuOnly, textDecoderCompute: .cpuOnly)
+        }
+    }
+
+    /// The model in memory now is the Neural Engine's (for the debug log).
+    nonisolated var usingAne: Bool { Self.flags.ane }
+
+    /// Room for Whisper beside the phone's model (kept loaded, it answers without loading again):
+    /// only on the Neural Engine (not the GPU's memory), with memory to spare for it.
+    nonisolated var roomBeside: Bool {
+        guard Self.aneReady, !Self.flags.aneRefused else { return false }
+        return os_proc_available_memory() > (Self.flags.ane ? 700_000_000 : 1_600_000_000)
     }
 
     /// How long loading took the last time (what the wait is counted down from); 45 s before the first.
@@ -105,34 +169,52 @@ actor LocalWhisper {
     /// model this size run the phone out of memory, iOS closes the app, and it starts over).
     private var loading: Task<WhisperKit, Error>?
 
-    private func load() async throws {
-        if pipe != nil { return }
+    /// On the Neural Engine (once compiled for it), else the GPU (the app on screen) or the CPU (in
+    /// the background, the phone locked: iOS refuses the GPU there, "unable to compute the
+    /// prediction"): the model loaded for the one it needs.
+    private var pipeUnit: Unit = .gpu
+
+    private func load(gpu: Bool = true) async throws {
         if let running = loading {
-            pipe = try await running.value
-            return
+            _ = try? await running.value
         }
+        let unit: Unit = Self.aneReady && !Self.flags.aneRefused ? .ane : (gpu ? .gpu : .cpu)
+        if pipe != nil, pipeUnit == unit { return }
         guard let f = folder else { throw Failure("Whisper is not downloaded") }
-        Self.flags.preparing = true
-        Self.flags.since = Date()
+        if let old = pipe { // the other one: away first (two copies do not fit)
+            await old.unloadModels()
+            pipe = nil
+        }
+        let first = !Self.flags.ready
+        if first {
+            Self.flags.preparing = true
+            Self.flags.since = Date()
+        }
         Self.flags.failed = nil
-        // On the GPU: loaded in seconds (the Neural Engine first compiles the model for itself, which
-        // on this size can take many minutes the first time); the iPhone's GPU is fast enough.
+        // The Neural Engine once compiled for it (readyNeuralEngine); the GPU loads in seconds; the
+        // CPU only in the background.
         let task = Task { () throws -> WhisperKit in
-            let compute = ModelComputeOptions(melCompute: .cpuAndGPU, audioEncoderCompute: .cpuAndGPU, textDecoderCompute: .cpuAndGPU)
-            let config = WhisperKitConfig(modelFolder: f.path, computeOptions: compute, verbose: false, prewarm: false, load: true, download: false)
+            let config = WhisperKitConfig(modelFolder: f.path, computeOptions: LocalWhisper.compute(unit), verbose: false, prewarm: false, load: true, download: false)
             return try await WhisperKit(config)
         }
         loading = task
         defer {
             loading = nil
-            Self.flags.preparing = false
+            if first { Self.flags.preparing = false }
         }
         let started = Date()
-        let kit = try await task.value
-        if pipe == nil { pipe = kit }
-        UserDefaults.standard.set(max(3, Int(Date().timeIntervalSince(started).rounded())), forKey: "glyph.whisper.loadSeconds")
+        pipe = try await task.value
+        pipeUnit = unit
+        Self.flags.ane = unit == .ane
+        if unit != .cpu && first {
+            UserDefaults.standard.set(max(3, Int(Date().timeIntervalSince(started).rounded())), forKey: "glyph.whisper.loadSeconds")
+        }
         Self.flags.ready = true
         Self.flags.failed = nil
+    }
+
+    private static func onScreen() async -> Bool {
+        await MainActor.run { UIApplication.shared.applicationState != .background }
     }
 
     /// 16 kHz mono samples → the words and the language they are in. `language`: "it", "en"…, or
@@ -143,19 +225,37 @@ actor LocalWhisper {
         while busy { try await Task.sleep(nanoseconds: 30_000_000) }
         busy = true
         defer { busy = false }
-        try await load()
+        let bg = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "whisper") }
+        defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(bg) } }
+        try await load(gpu: await Self.onScreen())
         guard let pipe else { throw Failure("Whisper did not load") }
         let options = DecodingOptions(
             task: .transcribe,
             language: language,
             temperature: 0,
+            // One pass, never again hotter when unsure (up to 5 more passes: most of the wait on a
+            // hard sentence), and no longer than a sentence needs.
+            temperatureFallbackCount: 0,
+            sampleLength: 160,
             usePrefillPrompt: language != nil,
             detectLanguage: language == nil,
             skipSpecialTokens: true,
             withoutTimestamps: true,
             chunkingStrategy: samples.count > 16000 * 30 ? .vad : ChunkingStrategy.none
         )
-        let results = try await pipe.transcribe(audioArray: samples, decodeOptions: options)
+        let results: [TranscriptionResult]
+        do {
+            results = try await pipe.transcribe(audioArray: samples, decodeOptions: options)
+        } catch {
+            // The Neural Engine refused (never seen; then not again while the app runs), or sent to
+            // the background while on the GPU: again, on the CPU.
+            let screen = await Self.onScreen()
+            let wasAne = pipeUnit == .ane
+            if wasAne { Self.flags.aneRefused = true } else if pipeUnit != .gpu || screen { throw error }
+            try await load(gpu: wasAne && screen)
+            guard let cpu = self.pipe else { throw error }
+            results = try await cpu.transcribe(audioArray: samples, decodeOptions: options)
+        }
         let text = results.map { $0.text }.joined(separator: " ")
             .replacingOccurrences(of: #"\[[^\]]*\]|\([^)]*\)"#, with: "", options: .regularExpression) // [Music], (silence)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -192,6 +292,11 @@ actor LocalWhisper {
         private let lock = NSLock()
         private var on = false
         private var _ready = false, _preparing = false, _failed: String?, _since: Date?
+        private var _ane = false, _aneRefused = false
+        /// The model in memory is the Neural Engine's.
+        var ane: Bool { get { lock.lock(); defer { lock.unlock() }; return _ane } set { lock.lock(); _ane = newValue; lock.unlock() } }
+        /// The Neural Engine failed once while the app runs: the GPU or the CPU until it starts again.
+        var aneRefused: Bool { get { lock.lock(); defer { lock.unlock() }; return _aneRefused } set { lock.lock(); _aneRefused = newValue; lock.unlock() } }
         var since: Date? { get { lock.lock(); defer { lock.unlock() }; return _since } set { lock.lock(); _since = newValue; lock.unlock() } }
         var ready: Bool { get { lock.lock(); defer { lock.unlock() }; return _ready } set { lock.lock(); _ready = newValue; lock.unlock() } }
         var preparing: Bool { get { lock.lock(); defer { lock.unlock() }; return _preparing } set { lock.lock(); _preparing = newValue; lock.unlock() } }

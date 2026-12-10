@@ -92,6 +92,9 @@ static uint32_t sys_now(void)
 static int host_fd = -1; /* the host (tools/../runtime), connected on port 8342 */
 static int sys_battery(void) { return 87; }
 static bool sys_phone(void) { return host_fd >= 0; }
+/* The glyphOS app answers: a host connected, or the checks saying so (sim_app). */
+static int sim_app = -1; /* -1: as the host; 0/1: the checks decide */
+static bool sys_app(void) { return sim_app < 0 ? host_fd >= 0 : sim_app == 1; }
 static bool sys_right_master(void) { return true; }
 static bool sys_right_slave(void) { return false; }
 /*
@@ -143,8 +146,8 @@ static void stats_master(struct glyphos_stats *st)
 static void stats_slave(struct glyphos_stats *st) { *st = shown_stats; }
 
 static const struct glyphos_sys sys[2] = {
-	{sys_now, sys_battery, sys_phone, sys_right_master, &glyphos_font_text, &glyphos_font_digits, stats_master},
-	{sys_now, sys_battery, sys_phone, sys_right_slave, &glyphos_font_text, &glyphos_font_digits, stats_slave},
+	{sys_now, sys_battery, sys_phone, sys_right_master, &glyphos_font_text, &glyphos_font_digits, stats_master, NULL, sys_app},
+	{sys_now, sys_battery, sys_phone, sys_right_slave, &glyphos_font_text, &glyphos_font_digits, stats_slave, NULL, sys_app},
 };
 
 /* Messages from the system to the host: a 16-bit length, then the message. */
@@ -583,6 +586,31 @@ static void press(int ms)
 	}
 }
 
+/* SHOT=dir: the master lens's screen as a picture (PGM), to look at a page. */
+static void shot(const char *name)
+{
+	const char *dir = getenv("SHOT");
+	if (!dir) {
+		return;
+	}
+	for (int k = 0; k < 40; k++) {
+		frame(&lenses[MASTER], now_ms());
+		usleep(GX_FRAME_MS * 1000);
+	}
+	char path[256];
+	snprintf(path, sizeof path, "%s/%s.pgm", dir, name);
+	FILE *f = fopen(path, "wb");
+	if (!f) {
+		return;
+	}
+	fprintf(f, "P5 %d %d 15\n", W, H);
+	for (int i = 0; i < W * H; i++) {
+		uint8_t b = lenses[MASTER].fb[i / 2];
+		fputc(i % 2 ? b >> 4 : b & 15, f);
+	}
+	fclose(f);
+}
+
 static int check_home(void)
 {
 	boot_ms = now_ms();
@@ -595,25 +623,22 @@ static int check_home(void)
 		usleep(GX_FRAME_MS * 1000);
 	}
 	head(true);
+	sim_app = 1;
 	struct gsys *g = &lenses[MASTER].sys, *l = &lenses[SLAVE].sys;
 	int bad = 0;
 #define EXPECT(what, cond) do { bool ok_ = (cond); printf("%s %s\n", ok_ ? "ok  " : "FAIL", what); bad += !ok_; } while (0)
 	static const uint8_t tabs[] = {0x02, 2, 5, 'N','o','t','e','s', 5, 'T','i','m','e','r'};
 	gsys_host_message(g, tabs, sizeof tabs, now_ms());
 	gsys_host_message(l, tabs, sizeof tabs, now_ms());
-	/* Two pages, the Dashboard and Status: tap the next, double tap back (round). */
+	/*
+	 * The pages: the Dashboard, Status, then a page for each app (Notes, Timer). Either bar: a tap
+	 * the next, a double tap the one before (round); the left bar held opens what the page is for.
+	 * In an app: taps and double taps are its own; the left bar held leaves it, back to its page.
+	 */
 	act(GESTURE_TAP, SLAVE);
 	EXPECT("left tap: Status", g->v.tab == 0 && g->v.page == 1);
+	shot("status");
 	EXPECT("the left lens too", l->v.tab == 0 && l->v.page == 1);
-	act(GESTURE_TAP, SLAVE);
-	EXPECT("left tap again: the Dashboard (no app pages)", g->v.tab == 0 && g->v.page == 0);
-	act(GESTURE_DOUBLE_TAP, SLAVE);
-	EXPECT("double tap: the one before (Status)", g->v.page == 1);
-	act(GESTURE_DOUBLE_TAP, MASTER);
-	EXPECT("right double tap on Status: brightness opens", g->v.switcher == 3);
-	act(GESTURE_LONG_PRESS, MASTER); /* closes it */
-	act(GESTURE_RELEASE, MASTER);
-	EXPECT("closed: Status again", g->v.switcher == 0 && g->v.page == 1);
 	act(GESTURE_TAP, MASTER);
 	EXPECT("Status, right tap: the next quick setting (head-up)", g->v.page == 1 && g->v.highlight == 1);
 	act(GESTURE_TAP, MASTER);
@@ -623,10 +648,52 @@ static int check_home(void)
 	act(GESTURE_RELEASE, SLAVE);
 	EXPECT("Status, left held: the quick setting chosen opens (brightness)", g->v.switcher == 3);
 	EXPECT("on the left lens too", l->v.switcher == 3);
-	act(GESTURE_LONG_PRESS, MASTER);
+	act(GESTURE_LONG_PRESS, MASTER); /* closes it */
 	act(GESTURE_RELEASE, MASTER);
+	EXPECT("closed: Status again", g->v.switcher == 0 && g->v.page == 1);
 	act(GESTURE_TAP, SLAVE);
-	EXPECT("the Dashboard", g->v.tab == 0 && g->v.page == 0);
+	EXPECT("tap: the first app's page (Notes)", g->v.tab == 0 && g->v.page == 2);
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("tap: the next app's page (Timer)", g->v.tab == 0 && g->v.page == 3);
+	act(GESTURE_DOUBLE_TAP, MASTER);
+	EXPECT("double tap: the page before (Notes)", g->v.tab == 0 && g->v.page == 2);
+	act(GESTURE_TAP, MASTER);
+	act(GESTURE_LONG_PRESS, SLAVE);
+	act(GESTURE_RELEASE, SLAVE);
+	EXPECT("left held on an app's page: the app (Timer)", g->v.tab == 2);
+	act(GESTURE_TAP, MASTER);
+	act(GESTURE_DOUBLE_TAP, SLAVE);
+	EXPECT("taps and double taps in the app: the app's (still the app)", g->v.tab == 2);
+	act(GESTURE_LONG_PRESS, SLAVE);
+	act(GESTURE_RELEASE, SLAVE);
+	EXPECT("left held in the app: back to its page", g->v.tab == 0 && g->v.page == 3);
+	EXPECT("the left lens too", l->v.tab == 0 && l->v.page == 3);
+	act(GESTURE_TAP, MASTER);
+	EXPECT("tap on the last page: round to the Dashboard", g->v.tab == 0 && g->v.page == 0);
+	/* The app away (closed, the phone locked away): no apps among the pages, the Dashboard. */
+	act(GESTURE_TAP, SLAVE);
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("on Notes' page", g->v.page == 2);
+	shot("apps-notes");
+	act(GESTURE_TAP, SLAVE);
+	shot("apps-timer");
+	act(GESTURE_DOUBLE_TAP, SLAVE);
+	sim_app = 0;
+	for (int k = 0; k < 5; k++) {
+		frame(&lenses[MASTER], now_ms());
+		frame(&lenses[SLAVE], now_ms());
+		usleep(GX_FRAME_MS * 1000);
+	}
+	EXPECT("the app gone: back to the Dashboard", g->v.tab == 0 && g->v.page == 0);
+	act(GESTURE_TAP, SLAVE);
+	act(GESTURE_TAP, SLAVE);
+	EXPECT("the app gone: the Dashboard, Status, round (no app pages)", g->v.page == 0);
+	sim_app = 1;
+	for (int k = 0; k < 5; k++) {
+		frame(&lenses[MASTER], now_ms());
+		frame(&lenses[SLAVE], now_ms());
+		usleep(GX_FRAME_MS * 1000);
+	}
 	/* The left bar held on the Dashboard: Juno; let go, done. */
 	act(GESTURE_LONG_PRESS, SLAVE);
 	EXPECT("left hold on the Dashboard: Juno listens", g->juno_hold && g->v.tab == 0);
@@ -642,8 +709,6 @@ static int check_home(void)
 	act(GESTURE_LONG_PRESS, MASTER);
 	act(GESTURE_TAP, SLAVE);
 	EXPECT("a tap after a lost let-go: not listening any more", !g->juno_hold && !g->holding);
-	act(GESTURE_DOUBLE_TAP, SLAVE);
-	act(GESTURE_DOUBLE_TAP, SLAVE);
 	/* An app, opened by Juno or the phone (the host's SELECT). */
 	static const uint8_t select[] = {0x04, 2, 0};
 	gsys_host_message(g, select, sizeof select, now_ms());
@@ -652,7 +717,6 @@ static int check_home(void)
 	EXPECT("opened by the host: the app (Timer)", g->v.tab == 2);
 	EXPECT("the left lens too", l->v.tab == 2);
 	act(GESTURE_TAP, SLAVE);
-	act(GESTURE_DOUBLE_TAP, SLAVE);
 	act(GESTURE_TAP, MASTER);
 	EXPECT("taps on either bar in an app: the app's (still the app)", g->v.tab == 2);
 	act(GESTURE_LONG_PRESS, MASTER);
@@ -678,8 +742,8 @@ static int check_home(void)
 	act(GESTURE_LONG_PRESS, SLAVE);
 	act(GESTURE_HOME, SLAVE);
 	act(GESTURE_RELEASE, SLAVE);
-	EXPECT("left held in an app: the Dashboard", g->v.tab == 0 && g->v.page == 0);
-	EXPECT("the left lens too", l->v.tab == 0 && l->v.page == 0);
+	EXPECT("left held in an app: back to its page", g->v.tab == 0 && g->v.page == 3);
+	EXPECT("the left lens too", l->v.tab == 0 && l->v.page == 3);
 	return bad ? 1 : 0;
 }
 

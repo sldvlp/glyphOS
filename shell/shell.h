@@ -38,6 +38,7 @@ struct glyphos_sys {
 	const struct gx_font *digits;/* large digits and ':' */
 	void (*stats)(struct glyphos_stats *out); /* may be NULL */
 	int (*battery_of)(bool right); /* each arm's, 0..100 or -1; NULL: just `battery` */
+	bool (*app)(void);           /* the glyphOS app answers (Juno can work); NULL: as `phone` */
 };
 
 enum shell_event { SHELL_TAP = 1, SHELL_DOUBLE_TAP = 2 };

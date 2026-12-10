@@ -51,8 +51,22 @@ static void sys_stats(struct glyphos_stats *st)
 	st->heap_size = n.have ? (int32_t)n.heap_size_kb * 1024 : -1;
 	st->link_messages = n.messages;
 }
+/* Each arm's battery, as the app knows them (the left's from its own report): both, as on the lenses. */
+static int batteries[2] = {-1, -1};
+static int sys_battery_of(bool right)
+{
+	if (right && n.have && n.battery != 255) {
+		return n.battery;
+	}
+	return batteries[right ? 1 : 0];
+}
+EXPORT("lens_batteries") void lens_batteries(int left, int right)
+{
+	batteries[0] = left;
+	batteries[1] = right;
+}
 static const struct glyphos_sys gsys_sys = {sys_now, sys_battery, sys_phone, sys_right, &glyphos_font_text,
-					    &glyphos_font_digits, sys_stats};
+					    &glyphos_font_digits, sys_stats, sys_battery_of};
 
 static void no_report(void *user, uint8_t tab, uint8_t count)
 {
@@ -101,7 +115,7 @@ EXPORT("lens_view") void lens_view(int len, double now)
 	n.link = p[10];
 	n.heap_free_kb = le16(p + 11);
 	n.heap_size_kb = le16(p + 13);
-	n.frame_us10 = le16(p + 15);
+	n.frame_us10 = (uint16_t)(p[15] * 50); /* ms, one byte (byte 16: the update) */
 	n.uptime_s = le32(p + 18);
 	n.messages = le16(p + 22);
 	n.frames = le32(p + 24);

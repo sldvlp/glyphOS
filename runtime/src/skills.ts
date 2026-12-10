@@ -13,6 +13,7 @@ import { headlines, KNOWN_FEEDS, newsFeeds, topicFeed, type Feed } from "./news.
 import { amount, money, pct, price, quote, shortName } from "./stocks.ts";
 import { setIntent } from "./intent.ts";
 import { platform } from "./platform.ts";
+import { findCity } from "./places.ts";
 import { webSearch } from "./tools.ts";
 import type { Visual } from "./visual.ts";
 
@@ -51,6 +52,7 @@ const S = {
   noNews: { it: "Nessuna notizia su {t}.", en: "No news on {t}.", es: "No hay noticias sobre {t}.", fr: "Aucune actualité sur {t}.", de: "Keine Nachrichten zu {t}.", pt: "Sem notícias sobre {t}." },
   dashAdded: { it: "Ho messo {w} nella Home.", en: "{w} is on the Dashboard now.", es: "He puesto {w} en el Dashboard.", fr: "{w} est sur le Dashboard.", de: "{w} ist jetzt auf dem Dashboard.", pt: "Pus {w} no Dashboard." },
   dashThere: { it: "{w} è già nella Home.", en: "{w} is already on the Dashboard.", es: "{w} ya está en el Dashboard.", fr: "{w} est déjà sur le Dashboard.", de: "{w} ist schon auf dem Dashboard.", pt: "{w} já está no Dashboard." },
+  dashReplaced: { it: "Ho messo {w} al posto {o} nella Home.", en: "{w} is on the Dashboard now, in place of {o}.", es: "He puesto {w} en lugar {o} en el Dashboard.", fr: "{w} est sur le Dashboard, à la place {o}.", de: "{w} ist jetzt auf dem Dashboard, statt {o}.", pt: "Pus {w} no lugar {o} no Dashboard." },
   dashRemoved: { it: "Ho tolto {w} dalla Home.", en: "Took {w} off the Dashboard.", es: "He quitado {w} del Dashboard.", fr: "{w} retiré du Dashboard.", de: "{w} vom Dashboard genommen.", pt: "Tirei {w} do Dashboard." },
   dashNotThere: { it: "{w} non è nella Home.", en: "{w} isn't on the Dashboard.", es: "{w} no está en el Dashboard.", fr: "{w} n'est pas sur le Dashboard.", de: "{w} ist nicht auf dem Dashboard.", pt: "{w} não está no Dashboard." },
   strip: { it: "In basso ora scorre: {w}.", en: "The bottom strip now shows: {w}.", es: "Abajo ahora pasa: {w}.", fr: "En bas défile maintenant : {w}.", de: "Unten läuft jetzt: {w}.", pt: "Em baixo passa agora: {w}." },
@@ -80,6 +82,15 @@ const WIDGETS: Record<string, Partial<Record<Lang, string>>> = {
   clock: { it: "l'orologio", en: "the clock", es: "el reloj", fr: "l'horloge", de: "die Uhr", pt: "o relógio" },
 };
 const widgetName = (k: string, l: Lang) => WIDGETS[k]?.[l] ?? k;
+/** "of" + the name, as the language joins them: "delle notifiche", "del tiempo", "de la météo", "do tempo". */
+function ofThe(name: string, l: Lang): string {
+  const join: Partial<Record<Lang, [RegExp, string][]>> = {
+    it: [[/^il /, "del "], [/^lo /, "dello "], [/^la /, "della "], [/^l'/, "dell'"], [/^i /, "dei "], [/^gli /, "degli "], [/^le /, "delle "]],
+    es: [[/^el /, "del "]], fr: [[/^le /, "du "], [/^les /, "des "]], pt: [[/^o /, "do "], [/^a /, "da "], [/^os /, "dos "], [/^as /, "das "]],
+  };
+  for (const [re, to] of join[l] ?? []) if (re.test(name)) return name.replace(re, to);
+  return l === "en" || l === "de" ? name : `${l === "it" ? "di" : "de"} ${name}`;
+}
 const WIDGET_WORDS: [RegExp, string][] = [
   [/\b(meteo|tempo|weather|tiempo|météo|wetter|clima)\b/, "weather"],
   [/\b(grafico|chart|gráfico|graphique|diagramm)\b/, "chart"],
@@ -234,6 +245,24 @@ export async function dashAdd(kind: string, l: Lang, chartOf?: string): Promise<
   return { answer: [say("dashAdded", l, { w: widgetName(kind, l) }), chartNote].filter(Boolean).join(" ") };
 }
 
+/** One widget in the place of another (its place, its size): "the chart of Apple instead of the notifications". */
+export async function dashReplace(kind: string, old: string, l: Lang, chartOf?: string): Promise<SkillDone> {
+  const ps = places();
+  const k = ps.findIndex(p => p.kind === old);
+  if (k < 0) return dashAdd(kind, l, chartOf);
+  let chartNote = "";
+  if (kind === "chart" && chartOf) {
+    const f = await findSymbol(chartOf);
+    if (!f || !sameName(chartOf, f)) return { answer: say("noSymbol", l, { n: chartOf }) };
+    await saveDash({ chart: f.symbol });
+    chartNote = say("chartSet", l, { s: f.name });
+  }
+  const rest = ps.filter((p, i) => i !== k && p.kind !== kind); // not twice
+  rest.push({ ...ps[k], kind });
+  await saveDash({ places: rest });
+  return { answer: [say("dashReplaced", l, { w: widgetName(kind, l), o: ofThe(widgetName(old, l), l) }), chartNote].filter(Boolean).join(" ") };
+}
+
 export async function dashRemove(kind: string, l: Lang): Promise<SkillDone> {
   const ps = places();
   if (!ps.some(p => p.kind === kind)) return { answer: say("dashNotThere", l, { w: widgetName(kind, l) }) };
@@ -249,8 +278,7 @@ export async function dashStrip(kinds: string[], l: Lang): Promise<SkillDone> {
 // ── the weather's city ───────────────────────────────────────────────────────
 
 export async function setCity(name: string, l: Lang): Promise<SkillDone> {
-  const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=${l}`);
-  const p = r.ok ? ((await r.json()).results ?? [])[0] : null;
+  const p = await findCity(name, l);
   if (!p) return { answer: say("noCity", l, { p: name }) };
   await updateConfig({ weather: { place: p.name, latitude: p.latitude, longitude: p.longitude } });
   return { answer: say("city", l, { p: p.name }) };
@@ -323,6 +351,22 @@ export async function searchWeb(query: string, l: Lang): Promise<SkillDone> {
  */
 export async function skill(q: string, cased: string, l: Lang): Promise<SkillDone | null> {
   const lower = cased.trim();
+  // The Dashboard, one in place of another: "metti la borsa di Apple al posto delle notifiche".
+  const instead = /^(.+?)\s+(?:al posto (?:di|del|dello|della|delle|dei|degli)|invece (?:di|del|della|delle|dei)|instead of|in place of|en lugar de(?:l| la| los| las)?|à la place (?:de|du|des)|anstelle (?:von|der|des)|statt (?:der|des|dem)?|em vez de|no lugar d[aeo]s?)\s+(.+?)(?:\s+(?:nella|sulla|in|on|en|dans|auf|na|no)\s+(?:dashboard|home|schermata.*|inicio|accueil|startseite|início))?[.?!]*$/i.exec(q.trim());
+  // "metti il ticker di Apple in notifiche", "nel riquadro del meteo": the same, said shorter.
+  const into = instead ? null : /^(.+?)\s+(?:in|nel|nella|sul|sulla|nei|negli|nelle|into|on|en|dans|auf|na|no)\s+(?:(?:posto|riquadro|widget|spazio|box|slot|place) (?:delle|dello|della|degli|dei|del|di|of the|of) )?(notifiche|notifications?|meteo|weather|calendario|agenda|calendar|notizie|news|orologio|clock)[.?!]*$/i.exec(q.trim());
+  const swap = instead ?? into;
+  const asked = swap?.[1].trim().replace(/^(?:(?:mi|me|puoi|potresti|per favore|please|can you|could you)\s+)+/i, "");
+  if (swap && asked && ADD.test(asked) && !STRIP.test(swap[1])) {
+    const instead = swap;
+    const head = asked.replace(ADD, "").trim();
+    const old = WIDGET_WORDS.find(([re]) => re.test(instead[2]))?.[1];
+    // "la borsa di Apple", "il grafico di Nvidia", "le azioni Apple": the chart, on that company.
+    // The last such word ("la borsa, il ticker di Apple": Apple).
+    const of = /^.*\b(?:grafico|chart|gráfico|graphique|diagramm|borsa|azioni|titolo|ticker|stock|stocks|shares|bolsa|acciones|bourse|action|aktie|ações)\s+(?:di |de |del |della |dell'|of |von |do |da )?([^,]+)$/i.exec(head)?.[1];
+    const kind = of ? "chart" : WIDGET_WORDS.find(([re]) => re.test(head))?.[1];
+    if (kind && old) return dashReplace(kind, old, l, of ? trimArt(of) : undefined);
+  }
   // Stocks: "aggiungi Apple alla borsa", "togli Tesla dai titoli".
   if (STOCKS.test(q) && !DASH.test(q) && !STRIP.test(q)) {
     if (ADD.test(q)) {
@@ -391,18 +435,63 @@ export async function skill(q: string, cased: string, l: Lang): Promise<SkillDon
 }
 
 /**
- * For a model: only what reads (a company, the news on a topic). What changes something (the
- * watchlist, the feeds, the Dashboard, a mail) is done only when the user says it in words (`skill`
- * above), never on a model's initiative.
+ * For the model: Juno's own skills, as tools it calls when it has understood what the user wants
+ * (it reasons on the whole sentence; no words picked out). What changes something is done when the
+ * user asked for it; a mail is only drafted, and opened in Mail after the user's yes.
  */
 export function skillTools(l: Lang): Tool[] {
   const run = (f: () => Promise<SkillDone | null>) => async () => (await f())?.answer ?? "Nothing found.";
+  const kinds = Object.keys(WIDGETS);
   return [
     { name: "company_info", description: "A listed company's share price today, its ranges, and who it is. Only for companies on the stock market.", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
       run: a => run(() => companyFacts(String(a.name), l, true))() },
     { name: "news_about", description: "The latest headlines about a topic.", parameters: { type: "object", properties: { topic: { type: "string" } }, required: ["topic"] },
       run: a => run(() => newsOn(String(a.topic), l))() },
+    { name: "dashboard_widget",
+      description: "Change the glasses' Dashboard (its boxes; the layout is in your context). add: a widget in a free box; " +
+        "remove: take it off; replace: `widget` in the place of `instead_of` (same box, same size: use it whenever the user " +
+        "wants one off and another on, \"togli X e metti Y\", in ONE call). For a stock chart, " +
+        "widget \"chart\" and `company`. Check the layout first: say so if what is asked is already there or not there.",
+      parameters: { type: "object", properties: {
+        action: { type: "string", enum: ["add", "remove", "replace"] },
+        widget: { type: "string", enum: kinds },
+        instead_of: { type: "string", enum: kinds },
+        company: { type: "string", description: "for the chart: the company" },
+      }, required: ["action", "widget"] },
+      run: a => run(() => a.action === "remove" ? dashRemove(String(a.widget), l)
+        : a.action === "replace" && a.instead_of ? dashReplace(String(a.widget), String(a.instead_of), l, a.company ? String(a.company) : undefined)
+        : dashAdd(String(a.widget), l, a.company ? String(a.company) : undefined))() },
+    { name: "dashboard_strip", description: "What scrolls along the bottom of the Dashboard (all of it, in order).",
+      parameters: { type: "object", properties: { widgets: { type: "array", items: { type: "string", enum: ["stocks", "news", "weather", "calendar", "notifications"] } } }, required: ["widgets"] },
+      run: a => run(() => dashStrip((a.widgets ?? []).map(String), l))() },
+    { name: "stock_watchlist", description: "Follow a company in the Stocks app (add) or stop following it (remove).",
+      parameters: { type: "object", properties: { action: { type: "string", enum: ["add", "remove"] }, company: { type: "string" } }, required: ["action", "company"] },
+      run: a => run(() => a.action === "remove" ? removeStock(String(a.company), l) : addStock(String(a.company), l))() },
+    { name: "news_feed", description: "Add a news source (a paper's name, a feed's address, or a topic) to the News app, or remove one.",
+      parameters: { type: "object", properties: { action: { type: "string", enum: ["add", "remove"] }, source: { type: "string" } }, required: ["action", "source"] },
+      run: a => run(() => a.action === "remove" ? removeFeed(String(a.source), l) : addFeed(String(a.source), l))() },
+    { name: "set_weather_city", description: "The town the Weather app and the Dashboard show from now on (not for one question: get_weather takes a place).",
+      parameters: { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
+      run: a => run(() => setCity(String(a.city), l))() },
+    { name: "draft_mail", description: "Draft a mail for the user to someone. It is NOT sent: the user is asked, and it opens in Mail on the phone after a yes.",
+      parameters: { type: "object", properties: { to: { type: "string", description: "a name or an address" }, text: { type: "string", description: "what the mail says, as the user put it" } }, required: ["to", "text"] },
+      run: async a => {
+        const r = await draftMail(String(a.to), String(a.text), l);
+        return r.answer;
+      } },
   ];
+}
+
+/** For the model's context: the Dashboard, the watchlist, the feeds, the weather's town, as they are. */
+export function settingsText(): string {
+  const d = config().dashboard;
+  const boxes = (d?.places ?? []).map(p => `${p.kind}${p.kind === "chart" && d?.chart ? ` (${d.chart})` : ""} at column ${p.x + 1}-${p.x + p.w}, row ${p.y + 1}${p.h > 1 ? `-${p.y + p.h}` : ""}`);
+  return [
+    `The Dashboard's boxes: ${boxes.join("; ") || "none"}. Its bottom strip: ${(d?.stripItems ?? []).join(", ") || d?.strip || "none"}. Widgets there can be: ${Object.keys(WIDGETS).join(", ")}.`,
+    `Stocks the user follows: ${config().stocks.join(", ") || "none"}.`,
+    `News sources: ${newsFeeds().map(f => f.source).join(", ") || "none"}.`,
+    `The weather's town (Weather app, Dashboard): ${config().weather.place}.`,
+  ].join("\n");
 }
 
 export { findSymbols, amount };

@@ -30,10 +30,15 @@
 <main id="home">
   <header class="top">
     <div class="brand"><div class="wm-row"><div class="wm">glyphOS</div><svg class="logo" viewBox="0 0 48 24"><circle cx="13" cy="13" r="8.5"/><circle cx="35" cy="13" r="8.5"/><path d="M21 11.5q3-3 6 0"/><path d="M4.5 12 L1 10.5M43.5 12 L47 10.5"/><path class="hud" d="M9 13h6M31 13h6"/></svg></div><div class="versions" id="versions"></div></div>
+    <div class="top-buttons">
+    <button id="copy-debug" class="icon" aria-label="Copy the debug log"><svg viewBox="0 0 24 24"><path d="M9 9V7a3 3 0 0 1 6 0v2"/><rect x="7" y="9" width="10" height="11" rx="5"/><path d="M12 13v4M7 13H3.5M17 13h3.5M7.5 17.5 5 20M16.5 17.5 19 20M7.5 10.5 5 8M16.5 10.5 19 8"/></svg></button>
     <button id="open-settings" class="icon" aria-label="Settings">
 <svg viewBox="0 0 24 24" class="gear"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/><path d="M4 12h5M13 12h7"/><circle cx="11" cy="12" r="2.2"/></svg>
     </button>
+    </div>
   </header>
+
+  <div class="update-needed" id="update-needed" hidden></div>
 
   <section class="glasses card" id="glasses-card">
     <div class="lens-view"><canvas id="mirror" width="640" height="200"></canvas><span id="mirror-note">What the lenses show</span></div>
@@ -41,6 +46,11 @@
       <div class="status" id="status-line">Glasses not connected</div>
       <div class="batteries" id="arms"></div>
     </div>
+    <div class="bars needs-bars">
+      <button class="bar" data-side="1" aria-label="Left touch bar"><span>L</span></button>
+      <button class="bar" data-side="0" aria-label="Right touch bar"><span>R</span></button>
+    </div>
+    <p class="dim bars-hint">The touch bars, from here: tap, double tap, hold. As on the glasses.</p>
     <button id="connect" class="primary wide">Connect</button>
     <div class="screen-row">
       <span>Screen</span>
@@ -315,10 +325,11 @@
         </select></label>
         <div class="for-device">
           <label>Model<select id="device-model">
+            <option value="auto">Automatic: Qwen 3.5 2B for quick things, 4B for the rest (4.4 GB)</option>
+            <option value="bartowski/Qwen_Qwen3.5-4B-GGUF/Qwen_Qwen3.5-4B-Q4_K_M.gguf">Qwen 3.5 4B: the smartest that fits, made for tools (3 GB)</option>
+            <option value="bartowski/Qwen_Qwen3.5-2B-GGUF/Qwen_Qwen3.5-2B-Q4_K_M.gguf">Qwen 3.5 2B: quick, made for tools (1.4 GB)</option>
             <option value="bartowski/google_gemma-3-4b-it-GGUF/google_gemma-3-4b-it-Q4_K_M.gguf">Gemma 3 4B: Italian, many languages (2.5 GB)</option>
-            <option value="qwen2.5-3b">Qwen 2.5 3B: good with tools (2.1 GB)</option>
-            <option value="llama3.2-3b">Llama 3.2 3B (2.0 GB)</option>
-            <option value="qwen2.5-1.5b">Qwen 2.5 1.5B: fastest, English (1.1 GB)</option>
+            <option value="bartowski/google_gemma-3-1b-it-GGUF/google_gemma-3-1b-it-Q4_K_M.gguf">Gemma 3 1B: very quick, simpler answers (0.8 GB)</option>
             <option value="custom">Another, by name…</option>
           </select></label>
           <label class="custom-model">Hugging Face model<input id="model-name" placeholder="bartowski/Phi-4-mini-instruct-GGUF" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
@@ -355,6 +366,8 @@
           <option value="nl">Dutch</option><option value="ja">Japanese</option><option value="zh">Chinese</option>
           <option value="ko">Korean</option><option value="ru">Russian</option><option value="ar">Arabic</option>
         </select></label>
+        <label>Claude, for the hardest requests (optional)<input id="expert-key" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
+        <p class="dim">With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.</p>
         <div class="row"><button id="ai-save" class="primary">Save</button><span id="ai-saved" class="dim"></span></div>
         <p class="dim">Keys stay on this phone.</p>
       </div>
@@ -371,13 +384,8 @@
     <div class="card">
       <div class="kv" id="about"></div>
       <div class="row"><button id="refresh" class="needs-glasses ghost">Refresh</button></div>
-      <div class="row"><button id="log-R" class="needs-glasses ghost">Right arm's log</button><button id="log-L" class="needs-glasses ghost">Left arm's log</button></div>
-      <pre id="arm-log" hidden></pre>
-      <div class="row"><button id="arm-log-copy" class="ghost" hidden>Copy</button></div>
     </div>
 
-    <h2 class="label">Log</h2>
-    <div class="card"><pre id="log"></pre><div class="row"><button id="log-copy" class="ghost">Copy</button></div></div>
   </div>
 </div>
 

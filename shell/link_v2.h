@@ -33,7 +33,7 @@
  * Host -> glasses, for looking into real glasses (scripts/glasses.sh); each arm answers
  *   0x10 DIAG                                         -> 0x90
  *   0x11 WAKE        [1 on, 0 off]                    the screen, as if the head went up / down
- *   0x12 GESTURE     [1 tap, 2 double tap, 3 long press] as if on the touch bar
+ *   0x12 GESTURE     [1 tap, 2 double tap, 3 long press, 4 let go] [0 right, 1 left bar] as if on it
  *   0x13 LOG         [u32 LE: from byte]              -> 0x91, a piece of the log
  *   0x14 DISPLAY     bring the panel up again         -> 0x90
  *   0x30 OFF         ['O' 'F' 'F']                    everything off (PMIC ship mode) until the

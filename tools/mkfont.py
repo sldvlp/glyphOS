@@ -25,8 +25,8 @@ FONTS = [
     ("small", "Inter-SemiBold.otf", 13, 16, 13, LATIN, 3, 2),
     # The clock on Home: InterDisplay Light, big.
     ("clock", "InterDisplay-Light.otf", 100, 76, 74, list("0123456789:"), 4, 2),
-    # Reading: Juno's words, smaller than "text" (four lines where three were, more on each).
-    ("read", "Inter-Regular.otf", 17, 21, 16, LATIN, 5, 1),
+    # Reading: Juno's words, smaller than "text" (five lines where three were, more on each).
+    ("read", "Inter-Regular.otf", 15, 19, 14, LATIN, 5, 1),
 ]
 
 

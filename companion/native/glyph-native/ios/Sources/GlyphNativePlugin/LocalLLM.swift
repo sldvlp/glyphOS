@@ -5,6 +5,7 @@
 // allowed with the phone locked, and the glasses' apps go on then.
 import Foundation
 import llama
+import os
 
 enum LocalLLMError: LocalizedError {
     case load(String), decode, tokenize
@@ -48,6 +49,18 @@ actor LocalLLM {
     private var model: OpaquePointer?
     private var loadedId: String?
     private var loadedGpu = false
+    /// The context kept from one answer to the next, and the tokens in it: a question that starts
+    /// as the last one did (Juno's instructions, the tools; the same prompt again after a tool's
+    /// result) has that part read once, not again each time (it was most of the wait).
+    private var ctx: OpaquePointer?
+    private var ctxTokens: [llama_token] = []
+    /// The context's memory of the talk (its KV cache) in 8 bits ("q8"), or 16 where that could not
+    /// be made ("f16"): the file of Juno's instructions is for one of the two.
+    private var kvTag = "q8"
+    /// For a model whose memory cannot be cut back (Qwen 3.5's recurrent layers): the state at the
+    /// end of the last prompt, in memory. The next round of the same question (the tool's result
+    /// after the model's call) goes on from it, instead of reading the whole question again.
+    private var mark: (tokens: [llama_token], state: [UInt8])?
 
     // ── the file ────────────────────────────────────────────────────────────────
 
@@ -134,6 +147,12 @@ actor LocalLLM {
     /// the phone locked). The model is loaded again when that changes.
     private func load(_ m: Model, gpu: Bool) throws -> OpaquePointer {
         if let model = model, loadedId == m.id, loadedGpu == gpu { return model }
+        if let c = ctx {
+            llama_free(c)
+            ctx = nil
+            ctxTokens = []
+        }
+        mark = nil
         if let old = model {
             llama_model_free(old)
             model = nil
@@ -152,6 +171,27 @@ actor LocalLLM {
 
     /// The model's own chat format (its template, as llama.cpp knows it); ChatML if it has none.
     private static func format(_ model: OpaquePointer, _ messages: [(String, String)]) -> String {
+        let thinks = llama_model_chat_template(model, nil).map { String(cString: $0).contains("<think>") } ?? false
+        var turns = messages
+        if thinks {
+            // This question's rounds (its tool calls, after the user's words) written back as the model
+            // wrote them, after its empty thinking, as Qwen's own template does: the prompt then goes
+            // on from the last one token for token, and what was read stays read.
+            let asked = turns.lastIndex { $0.0 == "user" && !$0.1.hasPrefix("<tool_response>") } ?? -1
+            for i in turns.indices where i > asked && turns[i].0 == "assistant" && !turns[i].1.hasPrefix("<think>") {
+                turns[i].1 = "<think>\n\n</think>\n\n" + turns[i].1
+            }
+        }
+        let text = formatTurns(model, turns)
+        // Qwen 3 / 3.5 think aloud first (a <think> block: seconds of words nobody reads): an empty
+        // one in its place, so it answers at once.
+        if thinks, text.hasSuffix("<|im_start|>assistant\n") {
+            return text + "<think>\n\n</think>\n\n"
+        }
+        return text
+    }
+
+    private static func formatTurns(_ model: OpaquePointer, _ messages: [(String, String)]) -> String {
         guard let tmpl = llama_model_chat_template(model, nil) else { return chatML(messages) }
         let roles = messages.map { strdup($0.0) }, contents = messages.map { strdup($0.1) }
         defer { roles.forEach { free($0) }; contents.forEach { free($0) } }
@@ -176,49 +216,227 @@ actor LocalLLM {
         return s + "<|im_start|>assistant\n"
     }
 
-    func generate(model m: Model, messages: [(String, String)], maxTokens: Int, gpu: Bool) throws -> String {
-        let model = try load(m, gpu: gpu)
-        let vocab = llama_model_get_vocab(model)
-        var cparams = llama_context_default_params()
-        cparams.n_ctx = 4096
-        cparams.n_batch = 512
-        let threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount - 1)))
-        cparams.n_threads = threads
-        cparams.n_threads_batch = threads
-        // A context for each answer: nothing left over from the last one.
-        guard let ctx = llama_init_from_model(model, cparams) else { throw LocalLLMError.load("context") }
-        defer { llama_free(ctx) }
+    /// Out of memory: the model and its context freed. Before Whisper runs (its model on the GPU too):
+    /// both at once wired most of the phone's memory, and iOS closed the app (JetsamEvent
+    /// "fc-thrashing", 6.5 GB wired). Loaded again at the next question (from the file, ~1-2 s).
+    func release() {
+        mark = nil
+        if let c = ctx {
+            llama_free(c)
+            ctx = nil
+            ctxTokens = []
+        }
+        if let m = model {
+            llama_model_free(m)
+            model = nil
+            loadedId = nil
+        }
+    }
 
-        let text = LocalLLM.format(model, messages)
+    var isLoaded: Bool { model != nil }
+
+    /// The last model asked for: loaded again ahead of time (preload) once Whisper is done with the GPU.
+    private(set) var lastModel: Model?
+
+    /// In memory before the question comes (the model file read while the app finishes the words).
+    func preload(gpu: Bool) {
+        guard let m = lastModel, model == nil else { return }
+        _ = try? load(m, gpu: gpu)
+    }
+
+    // ── the part read once ───────────────────────────────────────────────────────
+
+    static func tokenize(_ vocab: OpaquePointer?, _ text: String) -> [llama_token]? {
         let utf8 = Array(text.utf8CString)
         let needed = -llama_tokenize(vocab, utf8, Int32(utf8.count - 1), nil, 0, true, true)
-        guard needed > 0 else { throw LocalLLMError.tokenize }
+        guard needed > 0 else { return nil }
         var tokens = [llama_token](repeating: 0, count: Int(needed))
         let n = llama_tokenize(vocab, utf8, Int32(utf8.count - 1), &tokens, needed, true, true)
-        guard n > 0 else { throw LocalLLMError.tokenize }
-        // The last 3500 tokens at most (the system prompt first, then the newest).
-        if tokens.count > 3500 { tokens = Array(tokens.suffix(3500)) }
+        return n > 0 ? Array(tokens[0..<Int(n)]) : nil
+    }
 
-        // The prompt, in batches.
-        var at = 0
-        while at < tokens.count {
-            let count = min(512, tokens.count - at)
-            let rc = tokens.withUnsafeMutableBufferPointer { p -> Int32 in
-                llama_decode(ctx, llama_batch_get_one(p.baseAddress! + at, Int32(count)))
+    /// How many of the prompt's first tokens are the instructions (and tools): the prompt with any
+    /// other question in it starts with them too.
+    static func stableCount(_ model: OpaquePointer, _ vocab: OpaquePointer?, _ messages: [(String, String)], _ tokens: [llama_token]) -> Int {
+        guard let system = messages.first, system.0 == "system",
+              let other = tokenize(vocab, format(model, [system, ("user", "\u{2}")])) else { return 0 }
+        var k = 0
+        while k < other.count, k < tokens.count, other[k] == tokens[k] { k += 1 }
+        return max(0, k - 2) // not the last tokens, where the two differ (a word can join the next)
+    }
+
+    /// One file for each model (Automatic goes from the small to the larger and back), and for each
+    /// way its memory is kept (8 or 16 bits: one cannot be read into the other).
+    static func prefixURL(_ m: Model, _ tag: String) -> URL {
+        let name = m.id.replacingOccurrences(of: "/", with: "_")
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("juno-prefix-\(name)-\(tag).state")
+    }
+
+    static func key(_ m: Model, _ prefix: [llama_token]) -> String {
+        var h: UInt64 = 1469598103934665603
+        for t in prefix { h = (h ^ UInt64(UInt32(bitPattern: t))) &* 1099511628211 }
+        return "\(m.id)|\(prefix.count)|\(h)"
+    }
+
+    static func prefixOnFile(_ m: Model, _ prefix: [llama_token], _ tag: String) -> Bool {
+        UserDefaults.standard.string(forKey: "glyph.junoPrefix.\(m.id).\(tag)") == key(m, prefix)
+            && FileManager.default.fileExists(atPath: prefixURL(m, tag).path)
+    }
+
+    private func savePrefix(_ ctx: OpaquePointer, _ m: Model, _ prefix: [llama_token]) {
+        if LocalLLM.prefixOnFile(m, prefix, kvTag) { return }
+        UserDefaults.standard.removeObject(forKey: "glyph.junoPrefix.\(m.id).\(kvTag)")
+        let ok = prefix.withUnsafeBufferPointer { p in
+            llama_state_seq_save_file(ctx, LocalLLM.prefixURL(m, kvTag).path, 0, p.baseAddress, p.count)
+        }
+        if ok > 0 { UserDefaults.standard.set(LocalLLM.key(m, prefix), forKey: "glyph.junoPrefix.\(m.id).\(kvTag)") }
+    }
+
+    private func loadPrefix(_ ctx: OpaquePointer, _ m: Model, _ prefix: [llama_token]) -> Bool {
+        var got = [llama_token](repeating: 0, count: prefix.count + 8)
+        var n: Int = 0
+        let read = got.withUnsafeMutableBufferPointer { p in
+            llama_state_seq_load_file(ctx, LocalLLM.prefixURL(m, kvTag).path, 0, p.baseAddress, p.count, &n)
+        }
+        if read == 0 || n != prefix.count || Array(got[0..<n]) != prefix {
+            llama_memory_clear(llama_get_memory(ctx), true)
+            UserDefaults.standard.removeObject(forKey: "glyph.junoPrefix.\(m.id).\(kvTag)")
+            return false
+        }
+        return true
+    }
+
+    /// Memory to spare for `bytes` more, with a margin (iOS closes an app that takes too much).
+    static func room(for bytes: Int) -> Bool {
+        os_proc_available_memory() > bytes + 700_000_000
+    }
+
+    /// `piece`: the answer so far, every few tokens (shown on the lenses as it is written).
+    func generate(model m: Model, messages: [(String, String)], maxTokens: Int, gpu: Bool,
+                  piece onPiece: ((String) -> Void)? = nil) throws -> String {
+        lastModel = m
+        let model = try load(m, gpu: gpu)
+        let vocab = llama_model_get_vocab(model)
+        if ctx == nil {
+            var cparams = llama_context_default_params()
+            cparams.n_ctx = 8192 // Juno's instructions, its tools (all of them now) and the talk
+            cparams.n_batch = 512
+            let threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount - 1)))
+            cparams.n_threads = threads
+            cparams.n_threads_batch = threads
+            // Not swa_full (Gemma's window layers in full: ~300 MB more, with Whisper too the app
+            // ran out of memory and closed): for Gemma the start is read again when it cannot be cut.
+            // The talk's memory in 8 bits (flash attention, which that needs): half the memory, half
+            // the file of the instructions to read back, quicker to look through; 16 bits where this
+            // model or the phone cannot.
+            cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO
+            cparams.type_k = GGML_TYPE_Q8_0
+            cparams.type_v = GGML_TYPE_Q8_0
+            if let made = llama_init_from_model(model, cparams) {
+                ctx = made
+                kvTag = "q8"
+            } else {
+                cparams.type_k = GGML_TYPE_F16
+                cparams.type_v = GGML_TYPE_F16
+                guard let made = llama_init_from_model(model, cparams) else { throw LocalLLMError.load("context") }
+                ctx = made
+                kvTag = "f16"
             }
-            if rc != 0 { throw LocalLLMError.decode }
-            at += count
+            ctxTokens = []
+            mark = nil
+            // The instructions' file from before 0.8.3 (one name for both ways): of no use now.
+            let old = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("juno-prefix-\(m.id.replacingOccurrences(of: "/", with: "_")).state")
+            try? FileManager.default.removeItem(at: old)
+        }
+        guard let ctx else { throw LocalLLMError.load("context") }
+
+        guard var tokens = LocalLLM.tokenize(vocab, LocalLLM.format(model, messages)) else { throw LocalLLMError.tokenize }
+        // At most 7600 tokens: the start kept (Juno's instructions and tools, without which it is
+        // lost), then the newest; what is between (the oldest talk) dropped.
+        if tokens.count > 7600 { tokens = Array(tokens.prefix(4600)) + Array(tokens.suffix(3000)) }
+
+        // The part that is the same at every question (the instructions, the tools: the same all
+        // day): read once, kept on file, and loaded from it (a fraction of a second) when the model
+        // has been freed for Whisper, instead of being read again (seconds) at each question.
+        let stable = LocalLLM.stableCount(model, vocab, messages, tokens)
+        var saveAt = -1
+        if stable > 64 {
+            let prefix = Array(tokens[0..<stable])
+            if ctxTokens.isEmpty, LocalLLM.prefixOnFile(m, prefix, kvTag), loadPrefix(ctx, m, prefix) {
+                ctxTokens = prefix
+            } else if !(ctxTokens.count >= stable && Array(ctxTokens[0..<stable]) == prefix) {
+                saveAt = stable // read now: kept on file once it is
+            }
+        }
+
+        // What the context already holds of this prompt (its start, as last time): kept; the rest read.
+        var keep = 0
+        while keep < ctxTokens.count, keep < tokens.count - 1, ctxTokens[keep] == tokens[keep] { keep += 1 }
+        let mem = llama_get_memory(ctx)
+        if !llama_memory_seq_rm(mem, 0, Int32(keep), -1) {
+            // A model whose memory cannot be cut back (Qwen 3.5's recurrent layers): the last
+            // prompt's state when this one goes on from it (a tool's result), else the instructions
+            // from file again (a fraction of a second); never all of it read anew.
+            llama_memory_clear(mem, true)
+            keep = 0
+            if let mk = mark, mk.tokens.count > stable, mk.tokens.count < tokens.count,
+               Array(tokens[0..<mk.tokens.count]) == mk.tokens {
+                let set = mk.state.withUnsafeBufferPointer { p in llama_state_seq_set_data(ctx, p.baseAddress, p.count, 0) }
+                if set > 0 { keep = mk.tokens.count } else { llama_memory_clear(mem, true) }
+            }
+            if keep == 0, stable > 64 {
+                let prefix = Array(tokens[0..<stable])
+                if LocalLLM.prefixOnFile(m, prefix, kvTag), loadPrefix(ctx, m, prefix) { keep = stable }
+            }
+        }
+        if keep > 0, saveAt > 0, keep >= saveAt { saveAt = -1 }
+        if keep == 0, stable > 64 { saveAt = stable }
+        ctxTokens = Array(tokens[0..<keep])
+        var at = keep
+        do {
+            while at < tokens.count {
+                let end = at < saveAt ? saveAt : tokens.count
+                let count = min(512, end - at)
+                let rc = tokens.withUnsafeMutableBufferPointer { p -> Int32 in
+                    llama_decode(ctx, llama_batch_get_one(p.baseAddress! + at, Int32(count)))
+                }
+                if rc != 0 { throw LocalLLMError.decode }
+                ctxTokens.append(contentsOf: tokens[at..<at + count])
+                at += count
+                if at == saveAt { savePrefix(ctx, m, Array(tokens[0..<saveAt])) }
+            }
+        } catch {
+            // Cut short (the app sent to the background, Metal refused): nothing kept, all read again next time.
+            llama_memory_clear(mem, true)
+            ctxTokens = []
+            mark = nil
+            throw error
+        }
+
+        // The state at the end of this prompt, for a model that cannot cut its memory back: the next
+        // round (after a tool) starts from it. Only with memory to spare (~100 MB on the 4B).
+        if llama_model_is_recurrent(model) || llama_model_is_hybrid(model) {
+            mark = nil
+            let size = llama_state_seq_get_size(ctx, 0)
+            if size > 0, LocalLLM.room(for: size) {
+                let state = [UInt8](unsafeUninitializedCapacity: size) { buf, n in
+                    n = llama_state_seq_get_data(ctx, buf.baseAddress, size, 0)
+                }
+                if !state.isEmpty { mark = (tokens, state) }
+            }
         }
 
         let sampler = llama_sampler_chain_init(llama_sampler_chain_default_params())
         defer { llama_sampler_free(sampler) }
-        llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40))
+        llama_sampler_chain_add(sampler, llama_sampler_init_top_k(20))
         llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.9, 1))
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.5))
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(UInt32.random(in: 1...UInt32.max)))
 
         var out = [UInt8]()
         var piece = [CChar](repeating: 0, count: 256)
+        var n = 0
         for _ in 0..<maxTokens {
             var token = llama_sampler_sample(sampler, ctx, -1)
             if llama_vocab_is_eog(vocab, token) { break }
@@ -226,6 +444,9 @@ actor LocalLLM {
             if k > 0 { out.append(contentsOf: piece[0..<Int(k)].map { UInt8(bitPattern: $0) }) }
             let rc = withUnsafeMutablePointer(to: &token) { llama_decode(ctx, llama_batch_get_one($0, 1)) }
             if rc != 0 { break }
+            ctxTokens.append(token)
+            n += 1
+            if let onPiece, n % 3 == 0 { onPiece(String(decoding: out, as: UTF8.self)) }
         }
         return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }

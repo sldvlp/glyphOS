@@ -63,7 +63,7 @@ export function ascii(text: string): string {
   return text
     .replace(/æ/g, "ae").replace(/Æ/g, "AE").replace(/œ/g, "oe").replace(/Œ/g, "OE")
     .replace(/[‘’´‚]/g, "'").replace(/[“”„]/g, '"')
-    .replace(/[–—]/g, "-").replace(/…/g, "...").replace(/[\u00a0\u202f]/g, " ").replace(/\u00ad/g, "")
+    .replace(/[–—]/g, "-").replace(/…/g, "...").replace(/\s?€/g, " EUR").replace(/\s*[→⇒➜]\s*/g, " > ").replace(/\s*[←⇐]\s*/g, " < ").replace(/[\u00a0\u202f]/g, " ").replace(/\u00ad/g, "")
     .normalize("NFC")
     .replace(/[^\n\x20-\x7e\u00a1-\u00ff]/gu, c => c.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, ""));
 }
@@ -193,7 +193,8 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
         hints(...pairs: [string, string][]) {
           // "TAP  NEXT      DOUBLE  BACK": the gesture brighter than what it does.
           // Every app: the left bar held is home (the right one held is Juno).
-          if (!pairs.some(([g]) => g === "hold")) pairs = [...pairs, ["hold", "home"]];
+          // Every app: the left bar held leaves it (the right one held is Juno).
+          if (!pairs.some(([g]) => g === "hold")) pairs = [...pairs, ["hold", "leave"]];
           const parts = pairs.flatMap(([g, what]) => [[g.toUpperCase(), 6, 8], [what.toUpperCase(), 3, 30]] as const);
           const total = parts.reduce((w, [t, , gap]) => w + measure(t, "small") + gap, 0) - 30;
           let x = 320 - Math.round(total / 2);

@@ -10,8 +10,9 @@
  * words); a model for the rest, with the web, the notes, the calendar and the same skills as tools.
  * Typed on the phone (its Juno page), it answers there and on the glasses.
  */
-import { chat, missing, transcribe, translate, whisperLeft, type Tool, type Turn } from "./ai.ts";
-import { concat, level, whenQuiet } from "./audio.ts";
+import { askExpert, chat, effortOf, expert, languageName, missing, transcribe, translate, whisperLeft, type Tool, type Turn } from "./ai.ts";
+import { concat, level, Segmenter, whenQuiet } from "./audio.ts";
+import { loadNotes, saveNotes } from "./notes.ts";
 import { config } from "./config.ts";
 import { assistantLink } from "./intent.ts";
 import { cleanAnswer, command, lang, languageOf, notIn, offTopic, say, systemPrompt, userTurn, type Lang } from "./jarvis.ts";
@@ -19,7 +20,7 @@ import { L2 } from "./link.ts";
 import { tr } from "./lang.ts";
 import { platform } from "./platform.ts";
 import { navigation } from "./nav.ts";
-import { drafted, skillTools } from "./skills.ts";
+import { awaiting, drafted, settingsText, skillTools } from "./skills.ts";
 import { assistantTools, textOf, webSearch } from "./tools.ts";
 
 /** How the web's results are put to the model: answer from them, say so when they do not say. */
@@ -36,12 +37,24 @@ import type { App } from "./api.ts";
 import { appName, isHelp, type Done } from "./jarvis.ts";
 import { facts, recall, remember, tagsFor } from "./memory.ts";
 import { currentFacts, engines, lastAudio } from "./status.ts";
-import { fromText, visualText, type Visual } from "./visual.ts";
+import { fromText, needsCard, visualText, type Visual } from "./visual.ts";
+
+/** "Traduci", "trascrivi" (alone): Juno listens on, translating or writing down all it hears. */
+const TRANSLATE_ON = /^(?:juno[\s,]*)?(?:traduci|traduttore|traduzione|modalit[aà] traduzione|translate|translator|traduce|traductor|traduis|traduction|übersetze|übersetzen|übersetzer|traduz|tradutor)[.!]?$/i;
+const TRANSCRIBE_ON = /^(?:juno[\s,]*)?(?:trascrivi|trascrizione|modalit[aà] trascrizione|transcribe|transcription|transcribir|transcripción|transcris|transcrire|mitschreiben|mitschrift|transcreve|transcrição)[.!]?$/i;
+const MODE_SAID = {
+  translate: { it: "Traduco tutto quello che sento. Tocchi per smettere.", en: "I'll translate everything I hear. Tap to stop.", es: "Traduzco todo lo que oigo. Toque para parar.", fr: "Je traduis tout ce que j'entends. Touchez pour arrêter.", de: "Ich übersetze alles, was ich höre. Tippen zum Beenden.", pt: "Traduzo tudo o que ouço. Toque para parar." },
+  transcribe: { it: "Scrivo tutto quello che sento. Tocchi per smettere: lo salvo in Note.", en: "I'll write down everything I hear. Tap to stop: I'll save it in Notes.", es: "Escribo todo lo que oigo. Toque para parar: lo guardo en Notas.", fr: "J'écris tout ce que j'entends. Touchez pour arrêter : je l'enregistre dans Notes.", de: "Ich schreibe alles mit, was ich höre. Tippen zum Beenden: ich speichere es in Notizen.", pt: "Escrevo tudo o que ouço. Toque para parar: guardo nas Notas." },
+  saved: { it: "Trascrizione salvata in Note: «{t}».", en: "Transcript saved in Notes: \"{t}\".", es: "Transcripción guardada en Notas: «{t}».", fr: "Transcription enregistrée dans Notes : « {t} ».", de: "Mitschrift in Notizen gespeichert: „{t}“.", pt: "Transcrição guardada nas Notas: «{t}»." },
+  nothing: { it: "Non ho sentito niente da scrivere.", en: "I heard nothing to write down.", es: "No oí nada que escribir.", fr: "Je n'ai rien entendu à écrire.", de: "Ich habe nichts gehört, das ich mitschreiben könnte.", pt: "Não ouvi nada para escrever." },
+  stopped: { it: "Traduzione finita.", en: "Translation stopped.", es: "Traducción terminada.", fr: "Traduction terminée.", de: "Übersetzung beendet.", pt: "Tradução terminada." },
+  title: { it: "Trascrizione del {d}", en: "Transcript of {d}", es: "Transcripción del {d}", fr: "Transcription du {d}", de: "Mitschrift vom {d}", pt: "Transcrição de {d}" },
+} satisfies Record<string, Record<Lang, string>>;
 
 /** What Juno does itself, whatever the apps (the apps add theirs: `juno.does`). */
 const OWN: { en: string[] } & Partial<Record<Lang, string[]>> = {
-  it: ["Rispondere a domande, cercando sul web e leggendo le pagine", "Dirle com'è un posto, un locale, un'azienda (prezzo in borsa, chi è)", "Preparare una mail (la apre solo se lei dice di sì)", "Controllare occhiali e app: «funziona tutto?»", "Cambiare la Home: widget, striscia in basso, grafico", "Ricordare tutto: «ricordati che…», «cosa le avevo chiesto su…?», «cosa sai di me?»", "Tenere il tempo: «timer di 5 minuti», «quanto manca?», «ferma il timer» (conta in alto su ogni schermata)", "Aprire qualsiasi app: «apri…»"],
-  en: ["Answer questions, searching the web and reading the pages", "Tell you about a place, a restaurant, a company (its share price, who it is)", "Draft a mail (opened only when you say yes)", "Check the glasses and the app: \"is everything working?\"", "Change the Dashboard: widgets, the bottom strip, the chart", "Remember everything: \"remember that…\", \"what did I ask about…?\", \"what do you know about me?\"", "Keep time: \"a timer for 5 minutes\", \"how long is left?\", \"stop the timer\" (counting at the top of every screen)", "Open any app: \"open…\""],
+  it: ["Rispondere a domande, cercando sul web e leggendo le pagine", "Dirle com'è un posto, un locale, un'azienda (prezzo in borsa, chi è)", "Preparare una mail (la apre solo se lei dice di sì)", "Controllare occhiali e app: «funziona tutto?»", "Cambiare la Home: widget, striscia in basso, grafico", "Ricordare tutto: «ricordati che…», «cosa le avevo chiesto su…?», «cosa sai di me?»", "Tenere il tempo: «timer di 5 minuti», «quanto manca?», «ferma il timer» (conta in alto su ogni schermata)", "Aprire qualsiasi app: «apri…»", "Tradurre quello che dicono intorno a lei: «traduci» (sopra quello che dicono, sotto nella sua lingua)", "Scrivere quello che sente: «trascrivi» (poi lo salva in Note)"],
+  en: ["Answer questions, searching the web and reading the pages", "Tell you about a place, a restaurant, a company (its share price, who it is)", "Draft a mail (opened only when you say yes)", "Check the glasses and the app: \"is everything working?\"", "Change the Dashboard: widgets, the bottom strip, the chart", "Remember everything: \"remember that…\", \"what did I ask about…?\", \"what do you know about me?\"", "Keep time: \"a timer for 5 minutes\", \"how long is left?\", \"stop the timer\" (counting at the top of every screen)", "Open any app: \"open…\"", "Translate what people around you say: \"translate\" (what they say above, in your language below)", "Write down what it hears: \"transcribe\" (then saved in Notes)"],
 };
 const HELP_INTRO: Record<Lang, string> = { it: "Ecco cosa posso fare:", en: "Here's what I can do:", es: "Esto es lo que puedo hacer:", fr: "Voici ce que je peux faire :", de: "Das kann ich:", pt: "Eis o que posso fazer:" };
 const MEMORY = /^(?:cosa|che cosa|che) (?:ti|le) (?:ho|avevo) (?:chiesto|detto)(?: (?:su|di|riguardo|a proposito di) (.+))?|^cerca(?:mi)? nella (?:tua |sua )?memoria (.+)|^(?:what|which) did i ask(?: you)?(?: about (.+))?|^search (?:your )?memory (?:for )?(.+)/i;
@@ -58,17 +71,30 @@ const SOUND = {
  * "Ciao Juno", "mi senti?", "ci sei?": answered here, at once and always right (the model said
  * "Sì, Le sento. Come"). Only when that is all that was said: "ciao, che tempo fa?" goes on.
  */
+/** Juno's name as Whisper hears it in each language. */
+const NAME = /\b(?:juno|giuno|giugno|iuno|yuno|jiuno|djuno|juneau|giunò)\b/gi;
+
+/** How Juno calls the user (Jarvis's "sir"), in each language. */
+export const SIR: Record<Lang, string> = { it: "signore", en: "sir", es: "señor", fr: "monsieur", de: "Sir", pt: "senhor" };
+
 function greeting(question: string, l: Lang): string | null {
-  const q = question.toLowerCase().replace(/[.,!?¿¡]/g, " ").replace(/\bjuno\b/g, " ").replace(/\s+/g, " ").trim();
+  const q = question.toLowerCase().replace(/[.,!?¿¡]/g, " ").replace(NAME, " ").replace(/\s+/g, " ").trim();
   if (!q) return null;
-  const hear = /^(?:(?:ciao|ehi|hey|ei|buongiorno|buonasera|salve|hello|hi|hola|bonjour|salut|hallo|olá|ola|oi) )?(?:mi senti|mi sente|ci sei|ci sente|sei li|sei lì|funzioni|can you hear me|are you there|me oyes|me oye|me escuchas|estás ahí|tu m'entends|vous m'entendez|tu es là|vous êtes là|hörst du mich|hören sie mich|bist du da|sind sie da|ouves-me|ouve-me|estás aí|está aí)(?: bien| bene| gut| bem)?$/;
-  const hello = /^(?:ciao|ehi|hey|ei|buongiorno|buonasera|buonanotte|salve|hello|hi|hola|bonjour|hallo|olá|ola)(?: come (?:va|stai|sta))?$/;
+  // Greeting words, one or more ("ehi ciao", "ciao ciao", "hey hi"), maybe with "come va".
+  const W = "(?:ciao|ehi|eh|ehila|ehilà|hey|ei|oh|ok|okay|buongiorno|buonasera|buonanotte|salve|hello|hi|hola|bonjour|salut|hallo|olá|ola|oi|yo|sup|wassup|whatsapp|what's up|whats up|what up|good morning|good afternoon|good evening|hey there|hi there)";
+  const HOW = "(?:come (?:va|stai|sta|andiamo)|tutto (?:bene|ok|a posto|apposto)|how are you|how's it going|qué tal|cómo estás|ça va|comment ça va|wie geht's|wie geht es (?:dir|ihnen)|tudo bem|como estás)";
+  const hear = new RegExp(`^(?:${W} )*(?:mi senti|mi sente|ci sei|ci sente|sei li|sei lì|funzioni|can you hear me|are you there|me oyes|me oye|me escuchas|estás ahí|tu m'entends|vous m'entendez|tu es là|vous êtes là|hörst du mich|hören sie mich|bist du da|sind sie da|ouves-me|ouve-me|estás aí|está aí)(?: bien| bene| gut| bem)?$`);
+  const hello = new RegExp(`^(?:${W}(?: ${W})*(?: ${HOW})?|${HOW})$`);
   const h = new Date().getHours();
-  if (hear.test(q)) return { it: "Sì, la sento bene. Mi dica pure.", en: "Yes, I can hear you. Go ahead.", es: "Sí, le oigo bien. Dígame.", fr: "Oui, je vous entends bien. Je vous écoute.", de: "Ja, ich höre Sie gut. Bitte.", pt: "Sim, oiço-o bem. Diga." }[l];
+  const sir = SIR[l];
+  if (hear.test(q)) return { it: `Sì, ${sir}, la sento perfettamente. Mi dica.`, en: `Loud and clear, ${sir}. Go ahead.`, es: `Sí, ${sir}, le oigo perfectamente. Dígame.`, fr: `Oui, ${sir}, je vous entends parfaitement. Je vous écoute.`, de: `Laut und deutlich, ${sir}. Bitte sprechen Sie.`, pt: `Sim, ${sir}, oiço-o perfeitamente. Diga.` }[l];
   if (hello.test(q)) {
-    const how = /come (va|stai|sta)$/.test(q);
-    const it = `${h < 13 ? "Buongiorno" : h < 18 ? "Buon pomeriggio" : "Buonasera"}!${how ? " Tutto bene, grazie." : ""} Mi dica pure.`;
-    return { it, en: `Hello!${how ? " All good, thanks." : ""} What can I do?`, es: "¡Hola! Dígame.", fr: "Bonjour ! Je vous écoute.", de: "Hallo! Bitte.", pt: "Olá! Diga." }[l];
+    const how = new RegExp(`${HOW}$`).test(q);
+    const part = h < 13 ? 0 : h < 18 ? 1 : 2;
+    const hi = { it: ["Buongiorno", "Buon pomeriggio", "Buonasera"], en: ["Good morning", "Good afternoon", "Good evening"], es: ["Buenos días", "Buenas tardes", "Buenas noches"], fr: ["Bonjour", "Bonjour", "Bonsoir"], de: ["Guten Morgen", "Guten Tag", "Guten Abend"], pt: ["Bom dia", "Boa tarde", "Boa noite"] }[l][part];
+    const fine = { it: " Tutto in ordine, grazie.", en: " All systems running, thank you.", es: " Todo en orden, gracias.", fr: " Tout est en ordre, merci.", de: " Alles in Ordnung, danke.", pt: " Tudo em ordem, obrigado." }[l];
+    const help = { it: "Come posso aiutarla?", en: "How may I help you?", es: "¿En qué puedo ayudarle?", fr: "Comment puis-je vous aider ?", de: "Wie kann ich Ihnen helfen?", pt: "Em que posso ajudá-lo?" }[l];
+    return `${hi}, ${sir}.${how ? fine : ""} ${help}`;
   }
   return null;
 }
@@ -91,6 +117,8 @@ const MEM_FOUND: Record<Lang, string> = { it: "Ho trovato {n} domande:", en: "I 
 export interface JunoGlasses {
   readonly connected: boolean;
   readonly appNames: string[];
+  /** The tab on show: 0 the glasses' own pages, 1.. the apps (appNames). */
+  readonly currentTab?: number;
   /** The apps themselves: what each adds to Juno. */
   readonly modules?: App[];
   send(msg: Uint8Array): void;
@@ -102,10 +130,13 @@ export interface JunoGlasses {
 }
 
 
-type State = "idle" | "listening" | "sending" | "thinking" | "answer" | "error";
-const STATE_CODE: Record<State, number> = { idle: 0, listening: 1, sending: 1, thinking: 2, answer: 3, error: 4 };
+type State = "idle" | "listening" | "sending" | "thinking" | "answer" | "error" | "info" | "warning" | "translating" | "transcribing";
+/** What it says of itself, three levels: something it is doing (info), something to do (warning), something wrong (error). */
+export type Level = "info" | "warning" | "error";
+const SAID = new Set<State>(["answer", "error", "info", "warning"]);
+const STATE_CODE: Record<State, number> = { idle: 0, listening: 1, sending: 1, thinking: 2, answer: 3, error: 4, info: 5, warning: 6, translating: 7, transcribing: 8 };
 // Its words in the smaller reading font: four lines a page, about thirty letters more on each.
-const WIDTH = 560, LINES = 4, FONT = "read" as const;
+const WIDTH = 560, LINES = 5, FONT = "read" as const;
 /** A message as the panel's pages: all of it, four lines a page (never cut). */
 const paged = (text: string): string[][] => {
   const lines = wrap(text, WIDTH, FONT), out: string[][] = [];
@@ -135,6 +166,53 @@ function toolsFor(question: string, all: Tool[]): Tool[] {
 const PLACE = /\b(ristorante|locale|posto|bar|pizzeria|trattoria|osteria|sushi|negozio|pub|caffè|caffe|hotel|museo|mangiar\w*|cucin\w*|menu|menù|orari|aperto|chiude|apre|indirizzo|dove si trova|restaurant|place|shop|store|menu|opening hours|open now|where is|food|eat)\b/i;
 /** The words around a place's name, dropped to find it on the maps. */
 const STOP = /\b(che|cosa|cos'?|fanno|fa|da|di|del|della|dello|dei|al|alla|allo|ai|in|a|mangiare|mangia|si|mangiano|cucinano|cucina|servono|serve|quali|qual|sono|gli|le|la|il|lo|i|un|una|uno|orari|orario|apre|chiude|aperto|è|e|com'?|come|mi|dici|dimmi|sai|sa|questo|questa|quel|quello|posto|locale|ristorante|chiamato|chiamata|chiama|ce|c'?|what|do|does|they|serve|eat|food|at|the|in|is|of|place|called|restaurant|menu|menù|hours|open)\b/gi;
+
+/** A request to do something (not to know something): it must end in a tool doing it, or a question. */
+const DO_VERBS = /\b(apri\w*|chiudi\w*|metti\w*|togli\w*|aggiungi\w*|rimuovi\w*|sostituisci|cambia\w*|imposta\w*|ricordati|ricorda che|segna\w*|salva\w*|avvia\w*|ferma\w*|scrivi\w*|manda\w*|portami|naviga\w*|open|close|put|take off|remove|add|replace|change|set|remember|save|start|stop|write|send|take me|navigate|abre|cierra|pon|quita|añade|cambia|ouvre|ferme|mets|enlève|ajoute|öffne|schließ|setze|entfern|füge|abra|feche|põe|tira|adiciona)\b/i;
+
+/** show_card's arguments as a drawing; null when they hold nothing to draw. */
+function cardOf(a: Record<string, any>): Visual | null {
+  const strs = (x: unknown) => (Array.isArray(x) ? x.map(v => String(v)).filter(Boolean) : []);
+  const nums = (x: unknown) => (Array.isArray(x) ? x.map(Number).filter(Number.isFinite) : []);
+  const title = a.title ? String(a.title) : undefined;
+  switch (a.layout) {
+    case "table": {
+      const columns = strs(a.columns), rows = (Array.isArray(a.rows) ? a.rows : []).map(strs).filter((r: string[]) => r.length);
+      return columns.length && rows.length ? { kind: "table", title, columns, rows } : null;
+    }
+    case "list": { const items = strs(a.items); return items.length ? { kind: "list", title, items } : null; }
+    case "bars": {
+      const labels = strs(a.labels), values = nums(a.values);
+      const items = labels.slice(0, values.length).map((label, i) => ({ label, value: values[i] }));
+      return items.length ? { kind: "bars", title, unit: a.unit ? String(a.unit) : undefined, items } : null;
+    }
+    case "line": {
+      const points = nums(a.points).length ? nums(a.points) : nums(a.values);
+      return points.length > 1 ? { kind: "line", title, unit: a.unit ? String(a.unit) : undefined, points, from: a.from ? String(a.from) : undefined, to: a.to ? String(a.to) : undefined } : null;
+    }
+    case "recipe": {
+      const ingredients = strs(a.ingredients), steps = strs(a.steps).length ? strs(a.steps) : strs(a.items);
+      return ingredients.length || steps.length ? { kind: "recipe", title, ingredients, steps } : null;
+    }
+    case "facts": {
+      const labels = strs(a.labels), values = Array.isArray(a.values) ? a.values.map(String) : [];
+      const items = labels.length ? labels.map((label, i) => ({ label, value: values[i] ?? "" }))
+        : strs(a.items).map(x => { const k = x.indexOf(":"); return k > 0 ? { label: x.slice(0, k).trim(), value: x.slice(k + 1).trim() } : { label: x, value: "" }; });
+      return items.length ? { kind: "facts", title, items } : null;
+    }
+  }
+  return null;
+}
+
+/** Tools whose answer is a sentence for the user, in their language (what was done, or why not). */
+const SAYS_ITSELF = new Set(["dashboard_widget", "dashboard_strip", "stock_watchlist", "news_feed", "set_weather_city", "draft_mail", "app_command"]);
+
+/** An answer that says something was done (opened, put, added, removed, set, kept, started). */
+const CLAIMS = /\b(apro|aperto|aprendo|visualizzo|mostro|ho messo|metto|ho tolto|tolgo|ho aggiunto|aggiungo|ho rimosso|rimuovo|ho sostituito|ho impostato|imposto|ho cambiato|cambio|ho salvato|ho segnato|ho avviato|avvio|ho creato|creo|fatto|eccol[oa]|opening|opened|i've opened|showing|i've put|added|removed|replaced|i've set|saved|started|done|abro|he abierto|muestro|j'ouvre|j'ai ouvert|ich öffne|geöffnet|abri|abro)\b/i;
+const NOT_DONE: Record<Lang, string> = {
+  it: "Non sono riuscito a farlo, signore.", en: "I couldn't do that, sir.", es: "No he podido hacerlo, señor.",
+  fr: "Je n'ai pas pu le faire, monsieur.", de: "Das konnte ich nicht tun, Sir.", pt: "Não consegui fazê-lo, senhor.",
+};
 
 /** Small talk, sums, a word to translate: no web for those. */
 const NO_WEB = /^(ciao|grazie|ok|si|sì|no|come stai|buongiorno|buonasera|hi|hello|thanks)\b|come si dice|how do you say|traduci|translate|quanto fa \d|what is \d|calcola|\d+\s*[-+*/x]\s*\d+/i;
@@ -221,7 +299,22 @@ class Juno {
   /** The microphone kept on after the bar was let go (hands free): who turns it off. */
   private mic: ((on: boolean) => void) | null = null;
   /** The Juno app on show on the glasses: it draws Juno itself, the panel stays away. */
-  appOnShow = false;
+  /** Juno's card on show (apps/juno): a new drawing comes on it, an answer in words closes it. */
+  card: { redraw(): void; close(): void } | null = null;
+  /** The card shows the last answer: no panel over it (listening, thinking, a notice: the panel). */
+  private cardFresh = false;
+  /** Where the card goes back to when closed: the app or the pages on show before it. */
+  cardBack = "Dashboard";
+
+  /** The card came on show (or went): the panel as it should be over it. */
+  cardShown(card: { redraw(): void; close(): void } | null): void {
+    const was = this.card !== null && this.cardFresh;
+    this.card = card;
+    this.cardFresh = card !== null;
+    // Closed by the user, the answer it showed goes with it (not back on the panel).
+    if (!card && was && SAID.has(this.state)) { this.hide(); return; }
+    this.show();
+  }
   /** The last question and its answer (the Juno app shows them), and what it drew. */
   question = "";
   reply = "";
@@ -245,6 +338,9 @@ class Juno {
 
   /** From the glasses (L2_INPUT): 6 the right bar held, 7 let go, 8 a tap on the panel, 9 a double tap. */
   input(code: number, g: JunoGlasses): void {
+    // In a mode (translating, transcribing): a tap or a double tap ends it; held, it ends and listens.
+    if (this.mode && (code === 8 || code === 9)) { void this.stopMode(); return; }
+    if (this.mode && code === 6) void this.stopMode(true);
     g.log?.(`Juno: input ${code} (${this.state})`);
     if (code === 6) {
       this.from = g;
@@ -255,8 +351,10 @@ class Juno {
       if (deaf) {
         g.send(Uint8Array.of(L2.MIC, 0));
         this.from = g;
-        this.fail(deaf);
-        if (whisperLeft() !== null) this.countDown();
+        // Said once and away after a few seconds (it stayed, its count going round 5-4-3 again
+        // and again while the phone took longer): "Sono operativo" comes by itself when ready.
+        this.fail(deaf, whisperLeft() !== null ? "info" : "warning", 3500);
+        if (whisperLeft() !== null) this.toldToWait = true;
         return;
       }
       // The glasses turned the microphone on for this hold: nothing of the last one turns it off.
@@ -266,6 +364,7 @@ class Juno {
       // Let go, the glasses leave it on: closed here once the last words are in (finish).
       this.mic = on => g.send(Uint8Array.of(L2.MIC, on ? 1 : 0));
       this.heardSoFar = "";
+      this.liveText = ""; this.liveFrom = 0; this.livePart = { text: "", end: 0 };
       this.parts = [];
       this.voice = 0;
       this.sentVoice = -1;
@@ -284,12 +383,12 @@ class Juno {
     } else if (code === 8) {
       if (this.state === "listening" && this.handsFree) this.finish();
       // Tap: the next page (all of the message, never cut), away after the last.
-      else if ((this.state === "answer" || this.state === "error") && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(); }
-      else if (this.state === "answer" || this.state === "error") this.hide();
+      else if (SAID.has(this.state) && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(); }
+      else if (SAID.has(this.state)) this.hide();
     } else if (code === 9) {
       if (this.state === "listening" && this.handsFree) { this.stopListening(); this.hide(); }
       // Double tap: the page before; on the first, away.
-      else if ((this.state === "answer" || this.state === "error") && this.page > 0) { this.page--; this.show(); this.hideLater(); }
+      else if (SAID.has(this.state) && this.page > 0) { this.page--; this.show(); this.hideLater(); }
       else if (this.state !== "thinking" && this.state !== "sending") this.hide();
     }
   }
@@ -299,6 +398,7 @@ class Juno {
     if (g) this.from = g;
     this.stopTimers();
     this.heardSoFar = "";
+    this.liveText = ""; this.liveFrom = 0; this.livePart = { text: "", end: 0 };
     this.parts = [];
     this.voice = 0;
     this.sentVoice = -1;
@@ -341,6 +441,19 @@ class Juno {
 
   /** The microphone, while it listens (L2_AUDIO). */
   audio(pcm: Int16Array): boolean {
+    if (this.mode) {
+      this.segmenter?.push(pcm);
+      const rms = level(pcm) * 8000;
+      const l = Math.max(0, Math.min(1, (20 * Math.log10(rms + 1) - 42) / 30));
+      this.voice = Math.max(l, this.voice * 0.8);
+      const now = Date.now();
+      if (Math.abs(this.voice - this.sentVoice) > 0.08 && now - this.voiceAt > 150) {
+        this.sentVoice = this.voice;
+        this.voiceAt = now;
+        this.show();
+      }
+      return true;
+    }
     if (this.state !== "listening" && this.state !== "sending") return false;
     const now = Date.now();
     this.heardAt = now;
@@ -387,21 +500,44 @@ class Juno {
 
   /** What it hears, written as it listens: the audio so far, recognized again every second or so. */
   heardSoFar = "";
+  /** The live text's windows: the words kept, where the window now starts, its last words. */
+  private liveText = "";
+  private liveFrom = 0;
+  private livePart = { text: "", end: 0 };
   /** The last listening's audio, as it reached the phone (the Juno page plays it back). */
   lastPcm: Int16Array | null = null;
   private partialAt = 0;
   private partialBusy = false;
+  /** How long the last live pass took, and when one was too slow. */
+  private partialMs = 0;
+  private partialSlowAt = 0;
   private partial(now: number): void {
-    if (this.state !== "listening" || this.partialBusy || now - this.partialAt < 1100) return;
+    // Spaced by how long they take (never back to back: the sentence would wait behind one); none
+    // for a while after one too slow (Whisper on the CPU, the phone locked): the phone kept free
+    // for the sentence itself, which then starts at once.
+    if (this.state !== "listening" || this.partialBusy || now - this.partialAt < Math.max(900, this.partialMs * 1.5)) return;
+    if (this.partialMs > 2500 && now - this.partialSlowAt < 120_000) return;
     const samples = this.parts.reduce((n, p) => n + p.length, 0);
     if (samples < 16000 * 0.8 || missing("speech")) return;
     this.partialBusy = true;
     this.partialAt = now;
     const listening = this.heldAt;
-    transcribe(concat(this.parts), this.hears(true), true)
+    // A window of the sound, never all of it again each time (a long sentence kept the phone busy):
+    // past 8 s the last window's words are kept as they are and a new window starts where it ended.
+    const all = concat(this.parts);
+    if (all.length - this.liveFrom > 16000 * 8 && this.livePart.end > this.liveFrom) {
+      this.liveText = `${this.liveText} ${this.livePart.text}`.trim();
+      this.liveFrom = this.livePart.end;
+    }
+    const from = this.liveFrom, end = all.length;
+    transcribe(all.subarray(from), this.hears(true), true)
       .then(t => {
+        this.partialMs = Date.now() - now;
+        if (this.partialMs > 2500) this.partialSlowAt = Date.now();
+        this.from?.log?.(`Juno: live text in ${((Date.now() - now) / 1000).toFixed(1)} s: "${t.text.slice(0, 40)}"`);
         if (listening !== this.heldAt || this.state !== "listening" || !t.text) return;
-        this.heardSoFar = t.text;
+        if (from === this.liveFrom) this.livePart = { text: t.text, end };
+        this.heardSoFar = `${this.liveText} ${t.text}`.trim();
         this.show();
       })
       .catch(() => {})
@@ -421,11 +557,11 @@ class Juno {
     const secs = (pcm.length / 16000).toLocaleString(l, { maximumFractionDigits: 1 });
     const say = (k: keyof typeof SOUND, extra = "") => SOUND[k][l].replace("{s}", secs).replace("{e}", extra);
     const lack = missing("speech");
-    if (lack) return this.fail(lack);
+    if (lack) return this.fail(lack, whisperLeft() !== null ? "info" : "warning");
     // Said plainly, so it is clear where it stops: no sound at all from the glasses, sound too
     // short, or sound that the phone did not turn into words.
-    if (!pcm.length) return this.fail(say("none"));
-    if (pcm.length < 16000 * 0.3) return this.fail(say("short"));
+    if (!pcm.length) return this.fail(say("none"), "warning");
+    if (pcm.length < 16000 * 0.3) return this.fail(say("short"), "warning");
     this.state = "thinking";
     this.doing = "";
     this.show();
@@ -436,10 +572,27 @@ class Juno {
       const late = (ms: number) => new Promise<never>((_, no) => setTimeout(() => no(new Error(say("slow"))), ms));
       // The language chosen in the app first (Settings → Language: Italian, English, Spanish,
       // French, German, Portuguese), every way the phone has; no words in it: every language.
-      let t = await Promise.race([transcribe(pcm, this.hears()), late(60_000)]);
+      const t0 = Date.now();
+      // What was heard while still listening, when it covers the sentence: used as it is (no second
+      // pass: the answer starts at once). It covers it when what came after it is silence (the
+      // breath before letting go) or almost nothing.
+      const tail = pcm.subarray(Math.min(pcm.length, this.livePart.end));
+      const covered = this.livePart.text && this.livePart.end > this.liveFrom &&
+        (tail.length < 16000 * 0.35 || (tail.length < 16000 * 1.5 && level(tail) < 0.03));
+      let t: { text: string; language?: string; error?: string };
+      if (covered) {
+        t = { text: `${this.liveText} ${this.livePart.text}`.trim() };
+        this.from?.log?.(`Juno: heard while listening (${(tail.length / 16000).toFixed(1)} s after it, quiet): "${t.text.slice(0, 60)}"`);
+      } else {
+        // Only the last stretch again (from where the words kept so far end), not all of it.
+        const from = this.liveText ? this.liveFrom : 0;
+        const r = await Promise.race([transcribe(pcm.subarray(from), this.hears()), late(60_000)]);
+        t = { ...r, text: `${from ? this.liveText : ""} ${r.text}`.trim() };
+        this.from?.log?.(`Juno: heard in ${((Date.now() - t0) / 1000).toFixed(1)} s (${((pcm.length - from) / 16000).toFixed(1)} s of sound): "${t.text.slice(0, 60)}"`);
+      }
       if (!t.text) t = await Promise.race([transcribe(pcm, "auto"), late(60_000)]).catch(() => t);
       if (t.language) this.heardLang = t.language.slice(0, 2);
-      if (!t.text) return this.fail(say("words", t.error ? ` (${t.error})` : ""));
+      if (!t.text) return this.fail(say("words", t.error ? ` (${t.error})` : ""), t.error ? "error" : "warning");
       // What it heard, on show while it thinks: the user sees at once if it misheard.
       this.heardSoFar = t.text;
       this.show();
@@ -469,31 +622,53 @@ class Juno {
    * answers; the apps; the date and the place; what the user asked it to remember; what they asked
    * before on the subject. So a question about the glasses is answered about these glasses.
    */
-  private async context(question: string, l: Lang): Promise<string> {
-    const f = await currentFacts();
-    const arm = (side: "L" | "R") => {
-      const a = f?.arms[side];
-      if (!a?.connected) return `${side === "L" ? "left" : "right"} arm: not connected`;
-      return `${side === "L" ? "left" : "right"} arm: connected, glyphOS ${a.version ?? "?"}, battery ${a.battery ?? "?"}%, touch bar ${a.touchErr ? `error ${a.touchErr}` : "ok"}, display ${a.panelOk === false ? "not answering" : "ok"}`;
-    };
+  /**
+   * What Juno knows of where it runs and how it works: the same at every question (it changes with
+   * an update, the apps, the settings), so it goes with the instructions, which the phone's model
+   * reads once and keeps (LocalLLM's prefix), not again at each question (it was most of the wait).
+   */
+  private stableContext(l: Lang): string {
     const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
     const ios = /iPhone OS (\d+)_(\d+)/.exec(ua);
     const android = /Android ([\d.]+)/.exec(ua);
     const device = ios ? `an iPhone, iOS ${ios[1]}.${ios[2]}` : android ? `an Android phone, Android ${android[1]}` : platform().kind === "desktop" ? "a computer (the glyphOS runtime, Node)" : "a phone";
     const e = engines();
-    const apps = this.modules().map(a => a.name).filter(n => n !== "Juno");
-    const mine = (await facts()).map(x => `- ${x.question}`).join("\n");
-    const before = (await recall(question.split(/\s+/).filter(w => w.length > 4).slice(0, 3).join(" "))).filter(x => !x.fact && x.answer).slice(0, 3)
-      .map(x => `- ${new Date(x.at).toISOString().slice(0, 10)}: "${x.question}" → ${x.answer.slice(0, 160)}`).join("\n");
+    const apps = this.modules().map(a => a.name).filter(n => n !== "Juno").map(n => appName(n, l) !== n ? `${n} ("${appName(n, l)}")` : n);
     return [
       "# Where you run (facts, use them; never invent others)",
-      `You are Juno, the user's personal agent. You run inside the glyphOS app on the user's phone (${device}), and you run glyphOS, the user's own operating system on their Even Realities G1 smart glasses. glyphOS has one version for the app and the glasses' firmware together${f ? `: this app is glyphOS ${f.app}; the glasses should run the same` : ""}.`,
-      f ? `The glasses now: ${f.connected ? "connected" : "not connected"}; ${arm("L")}; ${arm("R")}.` : "The glasses' state is not known from here.",
+      `You are Juno, the user's personal agent. You run inside the glyphOS app on the user's phone (${device}), and you run glyphOS, the user's own operating system on their Even Realities G1 smart glasses. glyphOS has one version for the app and the glasses' firmware together${this.appVersion ? `: this app is glyphOS ${this.appVersion}; the glasses should run the same` : ""}.`,
       `The glasses' microphone is on the right arm; the user holds a touch bar to talk to you (or writes in the app's Juno page). Speech is recognized by ${e.speech}; you answer with ${e.chat}.`,
       `glyphOS apps: ${apps.join(", ") || "none loaded"}. The glasses show two pages, the Dashboard and Status; apps open by you or from the phone.`,
       "The glyphOS app has: Settings (language; Intelligence: who answers and who listens; Glasses: each arm's version, battery, display, touch bar, and its log to copy), a page per app, your page with the chat and your memory. There is no other privacy setting in glyphOS; on the iPhone, the microphone and speech recognition permissions are in iPhone Settings → glyphOS.",
       "For anything about glyphOS, the glasses, the microphone, the app or you: answer from these facts (and suggest asking you «funziona tutto?», or Settings → Glasses), never with generic advice for other systems (Windows, Microsoft, blogs).",
-      `Now: ${new Date().toLocaleString(l, { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}, in ${config().weather.place}.`,
+      "The touch bars: the right one held talks to you, the left one held goes back (to the app's page, then the Dashboard). Never tell the user to hold a bar to restart the glasses: it does not. Something stuck: close the glyphOS app and open it again (it resets the glasses' panel and microphone).",
+      "# How you work",
+      "Understand what the user wants from the whole sentence and the context (what is on the glasses, what they asked before). Reason, then act: call the tools that do it, several if needed (look before you change: the layout in the context says what is where). If the request is unclear or could mean two things, ask one short question instead of guessing. After an action, say in one sentence what you did. A greeting is answered as a person would, with a greeting back; never comment on how the user spoke. Search the web only when the answer needs facts you do not have.",
+      "Each question comes with its context first: the time and place, the glasses now, the Dashboard and the user's settings, what they asked you to remember.",
+    ].join("\n");
+  }
+
+  /** The app's version (for the stable facts: it changes only with an update). */
+  private appVersion = "";
+
+  /** What changes from one question to the next: a few lines, read with the question. */
+  private async context(question: string, l: Lang): Promise<string> {
+    const f = await currentFacts();
+    if (f?.app) this.appVersion = f.app;
+    const arm = (side: "L" | "R") => {
+      const a = f?.arms[side];
+      if (!a?.connected) return `${side === "L" ? "left" : "right"} arm not connected`;
+      const issues = [a.touchErr ? `touch bar error ${a.touchErr}` : "", a.panelOk === false ? "display not answering" : ""].filter(Boolean).join(", ");
+      return `${side === "L" ? "left" : "right"} arm glyphOS ${a.version ?? "?"}, battery ${a.battery ?? "?"}%${issues ? `, ${issues}` : ""}`;
+    };
+    const mine = (await facts()).map(x => `- ${x.question}`).join("\n");
+    const before = (await recall(question.split(/\s+/).filter(w => w.length > 4).slice(0, 3).join(" "))).filter(x => !x.fact && x.answer).slice(0, 3)
+      .map(x => `- ${new Date(x.at).toISOString().slice(0, 10)}: "${x.question}" → ${x.answer.slice(0, 160)}`).join("\n");
+    return [
+      "# Context",
+      `Now: ${new Date().toLocaleString(l, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}, in ${config().weather.place}.`,
+      f ? `The glasses: ${f.connected ? `connected; ${arm("L")}; ${arm("R")}` : "not connected"}.` : "",
+      settingsText(),
       mine ? `What the user asked you to remember:\n${mine}` : "",
       before ? `What the user asked you before on this:\n${before}` : "",
     ].filter(Boolean).join("\n");
@@ -557,8 +732,84 @@ class Juno {
     return (g?.appNames ?? []).filter(n => n !== "Assistant" && n !== "Juno");
   }
 
+  private modeAsked: "translate" | "transcribe" | null = null;
+
+  /**
+   * Juno's own tools for the model: its memory, the apps' own commands (each app reads the request
+   * its own way), translating or writing down what it hears.
+   */
+  private ownTools(l: Lang, asked: (m: "translate" | "transcribe") => void): Tool[] {
+    const apps = this.modules().filter(a => a.juno?.handle);
+    return [
+      { name: "remember_fact", description: "Keep a fact about the user for ever (when they ask you to remember something).",
+        parameters: { type: "object", properties: { fact: { type: "string" } }, required: ["fact"] },
+        run: async a => { const f = String(a.fact); await remember({ question: f, answer: "", tags: tagsFor(f, ["ricordo"]), fact: true }); return `Kept: ${f}`; } },
+      { name: "search_memory", description: "What the user asked you before, and what you answered (with dates): to recall a past question.",
+        parameters: { type: "object", properties: { about: { type: "string" } }, required: ["about"] },
+        run: async a => {
+          const found = (await recall(String(a.about))).slice(0, 6);
+          return found.length ? found.map(x => `${new Date(x.at).toISOString().slice(0, 16)} «${x.question}» → ${x.answer.slice(0, 200)}`).join("\n") : "Nothing found.";
+        } },
+      ...(apps.length ? [{ name: "app_command",
+        description: `Ask one of the glasses' apps to do something of its own, with the request in the user's words. Apps: ${apps.map(a => `${a.name} (${(a.juno!.does.en ?? []).join("; ")})`).join(" | ")}.`,
+        parameters: { type: "object", properties: { app: { type: "string", enum: apps.map(a => a.name) }, request: { type: "string" } }, required: ["app", "request"] },
+        run: async (a: Record<string, any>) => {
+          const app = apps.find(x => x.name === a.app);
+          const r = await app?.juno?.handle?.(String(a.request), l).catch(() => null);
+          if (!r) return `${a.app} could not do that.`;
+          if (r.open && app) this.toOpenLater = app.name;
+          return r.answer + (r.visual ? `\n${visualText(r.visual)}` : "");
+        } } satisfies Tool] : []),
+      ...(expert() ? [{ name: "ask_claude",
+        description: "Hand the whole request to Claude (a much larger model, online) when it is beyond you: hard reasoning, long or careful writing, analysis, code, expert knowledge. It answers the user directly.",
+        parameters: { type: "object", properties: { request: { type: "string", description: "the user's request, complete, with what matters from the talk" } }, required: ["request"] },
+        run: async (a: Record<string, any>) => {
+          this.doing = "claude";
+          const out = await askExpert(systemPrompt(l, new Date(), false), [{ role: "user", content: String(a.request) }]);
+          this.expertSaid = out;
+          return out;
+        } } satisfies Tool] : []),
+      { name: "show_card",
+        description: "Draw something with your answer, over the whole lens: a table (columns, rows), a list (items), bars or a line chart (labels/values or points), a recipe (ingredients, steps), facts (labels and values). Use it whenever data, steps or a comparison are clearer drawn than said; then answer in one short sentence.",
+        parameters: { type: "object", properties: {
+          layout: { type: "string", enum: ["table", "list", "bars", "line", "recipe", "facts"] },
+          title: { type: "string" },
+          columns: { type: "array", items: { type: "string" } },
+          rows: { type: "array", items: { type: "array", items: { type: "string" } } },
+          items: { type: "array", items: { type: "string" }, description: "list items; for facts \"label: value\"" },
+          labels: { type: "array", items: { type: "string" } },
+          values: { type: "array", items: { type: "number" } },
+          points: { type: "array", items: { type: "number" } },
+          unit: { type: "string" },
+          from: { type: "string" }, to: { type: "string" },
+          ingredients: { type: "array", items: { type: "string" } },
+          steps: { type: "array", items: { type: "string" } },
+        }, required: ["layout"] },
+        run: async a => {
+          const v = cardOf(a);
+          if (!v) return "Nothing to draw: give the data for that layout.";
+          this.cardVisual = v;
+          return "Drawn on the lenses.";
+        } },
+      { name: "live_mode", description: "Start translating what people around say (translate) or writing it all down into a note (transcribe), until the user taps.",
+        parameters: { type: "object", properties: { mode: { type: "string", enum: ["translate", "transcribe"] } }, required: ["mode"] },
+        run: async a => { const m = a.mode === "transcribe" ? "transcribe" : "translate"; asked(m); this.modeAsked = m; return "Starting."; } },
+    ];
+  }
+  private toOpenLater = "";
+  /** What the model drew (show_card): the answer's visual. */
+  private cardVisual: Visual | null = null;
+  /** What Claude answered (ask_claude): shown as it is, not retold by the small model. */
+  private expertSaid = "";
+
   /** A question, said or typed: the answer on the glasses, and to the phone. */
   async think(question: string, spoken = false): Promise<void> {
+    // Its name as the recognizer writes it ("Giuno", "Giugno", "Iuno"): Juno.
+    question = question.replace(NAME, "Juno");
+    this.from?.log?.(`Juno: asked «${question.slice(0, 100)}»`);
+    // "Ciao Juno, apri Borsa": the request, without the greeting before it (alone, it is a greeting).
+    const bare = question.replace(/^(?:(?:ciao|ehi|eh|hey|ei|ok|okay|senti|scusa|salve|buongiorno|buonasera|hola|hello|hi|salut|bonjour|hallo|olá|ola)[\s,]+)*juno\b[\s,.:;!]*/i, "").trim();
+    if (bare && bare !== question.trim() && !greeting(question, this.lang())) question = bare;
     const mine = ++this.asking;
     const l = this.lang();
     this.stopTimers();
@@ -569,19 +820,22 @@ class Juno {
     let link: { label: string; url: string } | undefined;
     let visual: Visual | undefined;
     let tags: string[] = [];
+    this.cardVisual = null;
     try {
       const apps = this.apps();
       let answer = "";
       drafted.link = null;
       // "Cosa sai fare?": everything, from what each app says it adds (api.ts, JunoAbility).
       // "Cosa le avevo chiesto su Nvidia?": its memory. Then the apps' own commands, then Juno's.
-      const greet = greeting(question, l);
-      const done = greet ? { answer: greet, tags: ["saluto"] }
-        : HOME.test(question.trim().replace(/[.!?]+$/, "")) ? { answer: HOME_SAID[l], open: "Dashboard", tags: ["home"] }
-        : isHelp(question) ? this.help(l)
-        : await this.fromMemory(question, l)
-        ?? await this.fromApps(question, l)
-        ?? await command(question, l, apps);
+      if (TRANSLATE_ON.test(question.trim()) || TRANSCRIBE_ON.test(question.trim())) {
+        this.startMode(TRANSLATE_ON.test(question.trim()) ? "translate" : "transcribe", l);
+        return;
+      }
+      // Only a reply to Juno's own question ("La apro in Mail?" "sì") is taken as it is; everything
+      // else the model reasons on, whole, and does with its tools (no words picked out: "il 25
+      // dicembre" was taken for a town, "WhatsApp" for not a greeting).
+      const done = awaiting() ? await command(question, l, apps) : null;
+      this.from?.log?.(`Juno: ${done ? `own answer (${(done.tags ?? []).join(",") || "command"})` : "to the model"}`);
       if (done) {
         answer = done.answer;
         toOpen = done.open ?? "";
@@ -593,18 +847,79 @@ class Juno {
         if (lack) throw new Error(lack);
         // The facts first, from the web: what the model answers from (not for glyphOS itself:
         // that is in Juno's context, and the web knows other microphones, other apps).
-        let facts = "";
-        if (!NO_WEB.test(question.trim()) && !OURS.test(question) && question.trim().split(/\s+/).length >= 3) {
-          this.doing = "web_search";
-          facts = await research(question);
-        }
-        const content = userTurn(question, l) + (facts ? `\n\n${FACTS[l]}\n${facts}` : "");
+        // No web ahead of it: the model searches when the question needs it (web_search), and
+        // answers at once when it does not (a greeting, a command, the glasses).
+        const facts = "";
+        // The context (now, the glasses, the Dashboard, the memory) with the question, not in the
+        // instructions: those (and the tools) stay the same all day, and the phone's model reads them
+        // once, not again at each question.
+        const content = `${await this.context(question, l)}\n\n${userTurn(question, l)}` + (facts ? `\n\n${FACTS[l]}\n${facts}` : "");
         const turns: Turn[] = [...this.history.slice(-6), { role: "user", content }];
         const open = (name: string) => { toOpen = name; };
-        const tools = toolsFor(question, [...assistantTools(apps, open), ...skillTools(l)]);
+        let mode: "translate" | "transcribe" | null = null;
+        // The apps by the names the user knows them by ("Borsa" is Stocks): "apri la borsa" was not understood.
+        const tools = [...assistantTools([...apps, "Dashboard"], open, a => appName(a, l)), ...skillTools(l), ...this.ownTools(l, m => { mode = m; })];
         const progress = (tool: string) => { this.doing = tool; };
-        const system = `${systemPrompt(l, new Date(), tools.length > 0)}\n\n${await this.context(question, l)}`;
-        const raw = await chat(system, turns, tools, progress);
+        // The instructions, the tools and the stable facts: the same at every question (read once).
+        const system = `${systemPrompt(l, new Date(), tools.length > 0, false)}\n\n${this.stableContext(l)}`;
+        const asked0 = Date.now(), size = system.length + turns.reduce((n, t) => n + String(t.content).length, 0);
+        // The answer on the lenses as it is written (a few words at a time), not after the whole of it.
+        let shownAt = 0;
+        // What it really did: each tool that ran. An answer that says it did something ("apro la
+        // Borsa", "ho messo il meteo") with no tool run is not shown as it is (it said "visualizzo
+        // l'app della borsa" and opened nothing).
+        const ran: string[] = [];
+        // What the tools that change things answered, in the user's language: the truth of what was done.
+        const saidByTools: string[] = [];
+        for (const t of tools) {
+          const run = t.run;
+          t.run = async a => {
+            ran.push(t.name);
+            const out = await run(a);
+            if (SAYS_ITSELF.has(t.name) && out && !/^(No |Nothing found|could not)/i.test(out)) saidByTools.push(out.split("\n")[0]);
+            return out;
+          };
+        }
+        const effort = effortOf(question);
+        const show = (text: string) => {
+          if (mine !== this.asking || Date.now() - shownAt < 150) return;
+          shownAt = Date.now();
+          this.writing(cleanAnswer(text));
+        };
+        let raw = await chat(system, turns, tools, progress, show, effort);
+        // The small model with nothing to say (or lost): the larger one, at once.
+        if (effort === "quick" && (!cleanAnswer(raw.replace(/<\/?tool_call>/g, "")).trim() || /could not finish/i.test(raw))) {
+          this.from?.log?.("Juno: the quick model had no answer: the larger one");
+          raw = await chat(system, turns, tools, progress, show, "deep");
+        }
+        this.from?.log?.(`Juno: ${effort === "quick" ? "quick" : "deep"} request${ran.length ? `, did: ${ran.join(", ")}` : ""}`);
+        const acted = ran.some(n => !READ.includes(n));
+        const asksQuestion = (x: string) => /\?\s*$/.test(cleanAnswer(x));
+        if (!acted && (CLAIMS.test(raw) || (DO_VERBS.test(question) && !asksQuestion(raw))) && !textToolCall(raw, tools)) {
+          // Asked to do something, or said it did, and did nothing ("Comprendo", the Dashboard left
+          // half done): asked once more to do it for real, or to say it cannot.
+          this.from?.log?.("Juno: nothing done for a request to do something: asked again");
+          const fix: Turn = { role: "user", content: `${content}\n\n(You answered "${raw.slice(0, 200)}" but called no tool, so nothing happened. Do what the user asked now, with the tools (all of it, every part). If no tool can do it, say plainly that you cannot.)` };
+          raw = await chat(system, [...this.history.slice(-6), fix], tools, progress, show, "deep");
+          if (!ran.some(n => !READ.includes(n)) && !asksQuestion(raw)) raw = NOT_DONE[l];
+        }
+        this.from?.log?.(`Juno: answered in ${((Date.now() - asked0) / 1000).toFixed(1)} s (${size} characters asked, ${tools.length} tools${facts ? ", web" : ""})`);
+        if (this.expertSaid) { raw = this.expertSaid; this.expertSaid = ""; }
+        // The phone's model could not (nothing done, nothing to say): Claude, with the same tools,
+        // when the user gave a key.
+        if (expert() && !saidByTools.length && (raw === NOT_DONE[l] || !cleanAnswer(raw.replace(/<\/?tool_call>/g, "")).trim())) {
+          this.from?.log?.("Juno: the phone's model could not: Claude");
+          this.doing = "claude";
+          raw = await askExpert(system, turns, tools, progress).catch(() => raw);
+          if (saidByTools.length) raw = [...new Set(saidByTools)].join(" ");
+        }
+        // Something was done: what the tools said they did is the answer (true by construction), and
+        // a question of the model's after it ("Vuole anche…?"); its own words about it are not
+        // needed ("Comprendo", with half of it done, said nothing).
+        if (saidByTools.length) {
+          const ask = cleanAnswer(raw.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "")).split(/(?<=[.!])\s+/).filter(x => x.trim().endsWith("?")).join(" ");
+          raw = [...new Set(saidByTools)].join(" ") + (ask ? ` ${ask}` : "");
+        }
         // A small model that writes the tool call as text ("web_search {"query": ...}") instead of
         // calling it: called here, and the model asked again with what it returned.
         const asked = textToolCall(raw, tools);
@@ -613,10 +928,13 @@ class Juno {
           const result = await asked.tool.run(asked.args).catch(e => `Error: ${(e as Error).message}`);
           const facts: Turn = { role: "user", content: `${userTurn(question, l)}\n\n${String(result).slice(0, 3000)}` };
           answer = cleanAnswer(await chat(system, [...this.history.slice(-6), facts]));
+          visual = this.cardVisual ?? undefined;
+          this.cardVisual = null;
         } else {
           // Numbered lines, a Markdown table: drawn, not said in a row.
           const got = fromText(raw);
-          visual = got.visual;
+          visual = this.cardVisual ?? got.visual;
+          this.cardVisual = null;
           answer = cleanAnswer(got.text) || (visual ? " " : "");
         }
         if (facts) tags.push("web");
@@ -634,6 +952,12 @@ class Juno {
         link = drafted.link ?? undefined;
       }
       if (mine !== this.asking) return;
+      if (this.modeAsked) {
+        const m = this.modeAsked;
+        this.modeAsked = null;
+        this.startMode(m, l);
+        return;
+      }
       answer = answer.trim();
       // Not understood: it says what it heard, so a word misheard shows.
       if (spoken && (answer === say("unclear", l) || answer === say("noAnswer", l))) answer = HEARD[l].replace("{q}", question.trim());
@@ -641,18 +965,24 @@ class Juno {
       this.reply = answer;
       this.visual = visual ?? null;
       const said = visual ? `${answer}\n${visualText(visual)}`.trim() : answer;
-      this.history.push({ role: "user", content: question }, { role: "assistant", content: said });
+      // Short in the talk kept (a recipe's every step, read again at each question, was most of it).
+      this.history.push({ role: "user", content: question.slice(0, 300) }, { role: "assistant", content: said.length > 400 ? `${said.slice(0, 400)}…` : said });
       this.history = this.history.slice(-12);
-      this.answer(answer, visual);
+      // A table, a chart, a recipe, facts, a long list: on the card, over the whole lens (both
+      // lenses), with the words; the panel only for words and short lists.
+      const card = needsCard(visual) && !toOpen && !this.toOpenLater;
+      this.answer(answer, card ? undefined : visual);
+      if (card) this.openCard();
+      // An answer in words, the card on show with an older one: the card goes, the panel says it.
+      else if (this.card) this.card.close();
       for (const k of assistantLink.heard) k({ question, answer, link, visual });
       // Kept, with the time and tags: the phone shows it again, Juno finds it.
       void remember({ question, answer, visual, link, tags: tagsFor(question, [...tags, ...(toOpen ? [toOpen.toLowerCase()] : [])]) });
       // Something to see (a list, a table, a chart): the Juno app shows it, the panel cannot.
-      if (visual && !this.appOnShow && !toOpen) {
-        const g = this.target().find(x => x.appNames.includes("Juno"));
-        g?.open("Juno");
-      }
+      // Lists and tables stay in the panel, as lines (never the Juno app over what is on show).
       if (config().ai.speak && said) platform().speak?.(said, l).catch(() => {});
+      if (!toOpen && this.toOpenLater) toOpen = this.toOpenLater;
+      this.toOpenLater = "";
       if (toOpen) {
         // The answer first, then the app it spoke of.
         const name = toOpen;
@@ -666,7 +996,36 @@ class Juno {
     }
   }
 
+  /** The card with the answer's drawing (both lenses: it is an app's frame). */
+  private openCard(): void {
+    if (this.card) {
+      // Already on show (asked again over it): the new drawing on it.
+      this.cardFresh = true;
+      this.card.redraw();
+      this.show();
+      return;
+    }
+    const gs = this.target();
+    const g = gs[0];
+    const tab = g?.currentTab ?? 0;
+    const name = tab > 0 ? g?.appNames[tab - 1] : "";
+    this.cardBack = name && name !== "Juno" ? name : "Dashboard";
+    gs.forEach(x => x.open("Juno"));
+  }
+
+  /** The answer while it is being written: its first page, kept on (the whole of it comes after). */
+  private writing(text: string): void {
+    if (!text.trim()) return;
+    const lines = wrap(text, WIDTH, FONT);
+    this.pages = [lines.slice(0, LINES)];
+    this.page = 0;
+    this.state = "answer";
+    if (this.hideTimer) { clearTimeout(this.hideTimer); this.hideTimer = null; }
+    this.show();
+  }
+
   private answer(text: string, visual?: Visual): void {
+    this.from?.log?.(`Juno: said «${text.slice(0, 120)}»${visual ? ` (+${visual.kind})` : ""}`);
     // On the panel: the words, then what was drawn as lines (a list item a line, never a row of commas).
     const lines = [...(text ? wrap(text, WIDTH, FONT) : []), ...(visual ? visualText(visual).split("\n").flatMap(x => wrap(x, WIDTH, FONT)) : [])];
     if (!lines.length) lines.push("...");
@@ -684,7 +1043,136 @@ class Juno {
    */
   notice(text: string): void {
     if (this.state === "listening" || this.state === "sending" || this.state === "thinking") return;
+    this.cardFresh = false; // over the card too
     this.answer(text);
+  }
+
+  /** The same, as a warning (the yellow sign): something to do, such as an update. */
+  warn(text: string): void {
+    if (this.state === "listening" || this.state === "sending" || this.state === "thinking") return;
+    this.cardFresh = false;
+    this.fail(text, "warning");
+  }
+
+  // ── modes: translating, transcribing ─────────────────────────────────────
+  /** Translating or writing down all it hears, until a tap; null: neither. */
+  mode: "translate" | "transcribe" | null = null;
+  private segmenter: Segmenter | null = null;
+  private modeQueue: Int16Array[] = [];
+  private modeBusy = false;
+  /** Translating: the last thing said (its language, the words) and the same in the user's language. */
+  private said: { from: string; text: string; to: string; into: string } | null = null;
+  /** The language heard last that is not the user's: what the user says goes into it. */
+  private theirs = "";
+  /** Transcribing: what was written so far, and when it began. */
+  private written: string[] = [];
+  private modeSince = 0;
+
+  private startMode(mode: "translate" | "transcribe", l: Lang): void {
+    const g = this.target()[0];
+    if (!g) return;
+    this.stopTimers();
+    this.mode = mode;
+    this.said = null;
+    this.written = [];
+    this.modeSince = Date.now();
+    this.modeQueue = [];
+    this.segmenter = new Segmenter(speech => { this.modeQueue.push(speech); void this.modePump(); }, 600, 6000);
+    this.mic = on => g.send(Uint8Array.of(L2.MIC, on ? 1 : 0));
+    this.mic(true);
+    this.state = mode === "translate" ? "translating" : "transcribing";
+    this.pages = [wrap(MODE_SAID[mode][l], WIDTH, FONT)];
+    this.page = 0;
+    this.voice = 0;
+    this.sentVoice = -1;
+    this.show();
+  }
+
+  /** One piece of speech at a time (the phone recognizes one at a time); what came meanwhile together. */
+  private async modePump(): Promise<void> {
+    if (this.modeBusy) return;
+    this.modeBusy = true;
+    try {
+      while (this.modeQueue.length && this.mode) {
+        const speech = concat(this.modeQueue.splice(0));
+        const me = config().ai.me || "it";
+        if (this.mode === "translate") {
+          const heard = await transcribe(speech, "auto");
+          if (!heard.text || !this.mode) continue;
+          const from = (heard.language || "").slice(0, 2) || "?";
+          const other = this.theirs || (me === "en" ? "it" : "en");
+          const t = await translate(heard.text, me, other, from);
+          const src = (from !== "?" ? from : t.from).slice(0, 2);
+          if (src && src !== me) this.theirs = src;
+          const into = src === me ? other : me;
+          this.said = { from: src, text: heard.text, to: into, into: t.text };
+        } else {
+          const heard = await transcribe(speech, me);
+          if (!heard.text || !this.mode) continue;
+          this.written.push(heard.text);
+        }
+        this.modeLines();
+        this.show();
+      }
+    } catch (e) {
+      this.from?.log?.(`Juno (${this.mode}): ${(e as Error).message}`);
+    } finally {
+      this.modeBusy = false;
+    }
+  }
+
+  /** The panel in a mode: translating, what was said (dim, its language) and below it in the other; transcribing, the last lines written. */
+  private modeLines(): void {
+    if (this.mode === "translate" && this.said) {
+      // The language's name in the user's (INGLESE, not ENGLISH).
+      let name = languageName(this.said.from);
+      try { name = new Intl.DisplayNames([config().ai.me || "it"], { type: "language" }).of(this.said.from) ?? name; } catch { /* old engine */ }
+      const up = wrap(`${name.toUpperCase()}: ${this.said.text}`, WIDTH, FONT).slice(-2).map(x => `\u0001${x}`);
+      const down = wrap(this.said.into, WIDTH, FONT).slice(-(LINES - up.length));
+      this.pages = [[...up, ...down]];
+    } else if (this.mode === "transcribe" && this.written.length) {
+      this.pages = [wrap(this.written.join(" "), WIDTH, FONT).slice(-LINES)];
+    }
+    this.page = 0;
+  }
+
+  /** Out of the mode: the microphone off; transcribing, what was written saved in Notes. */
+  private async stopMode(quiet = false): Promise<void> {
+    const mode = this.mode;
+    if (!mode) return;
+    if (quiet) {
+      // Held to talk: the glasses turned the microphone on for that; nothing turned off here.
+      this.mode = null;
+      this.segmenter = null;
+      this.mic = null;
+      this.modeQueue = [];
+      return;
+    }
+    this.segmenter?.flush();
+    this.mic?.(false);
+    this.mic = null;
+    // What was still being recognized: a moment for it (3 s at most).
+    for (let i = 0; (this.modeBusy || this.modeQueue.length) && i < 60; i++) await new Promise(r => setTimeout(r, 50));
+    this.mode = null;
+    this.segmenter = null;
+    const l = this.lang();
+    let message = MODE_SAID.stopped[l];
+    if (mode === "transcribe") {
+      if (!this.written.length) message = MODE_SAID.nothing[l];
+      else {
+        const d = new Date(this.modeSince).toLocaleString(config().ai.me || "it", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+        const title = MODE_SAID.title[l].replace("{d}", d);
+        try {
+          const notes = await loadNotes();
+          notes.unshift({ title, tags: ["trascrizione"], body: this.written.join(" ") });
+          await saveNotes(notes);
+          message = MODE_SAID.saved[l].replace("{t}", title);
+        } catch (e) {
+          message = (e as Error).message;
+        }
+      }
+    }
+    this.answer(message);
   }
 
   private waitTimer: ReturnType<typeof setInterval> | null = null;
@@ -694,7 +1182,7 @@ class Juno {
     if (this.waitTimer) clearInterval(this.waitTimer);
     this.waitTimer = setInterval(() => {
       const deaf = missing("speech");
-      if (this.state !== "error" || !deaf || whisperLeft() === null) {
+      if (this.state !== "info" || !deaf || whisperLeft() === null) {
         clearInterval(this.waitTimer!);
         this.waitTimer = null;
         return;
@@ -706,22 +1194,22 @@ class Juno {
     }, 1000);
   }
 
-  private fail(message: string): void {
+  private fail(message: string, level: Level = "error", ms = 6000): void {
     this.stopListening();
     this.pages = paged(message);
     this.page = 0;
-    this.state = "error";
+    this.state = level;
     this.show();
-    this.hideLater(6000);
+    this.hideLater(ms);
   }
 
   /** Away after a while: long enough to read the page; the next page comes by itself. */
   private hideLater(ms?: number): void {
     if (this.hideTimer) clearTimeout(this.hideTimer);
-    if (this.appOnShow) return; // in the Juno app the answer stays
+    if (this.card && this.cardFresh) return; // on the card the answer stays
     const chars = (this.pages[this.page] ?? []).join(" ").length;
     this.hideTimer = setTimeout(() => {
-      if ((this.state === "answer" || this.state === "error") && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(ms); }
+      if (SAID.has(this.state) && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(ms); }
       else this.hide();
     }, ms ?? Math.min(25_000, 5000 + chars * 70));
   }
@@ -731,6 +1219,12 @@ class Juno {
     this.hideTimer = null;
     this.stopListening();
   }
+
+  private lastPanel: Uint8Array | null = null;
+  private keepAlive: ReturnType<typeof setInterval> | null = null;
+
+  /** It told the user to wait for Whisper: it says when it is ready (only then, not at each start). */
+  toldToWait = false;
 
   private panelGone = true;
 
@@ -755,18 +1249,37 @@ class Juno {
   /** The panel on the lenses: its state, the voice, the page on show. */
   private show(): void {
     for (const f of this.changed) { try { f(); } catch (e) { console.error(e); } }
-    // The Juno app on show draws it all: no panel over it.
-    const code = this.appOnShow ? 0 : STATE_CODE[this.state];
+    // Listening, thinking over the card: the panel (the card shows the answer before).
+    if (this.state === "listening" || this.state === "sending" || this.state === "thinking") this.cardFresh = false;
+    // The card on show, with this answer: it draws it all, no panel over it.
+    const code = this.card && this.cardFresh ? 0 : STATE_CODE[this.state];
     // Listening, thinking: what it heard (the last two lines of it); an answer: its page.
-    const heard = code >= 1 && code <= 2 && this.heardSoFar ? wrap(`«${this.heardSoFar}»`, WIDTH, FONT).slice(-2) : [];
+    // Listening: all it heard so far, the panel growing with it (the last four lines).
+    const heard = code >= 1 && code <= 2 && this.heardSoFar ? wrap(`«${this.heardSoFar}»`, WIDTH, FONT).slice(-LINES) : [];
     const lines = code >= 3 ? (this.pages[this.page] ?? []) : heard;
-    const text = latin1(lines.map(x => ascii(x).slice(0, 79)).join("\n"));
+    // A line marked \u0001 is drawn dimmer (what was said, above its translation).
+    const parts: number[] = [];
+    lines.forEach((x, i) => {
+      if (i) parts.push(10);
+      if (x.startsWith("\u0001")) { parts.push(1); x = x.slice(1); }
+      parts.push(...latin1(ascii(x).slice(0, 78)));
+    });
+    const text = Uint8Array.from(parts);
     const msg = new Uint8Array(5 + text.length);
     msg.set([L2.JUNO, code, Math.round(this.voice * 255), this.page, code >= 3 ? this.pages.length : 0]);
     msg.set(text, 5);
     if (code === 0 && this.panelGone) return; // already gone: not again at every change
     this.panelGone = code === 0;
     for (const g of this.target()) g.send(msg);
+    // While the panel is up: said again every 2 s, so the glasses know the app is there (gone
+    // quiet, the app closed or crashed: they take the panel away themselves, after 7 s).
+    this.lastPanel = msg;
+    if (code && !this.keepAlive) {
+      this.keepAlive = setInterval(() => {
+        if (!this.lastPanel || this.lastPanel[1] === 0) { clearInterval(this.keepAlive!); this.keepAlive = null; return; }
+        for (const g of this.target()) g.send(this.lastPanel);
+      }, 2000);
+    }
   }
 }
 

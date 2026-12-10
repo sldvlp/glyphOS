@@ -220,6 +220,13 @@ async def heartbeat(client):
         await asyncio.sleep(10)
 
 
+def firmware_version_of(images, build):
+    for s in images:
+        if s.active:
+            return s.version
+    return "?"
+
+
 async def came_back(arm, seconds=120):
     """After the restart: the arm advertising as glyphOS (the copy takes about half a minute)."""
     say(f"    {DIM}waiting for the arm to come back as glyphOS (up to {seconds} s)...{OFF}")
@@ -245,11 +252,14 @@ async def flash_arm(address, name, build, args):
             say(f"    {GREEN}already running this build{OFF} (--force to flash it again)")
             return True
         for b in todo:
-            say(f"    sending {b.name} (image {b.index}, {len(b.data) // 1024} KB)")
-            t0 = time.monotonic()
-            async for done in client.upload(b.data, slot=b.index, first_timeout_s=60):
-                bar(done, len(b.data), t0)
-            say(f"  {time.monotonic() - t0:.0f} s")
+            if any(s.hash == b.hash and not s.active for s in before):
+                say(f"    {b.name} is already in the second slot (an earlier try): not sent again")
+            else:
+                say(f"    sending {b.name} (image {b.index}, {len(b.data) // 1024} KB)")
+                t0 = time.monotonic()
+                async for done in client.upload(b.data, slot=b.index, first_timeout_s=60):
+                    bar(done, len(b.data), t0)
+                say(f"  {time.monotonic() - t0:.0f} s")
             # Is it there, whole? The arm says what its slots hold.
             staged = await states(client)
             say("    the arm now holds:")
@@ -316,15 +326,40 @@ async def flash_arm(address, name, build, args):
 
 
 PROGRESS = {}
+EXPECTED = set()  # the arms that will be sent the build (flash_together)
+PACE = {}  # each arm's fraction sent and when it last moved: the arms kept in step
+
+
+async def keep_pace(arm, expected):
+    """
+    Both arms at the same pace (the lenses show both, and one far ahead of the other on one lens and
+    not on the other made no sense): an arm ahead of the other by more than 1% waits for it. Not
+    for ever: an arm that has not moved for 10 s (or not started in 20 s) is not waited for.
+    """
+    t0 = time.monotonic()
+    while True:
+        mine = PACE[arm][0]
+        others = [a for a in expected if a != arm]
+        behind = False
+        for a in others:
+            if a not in PACE:
+                behind = time.monotonic() - t0 < 20  # not started yet: wait for it a while
+            else:
+                f, moved = PACE[a]
+                if f < 1 and mine - f > 0.01 and time.monotonic() - moved < 10:
+                    behind = True
+        if not behind:
+            return
+        await asyncio.sleep(0.03)
 
 
 def bars():
-    parts = []
-    for arm in sorted(PROGRESS):
-        done, total = PROGRESS[arm]
-        k = int(20 * done / total) if total else 20
-        parts.append(f"{arm} [{'█' * k}{'·' * (20 - k)}] {100 * done // max(total, 1):3d}%")
-    sys.stdout.write("\r    " + "   ".join(parts))
+    """One bar for the glasses, as their lenses show it: the slower arm's figure."""
+    if not PROGRESS:
+        return
+    f = min(done / max(total, 1) for done, total in PROGRESS.values())
+    k = int(20 * f)
+    sys.stdout.write(f"\r    glasses [{'█' * k}{'·' * (20 - k)}] {int(100 * f):3d}%")
     sys.stdout.flush()
 
 
@@ -332,14 +367,32 @@ async def stage_arm(arm, address, name, build, args):
     """Sends the build to one arm and marks it for install, without restarting it: (client, ok, sent)."""
     client = await connect(address)
     before = await states(client)
-    todo = [b for b in build if args.force or not any(s.hash == b.hash and s.active for s in before)]
+    # Never the build it already runs, even with --force: the arm cannot mark its own running image
+    # for install ("did not mark it"), and it only sat on "RESTARTING". To restart: ota.sh reset.
+    todo = [b for b in build if not any(s.hash == b.hash and s.active for s in before)]
     if not todo:
+        EXPECTED.discard(arm)  # nothing to send: the other arm does not wait for it
         return client, True, False
     for b in todo:
-        PROGRESS[arm] = (0, len(b.data))
-        async for done in client.upload(b.data, slot=b.index, first_timeout_s=60):
-            PROGRESS[arm] = (done, len(b.data))
+        # Already in the second slot (an earlier try that stopped half way: the other arm failed):
+        # not sent again (the arm refuses it, "no free slot"), only marked.
+        if any(s.hash == b.hash and not s.active for s in before):
+            PROGRESS[arm] = (1, 1)
+            EXPECTED.discard(arm)
             bars()
+        else:
+            other = [s for s in before if not s.active and (s.pending or s.permanent)]
+            if other:
+                say(f"\n    {RED}{arm}: another build waits in the second slot, marked for install "
+                    f"({other[0].version}): scripts/ota.sh reset installs it, then flash again{OFF}")
+                return client, False, False
+            PROGRESS[arm] = (0, len(b.data))
+            PACE[arm] = (0.0, time.monotonic())
+            async for done in client.upload(b.data, slot=b.index, first_timeout_s=60):
+                PROGRESS[arm] = (done, len(b.data))
+                PACE[arm] = (done / len(b.data), time.monotonic())
+                bars()
+                await keep_pace(arm, EXPECTED)
         staged = await states(client)
         if not any(s.hash == b.hash and not s.active for s in staged):
             say(f"\n    {RED}{arm}: the image is not in the second slot{OFF}")
@@ -360,6 +413,8 @@ async def flash_together(arms, order, build, args):
     """
     say(f"{BOLD}both arms at once{OFF}: " + ", ".join(arms[a][1] for a in order))
     t0 = time.monotonic()
+    EXPECTED.clear()
+    EXPECTED.update(order)
     staged = await asyncio.gather(*(stage_arm(a, arms[a][0], arms[a][1], build, args) for a in order),
                                   return_exceptions=True)
     say(f"  {time.monotonic() - t0:.0f} s")
@@ -374,19 +429,24 @@ async def flash_together(arms, order, build, args):
                 await c.disconnect()
             except Exception:  # noqa: BLE001
                 pass
-        say(f"{RED}stopped: {', '.join(failed)} did not take it; neither arm restarts, nothing changed.{OFF}")
+        say(f"{RED}stopped: {', '.join(failed)} did not take it; neither arm restarts now.{OFF}")
+        say("The glasses keep running the build they have. Flash again: what each arm already received")
+        say("is kept (not sent again); keep the glasses near the Mac until both restart.")
         return False
     if not any(x[2] for x in staged):
-        say(f"    {GREEN}both already run this build{OFF} (--force to flash it again)")
+        say(f"    {GREEN}both already run this build{OFF} (to restart them: scripts/ota.sh reset)")
         for c in clients:
             await c.disconnect()
-        return True
+        return "nothing"
     say(f"    {GREEN}both have it, marked for install{OFF}: restarting both (do not take them out of power now)")
-    for c in clients:
+    # Both at the same moment (one after the other waited for the first's answer, up to 5 s: an
+    # arm restarting goes before it answers).
+    async def reset(c):
         try:
             await c.request(ResetWrite(), timeout_s=5)
         except Exception:  # noqa: BLE001 - the arm may go before it answers
             pass
+    await asyncio.gather(*(reset(c) for c in clients))
     for c in clients:
         try:
             await c.disconnect()
@@ -397,11 +457,36 @@ async def flash_together(arms, order, build, args):
     ok = True
     for a in order:
         back = await came_back(a)
-        if back:
-            say(f"    {GREEN}{back}: glyphOS is running{OFF}")
-        else:
+        if not back:
             say(f"    {RED}{a} did not come back as glyphOS: scripts/ota.sh list{OFF}")
             ok = False
+            continue
+        # Back, but did it restart? (a restart that did not reach it: the build still waiting in
+        # its second slot, the lens on "RESTARTING"). Asked, and restarted again if so.
+        for attempt in range(2):
+            try:
+                c = await connect(arms[a][0])
+                now = await states(c)
+                waiting = [b for b in build if not any(s.hash == b.hash and s.active for s in now)]
+                if waiting and attempt == 0:
+                    say(f"    {a}: the restart did not reach it, restarting it again")
+                    try:
+                        await c.request(ResetWrite(), timeout_s=5)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    await c.disconnect()
+                    await came_back(a)
+                    continue
+                await c.disconnect()
+                if waiting:
+                    say(f"    {RED}{a} still runs the old build: scripts/ota.sh reset{OFF}")
+                    ok = False
+                else:
+                    say(f"    {GREEN}{back}: glyphOS {firmware_version_of(now, build)} is running{OFF}")
+                break
+            except Exception as e:  # noqa: BLE001
+                say(f"    {DIM}{a}: could not ask it ({why(e)}){OFF}")
+                break
     return ok
 
 
@@ -435,8 +520,11 @@ async def cmd_flash(args):
             return 1
     if len(order) == 2 and all(arms[a][1].startswith("glyphOS") for a in order) and not args.one_by_one:
         ok = await flash_together(arms, order, build, args)
+        if ok == "nothing":
+            say(f"{GREEN}nothing to do.{OFF}")
+            return 0
         if ok:
-            say(f"{GREEN}done.{OFF} Both arms restart with the new build (the splash says its version).")
+            say(f"{GREEN}done.{OFF} Both arms run the new build.")
         return 0 if ok else 1
     ok = True
     for arm in order:

@@ -17,6 +17,8 @@ void mic_listen(bool on);
  */
 void mic_prime(bool on);
 bool mic_on(void);
+/* The voice the microphone hears now, 0-255 (Juno's bars with no phone). */
+uint8_t mic_level(void);
 /* Pieces of sound lost since the microphone was last turned on. */
 uint32_t mic_dropped(void);
 

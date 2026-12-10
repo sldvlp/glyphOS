@@ -32,7 +32,7 @@ LOG_MODULE_REGISTER(lens, LOG_LEVEL_INF);
  *     [9] releases (the end of a long press) so far
  */
 #define MAGIC 0x67
-#define VERSION 9 /* 1: 0.3, 2: the view, 3: the numbers, 4: the clock, 5: the timing, 6: acks and app frames, 7: brightness, 8: releases, 9: home (a 3 s hold) */
+#define VERSION 12 /* 12: Juno with no app on both lenses (byte 10, bits 5-6); 11: the slave's frame time (bytes 14-15 of its taps), the frame in half-ms;  1: 0.3, 2: the view, 3: the numbers, 4: the clock, 5: the timing, 6: acks and app frames, 7: brightness, 8: releases, 9: home (a 3 s hold), 10: the update as one (byte 16; the frame in ms, byte 15) */
 #define KIND_STATE 1
 #define KIND_TAPS 2
 #define PKT_LEN 44
@@ -59,7 +59,8 @@ static int64_t state_sent_at;          /* master: when this state number first w
 static uint8_t timed_no;               /* master: the state whose ack was timed */
 static int32_t rtt_ms = 30;            /* master: there and back, smoothed (ms) */ /* this arm's, for the other one */
 static atomic_t peer_battery = ATOMIC_INIT(255);
-static atomic_t peer_update, peer_update_at;
+static atomic_t own_frame, peer_frame; /* frame times (10 us units): this arm's, the other's (0: unknown) */
+static atomic_t peer_update, peer_update_at, master_saw_me;
 
 static void send(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(repeat, send);
@@ -82,10 +83,14 @@ static void send(struct k_work *w)
 		uint8_t b[6] = {v->on, v->tab, v->page, v->switcher, v->highlight, v->changes};
 		memcpy(p + 3, b, sizeof b);
 		p[9] = n->battery;
-		p[10] = (uint8_t)((n->link ? 1 : 0) | (n->lang & 7) << 1); /* the language in the bits above */
+		/* The link (bit 0), the language (bits 1-3), the app answering (bit 4). */
+		p[10] = (uint8_t)((n->link & 1) | (n->lang & 7) << 1 | (n->link & 2 ? 1 << 4 : 0) | (n->juno_local & 3) << 5);
 		sys_put_le16(n->heap_free_kb, p + 11);
 		sys_put_le16(n->heap_size_kb, p + 13);
-		sys_put_le16(n->frame_us10, p + 15);
+		/* The frame's time in ms (one byte); byte 16 the update as one (byte 17 is the packet's
+		 * sequence: the update put there was overwritten by it, and the left lens showed a
+		 * counter as "updating", over and over). */
+		p[15] = (uint8_t)MIN(n->frame_us10 / 50, 255); /* in half-ms: both lenses' average (server.c) */
 		sys_put_le32(n->uptime_s, p + 18);
 		sys_put_le16(n->messages, p + 22);
 		sys_put_le32(n->frames, p + 24);
@@ -95,6 +100,8 @@ static void send(struct k_work *w)
 		p[41] = v->app_seq;
 		p[42] = n->brightness;
 		p[43] = own_update;
+		/* The update as one: the master's figure for both arms, the one both lenses show. */
+		p[16] = lens_update_overall();
 	} else {
 		p[2] = KIND_TAPS;
 		memcpy(p + 3, counts, 3);
@@ -106,6 +113,7 @@ static void send(struct k_work *w)
 		p[11] = own_battery;
 		p[12] = touch_downs;
 		p[13] = touch_ups;
+		sys_put_le16((uint16_t)atomic_get(&own_frame), p + 14); /* its frame time, for the average */
 		p[43] = own_update;
 	}
 	bool unacked = board_is_right() && acked_no != state_no && resends < RESEND_MAX;
@@ -191,14 +199,30 @@ int64_t lens_shared_now(void)
 
 static void received(const uint8_t *p, size_t len)
 {
-	if (len < PKT_LEN || p[0] != MAGIC || p[1] != VERSION) {
+	if (len >= 2 && p[0] == MAGIC && p[1] != VERSION) {
+		/* The other arm runs another glyphOS: nothing it says is understood, and the lenses go
+		 * apart (one on, one off). Said in the log; the app says to update both. */
+		static int64_t said;
+		if (k_uptime_get() - said > 10000) {
+			said = k_uptime_get();
+			LOG_WRN("the other arm speaks link version %u, this one %u: update both arms", p[1], VERSION);
+		}
+		return;
+	}
+	if (len < PKT_LEN || p[0] != MAGIC) {
 		return;
 	}
 	/* The other arm being updated (0: not), and the slave's battery. */
-	atomic_set(&peer_update, p[43]);
+	uint8_t was = (uint8_t)atomic_set(&peer_update, p[43]);
 	atomic_set(&peer_update_at, (atomic_val_t)k_uptime_get_32());
+	if (p[2] == KIND_STATE) {
+		atomic_set(&master_saw_me, p[16]); /* the update as one, as the master has it */
+	} else if (was != p[43]) {
+		k_work_reschedule(&repeat, K_NO_WAIT); /* the master: the slave's new % to it at once */
+	}
 	if (p[2] == KIND_TAPS) {
 		atomic_set(&peer_battery, p[11]);
+		atomic_set(&peer_frame, sys_get_le16(p + 14));
 	}
 	if (p[2] == KIND_STATE && follow_cb) {
 		static struct lens_state last;
@@ -209,15 +233,15 @@ static void received(const uint8_t *p, size_t len)
 		s.view = (struct gsys_view){.on = p[3], .tab = p[4], .page = p[5],
 					    .switcher = p[6], .highlight = p[7], .changes = p[8],
 					    .at = sys_get_le32(p + 32), .app_seq = p[41]};
-		s.numbers = (struct lens_numbers){.battery = p[9], .link = (uint8_t)(p[10] & 1), .lang = (uint8_t)((p[10] >> 1) & 7),
+		s.numbers = (struct lens_numbers){.battery = p[9], .link = (uint8_t)((p[10] & 1) | ((p[10] >> 4) & 1) << 1), .lang = (uint8_t)((p[10] >> 1) & 7),
 						  .heap_free_kb = sys_get_le16(p + 11),
 						  .heap_size_kb = sys_get_le16(p + 13),
-						  .frame_us10 = sys_get_le16(p + 15),
+						  .frame_us10 = (uint16_t)(p[15] * 50),
 						  .messages = sys_get_le16(p + 22),
 						  .uptime_s = sys_get_le32(p + 18),
 						  .frames = sys_get_le32(p + 24),
 						  .clock_min = sys_get_le32(p + 28),
-						  .brightness = p[42]};
+						  .brightness = p[42], .juno_local = (uint8_t)((p[10] >> 5) & 3)};
 		if (!have || memcmp(&s, &last, sizeof s) != 0) {
 			have = true;
 			last = s;
@@ -339,6 +363,16 @@ void lens_gesture(enum gesture g)
 	k_work_reschedule(&repeat, K_NO_WAIT);
 }
 
+void lens_set_frame(uint32_t frame_us)
+{
+	atomic_set(&own_frame, (atomic_val_t)MIN(frame_us / 10, 0xffff));
+}
+
+uint32_t lens_peer_frame_us(void)
+{
+	return (uint32_t)atomic_get(&peer_frame) * 10;
+}
+
 void lens_set_own(uint8_t battery, uint8_t update)
 {
 	k_mutex_lock(&lock, K_FOREVER);
@@ -351,6 +385,20 @@ void lens_set_own(uint8_t battery, uint8_t update)
 	if (changed) {
 		k_work_reschedule(&repeat, K_NO_WAIT);
 	}
+}
+
+uint8_t lens_update_overall(void)
+{
+	/*
+	 * The glasses as one device: one figure for the update, the slower arm's (0 none, 1 + percent).
+	 * The master works it out from its own and the slave's; the slave shows the master's.
+	 */
+	if (board_is_right()) {
+		uint8_t a = own_update, b = lens_peer_update();
+		return !a ? b : !b ? a : MIN(a, b);
+	}
+	bool master = (uint32_t)k_uptime_get_32() - (uint32_t)atomic_get(&peer_update_at) <= 3000;
+	return master ? (uint8_t)atomic_get(&master_saw_me) : own_update;
 }
 
 uint8_t lens_peer_update(void)

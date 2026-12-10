@@ -93,11 +93,11 @@ Object.assign(ES, {"Whisper is on this phone: it hears every language, with no n
 Object.assign(FR, {"Whisper is on this phone: it hears every language, with no network.": "Whisper est sur ce téléphone : il comprend toutes les langues, sans réseau.", "Download it once, on Wi-Fi: until then Juno, Transcribe and Translate cannot hear.": "Téléchargez-le une fois, en Wi-Fi : d'ici là Juno, Transcrire et Traduire ne peuvent pas entendre."});
 Object.assign(DE, {"Whisper is on this phone: it hears every language, with no network.": "Whisper ist auf diesem Telefon: es versteht jede Sprache, ohne Netz.", "Download it once, on Wi-Fi: until then Juno, Transcribe and Translate cannot hear.": "Einmal laden, im WLAN: bis dahin können Juno, Mitschrift und Übersetzer nicht hören."});
 Object.assign(PT, {"Whisper is on this phone: it hears every language, with no network.": "O Whisper está neste telefone: entende todas as línguas, sem rede.", "Download it once, on Wi-Fi: until then Juno, Transcribe and Translate cannot hear.": "Descarregue-o uma vez, com Wi-Fi: até lá o Juno, Transcrever e Traduzir não conseguem ouvir."});
-Object.assign(IT, {"Debug: send the log": "Debug: invia il log", "Getting Whisper ready…": "Sto preparando Whisper…", "Share": "Condividi", "Whisper is loading on this phone: ready in about {s}": "Whisper si sta caricando su questo telefono: pronto tra circa {s}", "Whisper is loading on this phone: a few more seconds": "Whisper si sta caricando su questo telefono: ancora qualche secondo"});
-Object.assign(ES, {"Debug: send the log": "Depuración: enviar el registro", "Getting Whisper ready…": "Preparando Whisper…", "Share": "Compartir", "Whisper is loading on this phone: ready in about {s}": "Whisper se está cargando en este teléfono: listo en unos {s}", "Whisper is loading on this phone: a few more seconds": "Whisper se está cargando en este teléfono: unos segundos más"});
-Object.assign(FR, {"Debug: send the log": "Débogage : envoyer le journal", "Getting Whisper ready…": "Préparation de Whisper…", "Share": "Partager", "Whisper is loading on this phone: ready in about {s}": "Whisper se charge sur ce téléphone : prêt dans environ {s}", "Whisper is loading on this phone: a few more seconds": "Whisper se charge sur ce téléphone : encore quelques secondes"});
-Object.assign(DE, {"Debug: send the log": "Debug: Protokoll senden", "Getting Whisper ready…": "Whisper wird vorbereitet…", "Share": "Teilen", "Whisper is loading on this phone: ready in about {s}": "Whisper lädt auf diesem Telefon: bereit in etwa {s}", "Whisper is loading on this phone: a few more seconds": "Whisper lädt auf diesem Telefon: noch ein paar Sekunden"});
-Object.assign(PT, {"Debug: send the log": "Depuração: enviar o registo", "Getting Whisper ready…": "A preparar o Whisper…", "Share": "Partilhar", "Whisper is loading on this phone: ready in about {s}": "O Whisper está a carregar neste telefone: pronto dentro de cerca de {s}", "Whisper is loading on this phone: a few more seconds": "O Whisper está a carregar neste telefone: mais uns segundos"});
+Object.assign(IT, {"Debug log copied": "Log di debug copiato", "Whisper has been loading on this phone for {s}: almost ready": "Whisper si sta caricando su questo telefono da {s}: quasi pronto", "Debug: send the log": "Debug: invia il log", "Getting Whisper ready…": "Sto preparando Whisper…", "Share": "Condividi", "Whisper is loading on this phone: ready in about {s}": "Whisper si sta caricando su questo telefono: pronto tra circa {s}", "Whisper is loading on this phone: a few more seconds": "Whisper si sta caricando su questo telefono: ancora qualche secondo"});
+Object.assign(ES, {"Debug log copied": "Registro de depuración copiado", "Whisper has been loading on this phone for {s}: almost ready": "Whisper lleva {s} cargándose en este teléfono: casi listo", "Debug: send the log": "Depuración: enviar el registro", "Getting Whisper ready…": "Preparando Whisper…", "Share": "Compartir", "Whisper is loading on this phone: ready in about {s}": "Whisper se está cargando en este teléfono: listo en unos {s}", "Whisper is loading on this phone: a few more seconds": "Whisper se está cargando en este teléfono: unos segundos más"});
+Object.assign(FR, {"Debug log copied": "Journal de débogage copié", "Whisper has been loading on this phone for {s}: almost ready": "Whisper se charge sur ce téléphone depuis {s} : presque prêt", "Debug: send the log": "Débogage : envoyer le journal", "Getting Whisper ready…": "Préparation de Whisper…", "Share": "Partager", "Whisper is loading on this phone: ready in about {s}": "Whisper se charge sur ce téléphone : prêt dans environ {s}", "Whisper is loading on this phone: a few more seconds": "Whisper se charge sur ce téléphone : encore quelques secondes"});
+Object.assign(DE, {"Debug log copied": "Debug-Protokoll kopiert", "Whisper has been loading on this phone for {s}: almost ready": "Whisper lädt seit {s} auf diesem Telefon: fast bereit", "Debug: send the log": "Debug: Protokoll senden", "Getting Whisper ready…": "Whisper wird vorbereitet…", "Share": "Teilen", "Whisper is loading on this phone: ready in about {s}": "Whisper lädt auf diesem Telefon: bereit in etwa {s}", "Whisper is loading on this phone: a few more seconds": "Whisper lädt auf diesem Telefon: noch ein paar Sekunden"});
+Object.assign(PT, {"Debug log copied": "Registo de depuração copiado", "Whisper has been loading on this phone for {s}: almost ready": "O Whisper está a carregar neste telefone há {s}: quase pronto", "Debug: send the log": "Depuração: enviar o registo", "Getting Whisper ready…": "A preparar o Whisper…", "Share": "Partilhar", "Whisper is loading on this phone: ready in about {s}": "O Whisper está a carregar neste telefone: pronto dentro de cerca de {s}", "Whisper is loading on this phone: a few more seconds": "O Whisper está a carregar neste telefone: mais uns segundos"});
 // The apps' names: every tile, title and button in the language chosen.
 const APP_NAMES: Record<string, Record<string, string>> = {
   it: { Assistant: "Assistente", Navigator: "Navigatore", Translate: "Traduttore", Transcribe: "Trascrivi", Notes: "Note", Notifications: "Notifiche", Timer: "Timer", Weather: "Meteo", News: "Notizie", Stocks: "Borsa", Music: "Musica", Dashboard: "Home" },
@@ -106,12 +106,55 @@ const APP_NAMES: Record<string, Record<string, string>> = {
   de: { Assistant: "Assistent", Navigator: "Navigation", Translate: "Übersetzer", Transcribe: "Mitschrift", Notes: "Notizen", Notifications: "Mitteilungen", Timer: "Timer", Weather: "Wetter", News: "Nachrichten", Stocks: "Börse", Music: "Musik", Dashboard: "Start" },
   pt: { Assistant: "Assistente", Navigator: "Navegador", Translate: "Tradutor", Transcribe: "Transcrever", Notes: "Notas", Notifications: "Notificações", Timer: "Temporizador", Weather: "Tempo", News: "Notícias", Stocks: "Bolsa", Music: "Música", Dashboard: "Início" },
 };
+Object.assign(IT, {"<b>Update needed.</b> The glasses run glyphOS {g}, this app {a}: they must be the same. On the Mac: <code>scripts/update.sh</code>.": "<b>Serve l'aggiornamento.</b> Gli occhiali hanno glyphOS {g}, questa app {a}: devono essere la stessa versione. Sul Mac: <code>scripts/update.sh</code>."});
+Object.assign(ES, {"<b>Update needed.</b> The glasses run glyphOS {g}, this app {a}: they must be the same. On the Mac: <code>scripts/update.sh</code>.": "<b>Hace falta actualizar.</b> Las gafas tienen glyphOS {g}, esta app {a}: deben ser la misma versión. En el Mac: <code>scripts/update.sh</code>."});
+Object.assign(FR, {"<b>Update needed.</b> The glasses run glyphOS {g}, this app {a}: they must be the same. On the Mac: <code>scripts/update.sh</code>.": "<b>Mise à jour nécessaire.</b> Les lunettes ont glyphOS {g}, cette app {a} : elles doivent avoir la même version. Sur le Mac : <code>scripts/update.sh</code>."});
+Object.assign(DE, {"<b>Update needed.</b> The glasses run glyphOS {g}, this app {a}: they must be the same. On the Mac: <code>scripts/update.sh</code>.": "<b>Update nötig.</b> Die Brille hat glyphOS {g}, diese App {a}: sie müssen dieselbe Version haben. Auf dem Mac: <code>scripts/update.sh</code>."});
+Object.assign(PT, {"<b>Update needed.</b> The glasses run glyphOS {g}, this app {a}: they must be the same. On the Mac: <code>scripts/update.sh</code>.": "<b>É preciso atualizar.</b> Os óculos têm glyphOS {g}, esta app {a}: devem ter a mesma versão. No Mac: <code>scripts/update.sh</code>."});
+Object.assign(IT, {"Reading the arms' logs…": "Leggo le log dei bracci…"});
+Object.assign(ES, {"Reading the arms' logs…": "Leo los registros de las patillas…"});
+Object.assign(FR, {"Reading the arms' logs…": "Je lis les journaux des branches…"});
+Object.assign(DE, {"Reading the arms' logs…": "Lese die Logs der Bügel…"});
+Object.assign(PT, {"Reading the arms' logs…": "A ler os registos das hastes…"});
+Object.assign(IT, {"The touch bars, from here: tap, double tap, hold. As on the glasses.": "Le barre touch, da qui: tap, doppio tap, tieni premuto. Come sugli occhiali.", "Left touch bar": "Barra touch sinistra", "Right touch bar": "Barra touch destra"});
+Object.assign(ES, {"The touch bars, from here: tap, double tap, hold. As on the glasses.": "Las barras táctiles, desde aquí: toque, doble toque, mantener. Como en las gafas.", "Left touch bar": "Barra táctil izquierda", "Right touch bar": "Barra táctil derecha"});
+Object.assign(FR, {"The touch bars, from here: tap, double tap, hold. As on the glasses.": "Les barres tactiles, d'ici : toucher, double toucher, maintenir. Comme sur les lunettes.", "Left touch bar": "Barre tactile gauche", "Right touch bar": "Barre tactile droite"});
+Object.assign(DE, {"The touch bars, from here: tap, double tap, hold. As on the glasses.": "Die Touch-Leisten, von hier: tippen, doppelt tippen, halten. Wie auf der Brille.", "Left touch bar": "Linke Touch-Leiste", "Right touch bar": "Rechte Touch-Leiste"});
+Object.assign(PT, {"The touch bars, from here: tap, double tap, hold. As on the glasses.": "As barras táteis, daqui: toque, toque duplo, manter. Como nos óculos.", "Left touch bar": "Barra tátil esquerda", "Right touch bar": "Barra tátil direita"});
+Object.assign(IT, {"Automatic: Gemma 3 1B for quick things, 4B for the rest (3.3 GB)": "Automatico: Gemma 3 1B per le cose rapide, 4B per il resto (3,3 GB)", "Gemma 3 4B: Italian, many languages (2.5 GB)": "Gemma 3 4B: italiano, molte lingue (2,5 GB)", "Gemma 3 1B: very quick, simpler answers (0.8 GB)": "Gemma 3 1B: velocissimo, risposte più semplici (0,8 GB)"});
+Object.assign(ES, {"Automatic: Gemma 3 1B for quick things, 4B for the rest (3.3 GB)": "Automático: Gemma 3 1B para lo rápido, 4B para el resto (3,3 GB)", "Gemma 3 4B: Italian, many languages (2.5 GB)": "Gemma 3 4B: italiano, muchos idiomas (2,5 GB)", "Gemma 3 1B: very quick, simpler answers (0.8 GB)": "Gemma 3 1B: muy rápido, respuestas más simples (0,8 GB)"});
+Object.assign(FR, {"Automatic: Gemma 3 1B for quick things, 4B for the rest (3.3 GB)": "Automatique : Gemma 3 1B pour le rapide, 4B pour le reste (3,3 Go)", "Gemma 3 4B: Italian, many languages (2.5 GB)": "Gemma 3 4B : italien, beaucoup de langues (2,5 Go)", "Gemma 3 1B: very quick, simpler answers (0.8 GB)": "Gemma 3 1B : très rapide, réponses plus simples (0,8 Go)"});
+Object.assign(DE, {"Automatic: Gemma 3 1B for quick things, 4B for the rest (3.3 GB)": "Automatisch: Gemma 3 1B für Schnelles, 4B für den Rest (3,3 GB)", "Gemma 3 4B: Italian, many languages (2.5 GB)": "Gemma 3 4B: Italienisch, viele Sprachen (2,5 GB)", "Gemma 3 1B: very quick, simpler answers (0.8 GB)": "Gemma 3 1B: sehr schnell, einfachere Antworten (0,8 GB)"});
+Object.assign(PT, {"Automatic: Gemma 3 1B for quick things, 4B for the rest (3.3 GB)": "Automático: Gemma 3 1B para o rápido, 4B para o resto (3,3 GB)", "Gemma 3 4B: Italian, many languages (2.5 GB)": "Gemma 3 4B: italiano, muitas línguas (2,5 GB)", "Gemma 3 1B: very quick, simpler answers (0.8 GB)": "Gemma 3 1B: muito rápido, respostas mais simples (0,8 GB)"});
+Object.assign(IT, {"Automatic: Qwen 3.5 2B for quick things, 4B for the rest (4.4 GB)": "Automatico: Qwen 3.5 2B per le cose rapide, 4B per il resto (4,4 GB)", "Qwen 3.5 4B: the smartest that fits, made for tools (3 GB)": "Qwen 3.5 4B: il più intelligente che ci sta, fatto per gli strumenti (3 GB)", "Qwen 3.5 2B: quick, made for tools (1.4 GB)": "Qwen 3.5 2B: rapido, fatto per gli strumenti (1,4 GB)"});
+Object.assign(ES, {"Automatic: Qwen 3.5 2B for quick things, 4B for the rest (4.4 GB)": "Automático: Qwen 3.5 2B para lo rápido, 4B para el resto (4,4 GB)", "Qwen 3.5 4B: the smartest that fits, made for tools (3 GB)": "Qwen 3.5 4B: el más inteligente que cabe, hecho para herramientas (3 GB)", "Qwen 3.5 2B: quick, made for tools (1.4 GB)": "Qwen 3.5 2B: rápido, hecho para herramientas (1,4 GB)"});
+Object.assign(FR, {"Automatic: Qwen 3.5 2B for quick things, 4B for the rest (4.4 GB)": "Automatique : Qwen 3.5 2B pour le rapide, 4B pour le reste (4,4 Go)", "Qwen 3.5 4B: the smartest that fits, made for tools (3 GB)": "Qwen 3.5 4B : le plus intelligent qui tienne, fait pour les outils (3 Go)", "Qwen 3.5 2B: quick, made for tools (1.4 GB)": "Qwen 3.5 2B : rapide, fait pour les outils (1,4 Go)"});
+Object.assign(DE, {"Automatic: Qwen 3.5 2B for quick things, 4B for the rest (4.4 GB)": "Automatisch: Qwen 3.5 2B für Schnelles, 4B für den Rest (4,4 GB)", "Qwen 3.5 4B: the smartest that fits, made for tools (3 GB)": "Qwen 3.5 4B: das klügste, das passt, für Werkzeuge gemacht (3 GB)", "Qwen 3.5 2B: quick, made for tools (1.4 GB)": "Qwen 3.5 2B: schnell, für Werkzeuge gemacht (1,4 GB)"});
+Object.assign(PT, {"Automatic: Qwen 3.5 2B for quick things, 4B for the rest (4.4 GB)": "Automático: Qwen 3.5 2B para o rápido, 4B para o resto (4,4 GB)", "Qwen 3.5 4B: the smartest that fits, made for tools (3 GB)": "Qwen 3.5 4B: o mais inteligente que cabe, feito para ferramentas (3 GB)", "Qwen 3.5 2B: quick, made for tools (1.4 GB)": "Qwen 3.5 2B: rápido, feito para ferramentas (1,4 GB)"});
+Object.assign(IT, {"Claude, for the hardest requests (optional)": "Claude, per le richieste più difficili (facoltativo)", "With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.": "Con la sua chiave Anthropic, Juno passa a Claude ciò che il modello del telefono non sa fare bene (ragionamenti difficili, testi lunghi, analisi) e ciò in cui fallisce. Solo quelle richieste vanno online; tutto il resto resta sul telefono."});
+Object.assign(ES, {"Claude, for the hardest requests (optional)": "Claude, para las peticiones más difíciles (opcional)", "With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.": "Con su clave de Anthropic, Juno pasa a Claude lo que el modelo del teléfono no hace bien (razonamientos difíciles, textos largos, análisis) y lo que no logra. Solo esas peticiones van en línea; todo lo demás se queda en el teléfono."});
+Object.assign(FR, {"Claude, for the hardest requests (optional)": "Claude, pour les demandes les plus difficiles (facultatif)", "With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.": "Avec votre clé Anthropic, Juno confie à Claude ce que le modèle du téléphone ne fait pas bien (raisonnements difficiles, longs textes, analyses) et ce qu'il rate. Seules ces demandes passent en ligne ; tout le reste reste sur le téléphone."});
+Object.assign(DE, {"Claude, for the hardest requests (optional)": "Claude, für die schwierigsten Anfragen (optional)", "With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.": "Mit Ihrem Anthropic-Schlüssel gibt Juno an Claude ab, was das Modell des Telefons nicht gut kann (schwieriges Denken, lange Texte, Analysen) und woran es scheitert. Nur diese Anfragen gehen online; alles andere bleibt auf dem Telefon."});
+Object.assign(PT, {"Claude, for the hardest requests (optional)": "Claude, para os pedidos mais difíceis (opcional)", "With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.": "Com a sua chave da Anthropic, o Juno passa ao Claude o que o modelo do telefone não faz bem (raciocínios difíceis, textos longos, análises) e o que falha. Só esses pedidos vão online; todo o resto fica no telefone."});
 for (const [code, d] of [["it", IT], ["es", ES], ["fr", FR], ["de", DE], ["pt", PT]] as const) Object.assign(d, APP_NAMES[code]);
 const DICTS: Record<string, Record<string, string>> = { it: IT, es: ES, fr: FR, de: DE, pt: PT };
 const original = new WeakMap<Node, string>();
 const originalAttr = new WeakMap<Element, Record<string, string>>();
 let dict: Record<string, string> | null = null;
 let observer: MutationObserver | null = null;
+/**
+ * Any language's text → its English: a text set from code already translated (t("Delete") →
+ * "Elimina") was taken for an original and stayed "Elimina" when the language changed. Known in
+ * any language, it is turned back into its English and translated anew.
+ */
+let english: Map<string, string> | null = null;
+function toEnglish(text: string): string {
+  if (!english) {
+    english = new Map();
+    for (const d of Object.values(DICTS)) for (const [en, tr] of Object.entries(d)) if (!english.has(tr)) english.set(tr, en);
+  }
+  return english.get(text) ?? text;
+}
 
 function swapText(n: Text): void {
   const raw = n.nodeValue ?? "";
@@ -120,7 +163,7 @@ function swapText(n: Text): void {
   const back = original.get(n);
   // Set again from code (in English): that is the new original.
   // Still the one we put there (translated from `back`)? Then `back` is the English.
-  const en = back !== undefined && (back === key || Object.values(DICTS).some(d => d[back] === key)) ? back : key;
+  const en = back !== undefined && (back === key || Object.values(DICTS).some(d => d[back] === key)) ? back : toEnglish(key);
   original.set(n, en);
   const want = dict?.[en] ?? en;
   if (want !== key) n.nodeValue = raw.replace(key, want);
@@ -132,7 +175,7 @@ function swapAttrs(el: Element): void {
     if (!v) continue;
     const saved = originalAttr.get(el) ?? {};
     const was = saved[a];
-    const en = was && (was === v || Object.values(DICTS).some(d => d[was] === v)) ? was : v;
+    const en = was && (was === v || Object.values(DICTS).some(d => d[was] === v)) ? was : toEnglish(v);
     saved[a] = en;
     originalAttr.set(el, saved);
     const want = dict?.[en] ?? en;
@@ -144,7 +187,7 @@ function walk(root: Node): void {
   if (root.nodeType === Node.TEXT_NODE) return swapText(root as Text);
   if (root.nodeType !== Node.ELEMENT_NODE) return;
   const el = root as Element;
-  if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.tagName === "TEXTAREA" || el.closest?.("pre, .chat, .note-card, #notes-list")) return;
+  if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.tagName === "TEXTAREA" || el.closest?.("pre, .chat, .note-card, #notes-list, #mem-list, .bubble")) return;
   swapAttrs(el);
   for (const c of [...el.childNodes]) walk(c);
 }

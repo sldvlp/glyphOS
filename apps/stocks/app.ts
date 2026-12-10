@@ -69,7 +69,7 @@ function draw(ui: UI, dir = 0): void {
   const sym = syms[sel];
   const q = quotes.get(sym);
   if (page !== "list" && q && typeof q !== "string") {
-    const s = page_(ui).header(page === "info" ? shortName(sym) : q.name, `${sel + 1} / ${syms.length}`);
+    const s = page_(ui).header(shortName(sym), `${sel + 1} / ${syms.length}`);
     if (page === "chart") chart(s, ui, q);
     else info(s, ui, q, sym);
     s.hints(["tap", "next"], ["double", HINT[page]]);
@@ -95,50 +95,53 @@ function draw(ui: UI, dir = 0): void {
   ui.show(s);
 }
 
-/** Its price, big, and the last five days as a line. */
+/**
+ * Its price, big, top left; the last five days drawn small under it; on the right the day's change,
+ * its range today and over 52 weeks, the volume (in its currency, said once).
+ */
 function chart(s: ReturnType<UI["screen"]>, ui: UI, q: Quote): void {
-  const num = money(q).replace(/[^\d.]/g, "");
-  s.text(num, 40, 46, { font: "digits", level: 15 });
-  s.text(q.currency, 48 + ui.measure(num, "digits"), 70, { font: "small", level: 9 });
-  s.text(`${pct(q.change)} TODAY`, 600, 52, { font: "small", right: true, level: q.change >= 0 ? 15 : 9 });
-  // At most 48 points: the shape is the same, the list a third of the size.
+  const num = money(q).replace(/[^\d.,]/g, "");
+  s.text(num, 40, 42, { font: "digits", level: 15 });
+  s.text(q.currency, 48 + ui.measure(num, "digits"), 66, { font: "small", level: 9 });
+  // The chart: at most 48 points (the same shape, a third of the list), under the price.
   const all = q.points;
   const step = Math.max(1, Math.ceil(all.length / 48));
   const pts = all.filter((_, i) => i % step === 0 || i === all.length - 1);
+  const x0 = 40, w = 330, y0 = 98, h = 56;
   if (pts.length > 1) {
     const lo = Math.min(...pts), hi = Math.max(...pts);
-    const x0 = 40, w = 560, y0 = 100, h = 70;
     const y = (v: number) => Math.round(y0 + h - (hi > lo ? ((v - lo) / (hi - lo)) * h : h / 2));
     s.box(x0, y0 + h + 2, w, 1, { fill: 3 });
     for (let i = 1; i < pts.length; i++) {
       const xa = Math.round(x0 + ((i - 1) / (pts.length - 1)) * w), xb = Math.round(x0 + (i / (pts.length - 1)) * w);
       s.line(xa, y(pts[i - 1]), xb, y(pts[i]), 15);
     }
-    s.text("5 DAYS", 600, 72, { font: "small", right: true, level: 5 });
+    s.text("5 DAYS", x0, y0 + h + 5, { font: "small", level: 5 });
+    s.text(`${price(lo)} - ${price(hi)}`, x0 + w, y0 + h + 5, { font: "small", right: true, level: 5 });
   }
+  // On the right: what it did, labelled.
+  const rows: [string, string, number][] = [["TODAY", pct(q.change), q.change >= 0 ? 15 : 10]];
+  if (q.dayLow != null && q.dayHigh != null) rows.push(["DAY RANGE", `${price(q.dayLow)} - ${price(q.dayHigh)}`, 12]);
+  if (q.yearLow != null && q.yearHigh != null) rows.push(["52 WEEKS", `${price(q.yearLow)} - ${price(q.yearHigh)}`, 12]);
+  if (q.volume) rows.push(["VOLUME", amount(q.volume), 12]);
+  rows.forEach(([label, value, level], i) => {
+    const y = 44 + i * 30;
+    s.text(label, 400, y, { font: "small", level: 6 });
+    s.text(value, 600, y + 10, { font: "read", right: true, level });
+  });
 }
 
-/** The company: its name, the day's and the year's range, the volume, its sector, who it is. */
+/** Who the company is: its sector and exchange, and what Wikipedia says, in the small font. */
 function info(s: ReturnType<UI["screen"]>, ui: UI, q: Quote, sym: string): void {
   wantAbout(sym);
   const a = abouts.get(sym);
   const name = (typeof a === "object" ? a.name : q.longName) ?? q.name;
-  const right = `${money(q)}  ${pct(q.change)}`;
-  const room = 560 - ui.measure(right) - 20;
-  let shown = name;
-  while (shown.length > 3 && ui.measure(shown) > room) shown = shown.slice(0, -1);
-  s.text(shown === name ? name : `${shown.trimEnd()}...`, 40, 42, { level: 15 });
-  s.text(right, 600, 42, { right: true, level: q.change >= 0 ? 15 : 10 });
-  const facts: string[] = [];
-  if (q.dayLow != null && q.dayHigh != null) facts.push(`DAY ${price(q.dayLow)}-${price(q.dayHigh)}`);
-  if (q.yearLow != null && q.yearHigh != null) facts.push(`52W ${price(q.yearLow)}-${price(q.yearHigh)}`);
-  if (q.volume) facts.push(`VOL ${amount(q.volume)}`);
-  s.text(facts.join("   "), 40, 74, { font: "small", level: 9 });
   const where = [typeof a === "object" ? a.industry ?? a.sector : undefined, q.exchange].filter(Boolean).join("  ·  ");
-  if (where) s.text(where.toUpperCase(), 40, 96, { font: "small", level: 6 });
-  if (a === "loading" || a === undefined) s.text("...", 40, 118, { level: 6 });
+  s.text(name, 40, 40, { font: "read", level: 15 });
+  if (where) s.text(where.toUpperCase(), 40, 60, { font: "small", level: 6 });
+  if (a === "loading" || a === undefined) s.text("...", 40, 86, { level: 6 });
   else if (typeof a === "object" && a.summary) {
-    ui.wrap(a.summary, 560).slice(0, 2).forEach((l, i) => s.text(l, 40, 118 + i * 27, { level: 12 }));
+    ui.wrap(a.summary, 560, "read").slice(0, 5).forEach((l, i) => s.text(l, 40, 78 + i * 19, { font: "read", level: 12 }));
   }
 }
 

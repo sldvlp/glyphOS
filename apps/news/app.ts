@@ -11,7 +11,7 @@ import { takeIntent } from "../../runtime/src/intent.ts";
 import { uiLang } from "../../runtime/src/lang.ts";
 import { article, headlines, newsFeeds, translateAll, type Feed, type Headline } from "../../runtime/src/news.ts";
 
-const ROWS = 3, LINES = 4, WIDTH = 560, MAX = 12;
+const ROWS = 3, WIDTH = 560, MAX = 12;
 let feed = 0;
 let items: Headline[] = [];
 let titles: string[] = []; // the headlines as shown: translated once done (those on show first)
@@ -75,11 +75,16 @@ async function load(ui: UI, k: number, last = false): Promise<void> {
   void translateNear();
 }
 
+/**
+ * The article: its title on top (big, on the first page; small after), the text under it in the
+ * smaller reading font, five lines a page.
+ */
 function paginate(ui: UI): void {
-  const lines = [...ui.wrap(readingTitle, WIDTH).map(t => `\u0001${t}`), ...body.flatMap(p => ui.wrap(p, WIDTH))];
-  pages = [];
-  for (let i = 0; i < lines.length; i += LINES) pages.push(lines.slice(i, i + LINES));
-  if (!pages.length) pages = [[`\u0001${readingTitle}`]];
+  const lines = body.flatMap(p => ui.wrap(p, WIDTH, "read"));
+  const top = ui.wrap(readingTitle, WIDTH).slice(0, 2);
+  const first = top.length > 1 ? 4 : 5;
+  pages = [lines.slice(0, first)];
+  for (let i = first; i < lines.length; i += 5) pages.push(lines.slice(i, i + 5));
   page = Math.min(page, pages.length - 1);
 }
 
@@ -137,10 +142,19 @@ function draw(ui: UI, dir = 0): void {
     s.header(name.slice(0, 24), translating || fetching ? " " : pages.length > 1 ? `${page + 1} / ${pages.length}` : ago(reading.date));
     if (fetching) busy(ui, s, "Loading the article");
     else if (translating) busy(ui, s, "Translating");
-    pages[page].forEach((l, i) => {
-      const title = l.startsWith("\u0001");
-      s.text(title ? l.slice(1) : l, 40, 48 + i * 30, { level: title ? 15 : 11 });
-    });
+    let y = 44;
+    if (page === 0) {
+      // The title, big, on the first page.
+      for (const t of ui.wrap(readingTitle, WIDTH).slice(0, 2)) { s.text(t, 40, y, { level: 15 }); y += 28; }
+      y += 4;
+    } else {
+      // After it: the title small, the text under it.
+      let t = readingTitle.toUpperCase();
+      while (t.length > 3 && ui.measure(`${t}...`, "small") > WIDTH) t = t.slice(0, -1);
+      s.text(t === readingTitle.toUpperCase() ? t : `${t.trimEnd()}...`, 40, y, { font: "small", level: 7 });
+      y += 22;
+    }
+    (pages[page] ?? []).forEach((l, i) => s.text(l, 40, y + i * 20, { font: "read", level: 12 }));
     s.hints(["tap", page + 1 < pages.length ? "next" : "back"], ["double", "back"]);
     ui.show(s);
     return;
