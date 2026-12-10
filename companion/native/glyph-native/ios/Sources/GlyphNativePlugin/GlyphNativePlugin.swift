@@ -51,12 +51,14 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func whisperStatus(_ call: CAPPluginCall) {
         let w = LocalWhisper.shared
         // Downloaded but not in memory yet: prepared now, in the background (the app polls).
-        if w.isDownloaded, !w.isReady, !w.isPreparing, w.prepareError == nil { Task { await w.prepare() } }
+        // A load that failed (the app went to the background while loading): tried again.
+        if w.isDownloaded, !w.isReady, !w.isPreparing { Task { await w.prepare() } }
         var out: [String: Any] = ["downloaded": w.isDownloaded, "downloading": w.isDownloading, "ready": w.isReady,
-                                  "preparing": w.isDownloaded && !w.isReady && w.prepareError == nil,
+                                  "preparing": w.isDownloaded && !w.isReady,
                                   "model": LocalWhisper.variant, "size": LocalWhisper.size]
         if let e = w.prepareError { out["error"] = e }
         out["seconds"] = w.preparingFor
+        out["expected"] = w.expectedSeconds
         call.resolve(out)
     }
 
@@ -66,8 +68,10 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 try await LocalWhisper.shared.download { [weak self] fraction in
                     self?.notifyListeners("whisperProgress", data: ["fraction": fraction])
                 }
-                call.resolve(["done": true]) // at once; then prepared in the background (whisperStatus)
-                Task { await LocalWhisper.shared.prepare() }
+                // Downloaded: made ready before saying so (part of the download, for the user: no
+                // second wait afterwards).
+                await LocalWhisper.shared.prepare()
+                call.resolve(["done": true])
             } catch {
                 call.reject("Whisper: \(error.localizedDescription)")
             }

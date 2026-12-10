@@ -55,14 +55,22 @@ function render(text: string, font: Font): { levels: Uint8Array; width: number; 
 
 const curves = new Set(["smoothstep", "inQuad", "outQuad", "inOutQuad", "inCubic", "outCubic", "inOutCubic"]);
 
-/** Plain ASCII, as the glasses' fonts have it: accents dropped, quotes and dashes made simple. */
+/**
+ * Text as the glasses' fonts have it: ASCII and Latin-1 (è, à, ñ, ü, ç, ß, « », °), one byte a
+ * letter; any other accent dropped (ő → o), quotes and dashes made simple; line breaks kept.
+ */
 export function ascii(text: string): string {
   return text
-    .replace(/ß/g, "ss").replace(/æ/g, "ae").replace(/Æ/g, "AE").replace(/œ/g, "oe").replace(/Œ/g, "OE").replace(/ø/g, "o").replace(/Ø/g, "O")
-    .normalize("NFD").replace(/[̀-ͯ]/g, "")
-    .replace(/[‘’´‚]/g, "'").replace(/[“”«»„]/g, '"').replace(/[¿¡]/g, "")
-    .replace(/[–—]/g, "-").replace(/…/g, "...").replace(/ /g, " ")
-    .replace(/[^\x20-\x7e]/g, "");
+    .replace(/æ/g, "ae").replace(/Æ/g, "AE").replace(/œ/g, "oe").replace(/Œ/g, "OE")
+    .replace(/[‘’´‚]/g, "'").replace(/[“”„]/g, '"')
+    .replace(/[–—]/g, "-").replace(/…/g, "...").replace(/[\u00a0\u202f]/g, " ").replace(/\u00ad/g, "")
+    .normalize("NFC")
+    .replace(/[^\n\x20-\x7e\u00a1-\u00ff]/gu, c => c.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, ""));
+}
+
+/** The text as the bytes the glasses read: one byte a letter (Latin-1, after ascii()). */
+export function latin1(text: string): Uint8Array {
+  return Uint8Array.from(ascii(text), c => c.charCodeAt(0) & 0xff);
 }
 
 export function wrap(text: string, width: number, font: Font = "text"): string[] {

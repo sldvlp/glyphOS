@@ -16,13 +16,13 @@ let shown = "";
 let page = 0; // of the answer on show: what it drew first, then its words
 let shownReply = "";
 
-/** The answer's pages here: the visual's (a list, a table, a chart), then the words, three lines each. */
+/** The answer's pages here: the words, four lines each (the smaller reading font), then the visual's. */
 function answerPages(ui: UI): { visual: number; text: string[][] } {
   const v = juno.visual ? visualPages(juno.visual, ui) : 0;
-  const lines = juno.reply ? ui.wrap(juno.reply, WIDTH) : [];
+  const lines = juno.reply ? ui.wrap(juno.reply, WIDTH, "read") : [];
   const text: string[][] = [];
-  // The whole message first, three lines a page; then what it drew (a table, a list, a chart).
-  for (let i = 0; i < lines.length; i += 3) text.push(lines.slice(i, i + 3));
+  // The whole message first, four lines a page; then what it drew (a table, a list, a chart).
+  for (let i = 0; i < lines.length; i += 4) text.push(lines.slice(i, i + 4));
   return { visual: v, text };
 }
 
@@ -43,7 +43,7 @@ function draw(ui: UI): void {
     if (juno.heardSoFar) ui.wrap(`«${juno.heardSoFar}»`, WIDTH).slice(-1).forEach(l => s.text(l, 320, 136, { center: true, level: 11 }));
     // A wave that follows your voice: thin bars swinging, taller in the middle and as you speak louder.
     const BARS = 41, cy = 98, gap = 11, x0 = 320 - ((BARS - 1) * gap) / 2;
-    const loud = Math.min(1, 0.1 + juno.level * 0.95);
+    const loud = Math.min(1, juno.level);
     for (let i = 0; i < BARS; i++) {
       const k = Math.abs(i - (BARS - 1) / 2) / ((BARS - 1) / 2);
       const reach = Math.max(2, Math.round((1 - k * k) * 30 * loud));
@@ -69,7 +69,7 @@ function draw(ui: UI): void {
       drawVisual(s, ui, juno.visual, page - text.length, juno.visual.title ? 90 : 72);
     } else {
       s.text(fit(ui, juno.question), 40, 44, { font: "small", level: 7 });
-      (text[page] ?? []).forEach((l, i) => s.text(l, 40, 70 + i * 30, { level: st === "error" ? 11 : 15 }));
+      (text[page] ?? []).forEach((l, i) => s.text(l, 40, 68 + i * 25, { font: "read", level: st === "error" ? 11 : 15 }));
     }
     s.hints(["tap", page + 1 < pages ? "next" : "talk"]);
   } else {

@@ -5,7 +5,7 @@ glyphOS's fonts: Inter (SIL Open Font License) rendered to 4-bit glyphs, as C.
 
     python3 tools/mkfont.py shell/fonts_inter.c [runtime/fonts/inter.json]
 
-Each font is a table of printable ASCII glyphs, all as tall as the font, packed
+Each font is a table of glyphs (printable ASCII, most with Latin-1's too), all as tall as the font, packed
 two pixels a byte with the left pixel in the high nibble (the core's image
 format), and a lookup for struct gx_font.
 """
@@ -15,23 +15,47 @@ from PIL import Image, ImageDraw, ImageFont
 FONT_DIR = "/usr/share/fonts/opentype/inter/"
 
 # name, file, size in px, height of the glyph box, baseline row, chars, id, spacing
+# Printable ASCII and the rest of Latin-1: the accented letters (è, à, ñ, ü, ç, ß...), « » ¿ ¡ °.
+LATIN = [chr(c) for c in range(32, 127)] + [chr(c) for c in range(0xA1, 0x100) if c != 0xAD]
+
 FONTS = [
-    ("text", "Inter-Regular.otf", 21, 26, 20, [chr(c) for c in range(32, 127)], 1, 1),
+    ("text", "Inter-Regular.otf", 21, 26, 20, LATIN, 1, 1),
     ("digits", "Inter-Light.otf", 50, 39, 37, list("0123456789:-. %"), 2, 3),
     # Labels: small capitals, spaced out (UPTIME, BATTERY...). All of ASCII, for the runtime too.
-    ("small", "Inter-SemiBold.otf", 13, 16, 13, [chr(c) for c in range(32, 127)], 3, 2),
+    ("small", "Inter-SemiBold.otf", 13, 16, 13, LATIN, 3, 2),
     # The clock on Home: InterDisplay Light, big.
     ("clock", "InterDisplay-Light.otf", 100, 76, 74, list("0123456789:"), 4, 2),
+    # Reading: Juno's words, smaller than "text" (four lines where three were, more on each).
+    ("read", "Inter-Regular.otf", 17, 21, 16, LATIN, 5, 1),
 ]
 
 
 def render(file, size, box_h, baseline, ch):
-    """One glyph, box_h rows tall, with the font's baseline on row `baseline`."""
+    """One glyph, box_h rows tall, with the font's baseline on row `baseline`. An accent that would
+    stick out above the box (È, Â, Å) is brought down, into the gap over the letter."""
     font = ImageFont.truetype(FONT_DIR + file, size)
     w = max(1, int(round(font.getlength(ch))))
-    img = Image.new("L", (w, box_h), 0)
-    ImageDraw.Draw(img).text((0, baseline), ch, font=font, fill=255, anchor="ls")
-    return img
+    pad = 6
+    tall = Image.new("L", (w, box_h + pad), 0)
+    ImageDraw.Draw(tall).text((0, baseline + pad), ch, font=font, fill=255, anchor="ls")
+    px = tall.load()
+    inked = [any(px[x, y] for x in range(w)) for y in range(box_h + pad)]
+    top = next((y for y, v in enumerate(inked) if v), pad)
+    over = pad - top
+    if over > 0:
+        # The accent: from the top to the first empty row; then the gap down to the letter.
+        end = top
+        while end < len(inked) and inked[end]:
+            end += 1
+        gap = 0
+        while end + gap < len(inked) and not inked[end + gap]:
+            gap += 1
+        move = max(0, min(over, gap - 1))
+        if move:
+            accent = tall.crop((0, top, w, end))
+            ImageDraw.Draw(tall).rectangle((0, top, w, end - 1), fill=0)
+            tall.paste(accent, (0, top + move))
+    return tall.crop((0, pad, w, box_h + pad))
 
 
 def pack(img):

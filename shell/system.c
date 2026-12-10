@@ -1127,7 +1127,7 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		s->juno_pages = len > 4 ? m[4] : 0;
 		s->juno_n = 0;
 		memset(s->juno_lines, 0, sizeof s->juno_lines);
-		for (size_t i = 5, k = 0; i < len && s->juno_n < 3; i++) {
+		for (size_t i = 5, k = 0; i < len && s->juno_n < JUNO_MAX_LINES; i++) {
 			if (m[i] == '\n') {
 				s->juno_n++;
 				k = 0;
@@ -1135,7 +1135,7 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 				s->juno_lines[s->juno_n][k++] = (char)m[i];
 			}
 		}
-		if (len > 5 && s->juno_n < 3 && s->juno_lines[s->juno_n][0]) {
+		if (len > 5 && s->juno_n < JUNO_MAX_LINES && s->juno_lines[s->juno_n][0]) {
 			s->juno_n++;
 		}
 		s->juno_dirty = true;
@@ -1571,12 +1571,13 @@ static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 
 /*
  * Juno over whatever is on show: a black panel along the bottom, "JUNO" and what it does in small
- * capitals, then its words (up to three lines, the host wrapped them). Listening: bars that follow
+ * capitals, then its words (up to four lines, the host wrapped them). Listening: bars that follow
  * the voice; thinking: three dots; its answer: the lines, "1/2" when there are pages.
  */
 #define JUNO_X0 24
 #define JUNO_X1 (W - 24)
 #define JUNO_BOTTOM (H - 4)
+#define JUNO_LINE 22 /* its words: the reading font, four lines at most */
 
 static int juno_height(const struct gsys *s)
 {
@@ -1586,14 +1587,15 @@ static int juno_height(const struct gsys *s)
 	if ((s->juno == 1 || s->juno == 2) && !s->juno_n) {
 		return 52;
 	}
-	return 34 + (s->juno_n ? s->juno_n : 1) * 28;
+	return 34 + (s->juno_n ? s->juno_n : 1) * JUNO_LINE;
 }
 
 static int ov_text(uint8_t *fb, const struct gx_font *f, const char *t, int x, int y, uint8_t level, int x_max)
 {
-	for (; *t; t++) {
+	while (*t) {
+		uint16_t code = gx_next_char(&t);
 		int w = 0, h = 0;
-		const uint8_t *px = f->lookup((uint8_t)*t, &w, &h);
+		const uint8_t *px = f->lookup(code, &w, &h);
 		if (!px) {
 			px = f->lookup(' ', &w, &h);
 			if (!px) {
@@ -1675,7 +1677,8 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 		 * label's row, when the words heard take the room below). */
 		const int bars = words ? 17 : 31, gap = words ? 6 : 8;
 		const int cx = words ? JUNO_X1 - 70 : (JUNO_X0 + JUNO_X1) / 2 + 60, cy = words ? y0 + 15 : y0 + 28;
-		int loud = (words ? 2 : 3) + s->juno_level * (words ? 6 : 16) / 255;
+		/* Silence: a flat line; they rise only with the voice it hears. */
+		int loud = s->juno_level * (words ? 8 : 19) / 255;
 		for (int i = 0; i < bars; i++) {
 			int k = i - bars / 2;
 			int reach = loud * (bars / 2 + 1 - (k < 0 ? -k : k)) / (bars / 2 + 1);
@@ -1704,7 +1707,7 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 	if (s->juno >= 3 || words) {
 		for (int i = 0; i < s->juno_n; i++) {
 			uint8_t lv = s->juno == 4 ? 11 : s->juno <= 2 ? 10 : 15; /* heard: a little dimmer than an answer */
-			ov_text(fb, &glyphos_font_text, s->juno_lines[i], JUNO_X0 + 16, y0 + 28 + i * 28, lv, JUNO_X1 - 8);
+			ov_text(fb, &glyphos_font_read, s->juno_lines[i], JUNO_X0 + 16, y0 + 29 + i * JUNO_LINE, lv, JUNO_X1 - 8);
 		}
 	}
 	return true;

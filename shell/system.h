@@ -28,6 +28,7 @@
 
 #define GSYS_MAX_APPS 14
 #define GSYS_NAME_MAX 20
+#define JUNO_MAX_LINES 4 /* Juno's panel: lines of words */
 
 /* What the system needs from the program around it. */
 struct gsys_port {
@@ -125,7 +126,7 @@ struct gsys {
 	uint8_t juno_level;                        /* the voice, listening (0-255) */
 	uint8_t juno_page, juno_pages;
 	uint8_t juno_n;                            /* lines */
-	char juno_lines[3][64];
+	char juno_lines[JUNO_MAX_LINES][80];
 	int juno_h;                                /* the panel's height as last drawn, 0 none */
 	int juno_drawn;                            /* the moment last drawn (its animation's step) */
 	bool juno_dirty;

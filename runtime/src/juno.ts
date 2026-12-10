@@ -10,7 +10,7 @@
  * words); a model for the rest, with the web, the notes, the calendar and the same skills as tools.
  * Typed on the phone (its Juno page), it answers there and on the glasses.
  */
-import { chat, missing, transcribe, translate, type Tool, type Turn } from "./ai.ts";
+import { chat, missing, transcribe, translate, whisperLeft, type Tool, type Turn } from "./ai.ts";
 import { concat, level, whenQuiet } from "./audio.ts";
 import { config } from "./config.ts";
 import { assistantLink } from "./intent.ts";
@@ -31,7 +31,7 @@ const FACTS: Record<Lang, string> = {
   de: "Ergebnisse aus dem Web (antworte daraus, kurz; wenn sie es nicht sagen, sag es und erfinde nichts):",
   pt: "Resultados da web (responde a partir deles, em breve; se não disserem, diz e não inventes):",
 };
-import { ascii, wrap } from "./ui.ts";
+import { ascii, latin1, wrap } from "./ui.ts";
 import type { App } from "./api.ts";
 import { appName, isHelp, type Done } from "./jarvis.ts";
 import { facts, recall, remember, tagsFor } from "./memory.ts";
@@ -104,7 +104,14 @@ export interface JunoGlasses {
 
 type State = "idle" | "listening" | "sending" | "thinking" | "answer" | "error";
 const STATE_CODE: Record<State, number> = { idle: 0, listening: 1, sending: 1, thinking: 2, answer: 3, error: 4 };
-const WIDTH = 560, LINES = 3;
+// Its words in the smaller reading font: four lines a page, about thirty letters more on each.
+const WIDTH = 560, LINES = 4, FONT = "read" as const;
+/** A message as the panel's pages: all of it, four lines a page (never cut). */
+const paged = (text: string): string[][] => {
+  const lines = wrap(text, WIDTH, FONT), out: string[][] = [];
+  for (let i = 0; i < lines.length; i += LINES) out.push(lines.slice(i, i + LINES));
+  return out.length ? out : [[""]];
+};
 
 /**
  * What the model may use. Reading, always: the web, a page, the weather, the notes, a company, the
@@ -238,6 +245,7 @@ class Juno {
 
   /** From the glasses (L2_INPUT): 6 the right bar held, 7 let go, 8 a tap on the panel, 9 a double tap. */
   input(code: number, g: JunoGlasses): void {
+    g.log?.(`Juno: input ${code} (${this.state})`);
     if (code === 6) {
       this.from = g;
       g.audioReset?.();
@@ -248,6 +256,7 @@ class Juno {
         g.send(Uint8Array.of(L2.MIC, 0));
         this.from = g;
         this.fail(deaf);
+        if (whisperLeft() !== null) this.countDown();
         return;
       }
       // The glasses turned the microphone on for this hold: nothing of the last one turns it off.
@@ -274,10 +283,13 @@ class Juno {
       } else this.finish();
     } else if (code === 8) {
       if (this.state === "listening" && this.handsFree) this.finish();
-      else if (this.state === "answer" && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(); }
+      // Tap: the next page (all of the message, never cut), away after the last.
+      else if ((this.state === "answer" || this.state === "error") && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(); }
       else if (this.state === "answer" || this.state === "error") this.hide();
     } else if (code === 9) {
       if (this.state === "listening" && this.handsFree) { this.stopListening(); this.hide(); }
+      // Double tap: the page before; on the first, away.
+      else if ((this.state === "answer" || this.state === "error") && this.page > 0) { this.page--; this.show(); this.hideLater(); }
       else if (this.state !== "thinking" && this.state !== "sending") this.hide();
     }
   }
@@ -365,6 +377,7 @@ class Juno {
     this.stopListening();
     if (mic) setTimeout(() => mic(false), 800); // the last syllable, after letting go
     this.state = "sending"; // the last pieces may still be on their way
+    this.from?.log?.(`Juno: let go after ${Date.now() - this.heldAt} ms, ${this.parts.length} pieces so far`);
     whenQuiet(() => this.heardAt, () => {
       const pcm = concat(this.parts);
       this.parts = [];
@@ -655,7 +668,7 @@ class Juno {
 
   private answer(text: string, visual?: Visual): void {
     // On the panel: the words, then what was drawn as lines (a list item a line, never a row of commas).
-    const lines = [...(text ? wrap(text, WIDTH, "text") : []), ...(visual ? visualText(visual).split("\n").flatMap(x => wrap(x, WIDTH, "text")) : [])];
+    const lines = [...(text ? wrap(text, WIDTH, FONT) : []), ...(visual ? visualText(visual).split("\n").flatMap(x => wrap(x, WIDTH, FONT)) : [])];
     if (!lines.length) lines.push("...");
     this.pages = [];
     for (let i = 0; i < lines.length; i += LINES) this.pages.push(lines.slice(i, i + LINES));
@@ -674,9 +687,28 @@ class Juno {
     this.answer(text);
   }
 
+  private waitTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Whisper still loading: the wait counted down on the lenses, until it is ready (then it says so). */
+  private countDown(): void {
+    if (this.waitTimer) clearInterval(this.waitTimer);
+    this.waitTimer = setInterval(() => {
+      const deaf = missing("speech");
+      if (this.state !== "error" || !deaf || whisperLeft() === null) {
+        clearInterval(this.waitTimer!);
+        this.waitTimer = null;
+        return;
+      }
+      this.pages = paged(deaf);
+      this.page = Math.min(this.page, this.pages.length - 1);
+      this.show();
+      this.hideLater(6000);
+    }, 1000);
+  }
+
   private fail(message: string): void {
     this.stopListening();
-    this.pages = [wrap(message, WIDTH, "text").slice(0, LINES)];
+    this.pages = paged(message);
     this.page = 0;
     this.state = "error";
     this.show();
@@ -689,7 +721,7 @@ class Juno {
     if (this.appOnShow) return; // in the Juno app the answer stays
     const chars = (this.pages[this.page] ?? []).join(" ").length;
     this.hideTimer = setTimeout(() => {
-      if (this.state === "answer" && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(); }
+      if ((this.state === "answer" || this.state === "error") && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(ms); }
       else this.hide();
     }, ms ?? Math.min(25_000, 5000 + chars * 70));
   }
@@ -726,9 +758,9 @@ class Juno {
     // The Juno app on show draws it all: no panel over it.
     const code = this.appOnShow ? 0 : STATE_CODE[this.state];
     // Listening, thinking: what it heard (the last two lines of it); an answer: its page.
-    const heard = code >= 1 && code <= 2 && this.heardSoFar ? wrap(`«${this.heardSoFar}»`, WIDTH, "text").slice(-2) : [];
+    const heard = code >= 1 && code <= 2 && this.heardSoFar ? wrap(`«${this.heardSoFar}»`, WIDTH, FONT).slice(-2) : [];
     const lines = code >= 3 ? (this.pages[this.page] ?? []) : heard;
-    const text = new TextEncoder().encode(lines.map(x => ascii(x).slice(0, 63)).join("\n"));
+    const text = latin1(lines.map(x => ascii(x).slice(0, 79)).join("\n"));
     const msg = new Uint8Array(5 + text.length);
     msg.set([L2.JUNO, code, Math.round(this.voice * 255), this.page, code >= 3 ? this.pages.length : 0]);
     msg.set(text, 5);

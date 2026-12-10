@@ -68,6 +68,25 @@ if [ "$target" = ios ]; then
   "$pb" -c "Add :UIBackgroundModes array" "$plist"
   "$pb" -c "Add :UIBackgroundModes:0 string bluetooth-central" "$plist"
   "$pb" -c "Add :UIBackgroundModes:1 string location" "$plist"
+  # More memory for the app: Whisper (632 MB) and Gemma (2.5 GB) in it together, without iOS
+  # closing it. Xcode adds the capability to the App ID by itself (automatic signing).
+  ent=ios/App/App/App.entitlements
+  if [ ! -f "$ent" ]; then
+    cat > "$ent" <<'ENT'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
+</dict>
+</plist>
+ENT
+  fi
+  proj=ios/App/App.xcodeproj/project.pbxproj
+  if ! grep -q CODE_SIGN_ENTITLEMENTS "$proj"; then
+    perl -pi -e 's|^(\s*)INFOPLIST_FILE = App/Info.plist;|$1CODE_SIGN_ENTITLEMENTS = App/App.entitlements;\n$1INFOPLIST_FILE = App/Info.plist;|' "$proj"
+  fi
 fi
 
 if [ "$target" = android ]; then

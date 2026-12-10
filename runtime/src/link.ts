@@ -2,6 +2,7 @@
 /** Link v2 (shell/link_v2.h): the messages, and how they are cut for Bluetooth (firmware/src/link.h). */
 
 import { langCode } from "./lang.ts";
+import { latin1 } from "./ui.ts";
 
 export const L2 = {
   HELLO: 0x01, TABS: 0x02, TIME: 0x03, SELECT: 0x04, BEGIN: 0x06, BRIGHTNESS: 0x07, MIC: 0x08, ANCS: 0x09, MIRROR: 0x0a, BADGE: 0x0b, LANG: 0x0c, JUNO: 0x0d,
@@ -26,7 +27,7 @@ export function language(): Uint8Array {
 export function tabs(names: string[]): Uint8Array {
   const parts: number[] = [L2.TABS, names.length];
   for (const n of names) {
-    const name = new TextEncoder().encode(n.slice(0, 20));
+    const name = latin1(n).slice(0, 20); // one byte a letter, as the glasses' fonts read it
     parts.push(name.length, ...name);
   }
   return Uint8Array.from(parts);

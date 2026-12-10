@@ -61,12 +61,25 @@ static int glyph_id(struct gx_glyphs *g, const struct gx_font *f, uint16_t code,
 	return id;
 }
 
+uint16_t gx_next_char(const char **s)
+{
+	const unsigned char *p = (const unsigned char *)*s;
+	/* UTF-8 for Latin-1 (two bytes, C2/C3 then a continuation): the letter it stands for. */
+	if ((p[0] == 0xC2 || p[0] == 0xC3) && (p[1] & 0xC0) == 0x80) {
+		*s += 2;
+		return (uint16_t)(((p[0] & 0x1F) << 6) | (p[1] & 0x3F));
+	}
+	*s += 1;
+	return p[0];
+}
+
 int gx_text_width(const struct gx_font *f, const char *s)
 {
 	int x = 0, n = 0;
-	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+	while (*s) {
+		uint16_t code = gx_next_char(&s);
 		int w = 0, h = 0;
-		if (f->lookup(*p, &w, &h)) {
+		if (f->lookup(code, &w, &h)) {
 			x += w + f->spacing;
 			n++;
 		}
@@ -78,10 +91,11 @@ int gx_dl_text(struct gx_dl *d, struct gx_glyphs *g, const struct gx_font *f, co
 	       const struct gx_move *m, uint8_t brightness, const struct gx_opts *o)
 {
 	int x0 = x;
-	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+	while (*s) {
+		uint16_t code = gx_next_char(&s);
 		int w = 0;
-		int id = glyph_id(g, f, *p, &w);
-		if (id >= 0 && *p != ' ') {
+		int id = glyph_id(g, f, code, &w);
+		if (id >= 0 && code != ' ') {
 			gx_dl_image(d, (uint16_t)id, gx_mx(m, x), gx_my(m, y), brightness, true, false, o);
 		}
 		if (w > 0) {

@@ -1232,10 +1232,11 @@ static void run(void *a, void *b, void *c)
 		 */
 		static int64_t frame_began;
 		int64_t due = frame_began + GX_FRAME_MS - k_uptime_get();
-		k_timeout_t wait = gsys_animating(&gs) || gsys_overlay_moving(&gs) || level_at >= 0 ? K_MSEC(due > 0 ? due : 0)
+		/* Never 0: 2 ms at least, so the threads below this one (the mirror, the radio's work) run too. */
+		k_timeout_t wait = gsys_animating(&gs) || gsys_overlay_moving(&gs) || level_at >= 0 ? K_MSEC(due > 2 ? due : 2)
 									      : K_MSEC(IDLE_POLL_MS);
 		while (k_msgq_get(&events, &ev, wait) == 0) {
-			wait = K_NO_WAIT;
+			wait = K_NO_WAIT; /* the rest of the events at once */
 			k_mutex_lock(&lock, K_FOREVER);
 			if (ev == EV_TOUCH) {
 				if (!touch_err) {

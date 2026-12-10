@@ -25,7 +25,7 @@ import type { CfwSession, DisplayList, Expr } from "@gabrielevierti/glyph/cfw";
 export type Gesture = "tap" | "double" | "hold" | "release";
 export type Curve = "linear" | "smoothstep" | "inQuad" | "outQuad" | "inOutQuad" | "inCubic" | "outCubic" | "inOutCubic";
 export type Coord = number | Expr;
-export type Font = "text" | "small" | "digits" | "clock";
+export type Font = "text" | "small" | "digits" | "clock" | "read";
 
 export interface TextOptions {
   /**

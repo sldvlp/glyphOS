@@ -51,6 +51,9 @@ void gx_glyphs_init(struct gx_glyphs *g, struct gx_ctx *c, uint16_t first, uint1
 /* Forget every glyph (before building a new screen from scratch). */
 void gx_glyphs_reset(struct gx_glyphs *g);
 
+/* The next letter of `s`, and `s` moved past it: a byte (ASCII, Latin-1), or a Latin-1 letter
+ * written as UTF-8 (two bytes), as text from the phone's notifications comes. */
+uint16_t gx_next_char(const char **s);
 int gx_text_width(const struct gx_font *f, const char *s);
 /* Draws `s` with its top-left at x, y (moved by `m`). Returns the width. */
 int gx_dl_text(struct gx_dl *d, struct gx_glyphs *g, const struct gx_font *f, const char *s, int x, int y,

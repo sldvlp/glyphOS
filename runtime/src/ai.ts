@@ -35,10 +35,14 @@ export function setDeviceModel(m: { ready: boolean; name?: string }): void { dev
  * being loaded (a minute or two the very first time), or ready; null until known.
  */
 let whisperOnPhone: "none" | "preparing" | "ready" | null = null;
-let preparingSince = 0;
-export function setWhisper(state: "none" | "preparing" | "ready", seconds = 0): void {
+let readyBy = 0; // when it should be loaded: the last load's length, counted from its start
+export function setWhisper(state: "none" | "preparing" | "ready", seconds = 0, expected = 45): void {
   whisperOnPhone = state;
-  preparingSince = state === "preparing" ? Date.now() - seconds * 1000 : 0;
+  readyBy = state === "preparing" ? Date.now() + (expected - seconds) * 1000 : 0;
+}
+/** Seconds left until Whisper is loaded (a countdown; 0: any moment now); null when not loading. */
+export function whisperLeft(): number | null {
+  return whisperOnPhone === "preparing" ? Math.max(0, Math.round((readyBy - Date.now()) / 1000)) : null;
 }
 export const hasWhisper = (): boolean => whisperOnPhone === "ready" || whisperOnPhone === "preparing";
 
@@ -49,16 +53,27 @@ export function missing(kind: "chat" | "speech"): string | null {
     const has = kind === "chat" ? platform().deviceChat : platform().deviceTranscribe;
     if (!has) return "This device has no model of its own: pick another in the settings";
     if (kind === "speech" && whisperOnPhone === "preparing") {
-      const said: Record<string, string> = {
-        it: "Whisper si sta preparando sul telefono (da {s}; solo la prima volta): le dico io quando è pronto",
-        es: "Whisper se está preparando en el teléfono (desde hace {s}; solo la primera vez): le aviso cuando esté listo",
-        fr: "Whisper se prépare sur le téléphone (depuis {s} ; la première fois seulement) : je vous dis quand il est prêt",
-        de: "Whisper wird auf dem Telefon vorbereitet (seit {s}; nur beim ersten Mal): ich sage Bescheid, wenn es bereit ist",
-        pt: "O Whisper está a preparar-se no telefone (há {s}; só da primeira vez): eu aviso quando estiver pronto",
+      const left = whisperLeft() ?? 0;
+      const soon: Record<string, string> = {
+        it: "Whisper si sta caricando sul telefono: pronto tra circa {s}. Glielo dico io",
+        en: "Whisper is loading on the phone: ready in about {s}. I'll tell you",
+        es: "Whisper se está cargando en el teléfono: listo en unos {s}. Yo le aviso",
+        fr: "Whisper se charge sur le téléphone : prêt dans environ {s}. Je vous préviens",
+        de: "Whisper lädt auf dem Telefon: bereit in etwa {s}. Ich sage Bescheid",
+        pt: "O Whisper está a carregar no telefone: pronto dentro de cerca de {s}. Eu aviso",
       };
-      const secs = Math.max(0, Math.round((Date.now() - preparingSince) / 1000));
-      const s = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
-      return (said[ai().me || "it"] ?? "Whisper is getting ready on the phone (for {s}; the first time only): I'll tell you when it's ready").replace("{s}", s);
+      const now: Record<string, string> = {
+        it: "Whisper si sta caricando sul telefono: ancora qualche secondo. Glielo dico io",
+        en: "Whisper is loading on the phone: a few more seconds. I'll tell you",
+        es: "Whisper se está cargando en el teléfono: unos segundos más. Yo le aviso",
+        fr: "Whisper se charge sur le téléphone : encore quelques secondes. Je vous préviens",
+        de: "Whisper lädt auf dem Telefon: noch ein paar Sekunden. Ich sage Bescheid",
+        pt: "O Whisper está a carregar no telefone: mais uns segundos. Eu aviso",
+      };
+      const me = ai().me || "it";
+      if (left <= 2) return now[me] ?? now.en;
+      const s = left >= 60 ? `${Math.floor(left / 60)} min ${left % 60} s` : `${left} s`;
+      return (soon[me] ?? soon.en).replace("{s}", s);
     }
     if (kind === "speech" && whisperOnPhone === "none") {
       const said: Record<string, string> = {

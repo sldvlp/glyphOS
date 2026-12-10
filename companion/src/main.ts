@@ -7,7 +7,7 @@ import { App as Cap } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { config, onConfig } from "../../runtime/src/config.ts";
 import { setStatusSource, type ArmTech } from "../../runtime/src/status.ts";
-import { setDeviceModel, setWhisper } from "../../runtime/src/ai.ts";
+import { setDeviceModel, setWhisper, whisperLeft } from "../../runtime/src/ai.ts";
 /** "google/gemma-3-1b-it-GGUF/…q4_k_m.gguf" -> "gemma-3-1b-it". */
 const shortModel = (m: string) => (m.split("/")[1] ?? m).replace(/-GGUF$/i, "");
 import { visualHtml } from "../../runtime/src/visual.ts";
@@ -91,10 +91,35 @@ pair.onLog = log;
 // The glasses' messages one after the other: an app opening (TAB) is done before the hold that
 // follows it (the right bar's shortcut: the Assistant, then "hold") reaches it.
 let inbox: Promise<void> = Promise.resolve();
+// The page drawn again after the glasses' messages, a few times a second at most, never for the
+// microphone's pieces: drawn (and translated) after each of the 50 pieces a second, the app fell
+// seconds behind, the voice reached Juno after it had stopped listening (0.1 s of a sentence).
+let renderLater: ReturnType<typeof setTimeout> | null = null;
+const renderSoon = () => { if (!renderLater) renderLater = setTimeout(() => { renderLater = null; render(); }, 250); };
+// What happened, for the debug file (Juno's page, Debug): the messages, how late they were dealt
+// with, the microphone's pieces a half second at a time.
+const trace: string[] = [];
+const traced = (line: string) => { trace.push(`${(performance.now() / 1000).toFixed(3)}  ${line}`); if (trace.length > 1500) trace.splice(0, 300); };
+let au = { n: 0, first: -1, last: -1, lag: 0, since: 0 };
+const auFlush = () => { if (au.n) traced(`audio ×${au.n} seq ${au.first}-${au.last}, late by ≤${au.lag.toFixed(0)} ms (juno ${juno.state})`); au = { n: 0, first: -1, last: -1, lag: 0, since: performance.now() }; };
+(globalThis as any).glyphTrace = trace;
 pair.onMessage = m => {
   if (m[0] === L2.VIEW) return lens.view(m.subarray(1)); // what the lenses show: the app's lens
   if (m[0] === L2.FRAME) return; // pixels: not asked for any more
-  inbox = inbox.then(() => glasses.received(m)).catch(e => log(`message: ${(e as Error).message}`)).then(render);
+  const came = performance.now();
+  if (m[0] !== L2.AUDIO) traced(`in 0x${m[0].toString(16)}${m.length > 1 ? ` ${m[1]}` : ""} (${m.length} B)`);
+  inbox = inbox.then(() => {
+    const lag = performance.now() - came;
+    if (m[0] === L2.AUDIO) {
+      if (au.first < 0) au.first = m[1];
+      au.last = m[1]; au.n++; au.lag = Math.max(au.lag, lag);
+      if (performance.now() - au.since > 500) auFlush();
+    } else {
+      if (au.n) auFlush();
+      if (lag > 100) traced(`  dealt with ${lag.toFixed(0)} ms late`);
+    }
+    return glasses.received(m);
+  }).catch(e => log(`message: ${(e as Error).message}`)).then(() => { if (m[0] !== L2.AUDIO) renderSoon(); });
 };
 
 // ── what the lenses show: the app's own lens (glyphOS in WebAssembly, following the glasses) ──
@@ -1039,6 +1064,26 @@ async function setup(): Promise<void> {
     $("#juno-audio").textContent = pcm ? `${(pcm.length / 16000).toLocaleString(undefined, { maximumFractionDigits: 1 })} s` + (lastAudio.at ? ` · ${t("lost on the way")}: ${lastAudio.lostPct}%` : "") : "";
   };
   setInterval(() => { if (lastAudio.at !== shownAt) audioInfo(); }, 1000);
+  // Debug: everything that says where the voice stops, as a file to send.
+  $("#juno-debug").onclick = async () => {
+    auFlush();
+    const w = await GlyphNative.whisperStatus().catch(() => null);
+    const c = config().ai;
+    const text = [
+      `glyphOS ${__APP_VERSION__} debug, ${new Date().toISOString()}`,
+      `arms: ${JSON.stringify(info)}`,
+      `connected: L ${!!pair.arms.L?.connected} R ${!!pair.arms.R?.connected}`,
+      `juno: state ${juno.state}, last audio ${juno.lastPcm ? (juno.lastPcm.length / 16000).toFixed(2) + " s" : "none"}, ${JSON.stringify(lastAudio)}`,
+      `whisper: ${JSON.stringify(w)}`,
+      `settings: me ${c.me}, chat ${c.chat.provider}, speech ${c.speech.provider}`,
+      `ua: ${navigator.userAgent}`,
+      "", "── log (newest first) ──", ...logLines,
+      "", "── trace (oldest first) ──", ...trace,
+    ].join("\n");
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+    try { await GlyphNative.shareFile({ data: toBase64(new TextEncoder().encode(text)), name: `glyphos-debug-${stamp}.txt` }); }
+    catch (e) { toast((e as Error).message); }
+  };
   // The same audio as a file, to send (AirDrop, Messages): to hear it elsewhere, or to look into it.
   $("#juno-share").onclick = async () => {
     const pcm = juno.lastPcm;
@@ -1402,12 +1447,22 @@ async function setup(): Promise<void> {
 
   // Whisper on the phone: glyphOS's own speech recognition (every language, offline), downloaded once.
   let hasWhisperReady: boolean | null = null;
+  let whisperPoll: ReturnType<typeof setTimeout> | null = null, whisperSeen = false;
+  const said = (sel: string, text: string) => { if ($(sel).textContent !== text) $(sel).textContent = text; };
   const whisperState = async () => {
+    // One loop at a time, however many times it is asked for.
+    if (whisperPoll) { clearTimeout(whisperPoll); whisperPoll = null; }
     const w = await GlyphNative.whisperStatus().catch(() => null);
-    const box = $("#whisper-state").closest(".for-device") as HTMLElement;
-    if (!w) { box.hidden = true; setWhisper("none"); return; }
+    // Not answered (the phone busy loading it): asked again, the box left as it is (never hidden:
+    // only the service picked decides that, fields()).
+    if (!w) {
+      if (whisperSeen) whisperPoll = setTimeout(whisperState, 2000);
+      else { ($("#whisper-state").closest(".for-device") as HTMLElement).hidden = true; setWhisper("none"); } // no Whisper here (not the iPhone)
+      return;
+    }
+    whisperSeen = true;
     const was = hasWhisperReady;
-    setWhisper(!w.downloaded ? "none" : w.ready ? "ready" : "preparing", w.seconds ?? 0);
+    setWhisper(!w.downloaded ? "none" : w.ready ? "ready" : "preparing", w.seconds ?? 0, w.expected ?? 45);
     hasWhisperReady = !!w.ready;
     // Ready after waiting: Juno says so, on the glasses.
     if (w.ready && was === false) {
@@ -1415,21 +1470,26 @@ async function setup(): Promise<void> {
       juno.notice(ready[config().ai.me || "it"] ?? ready.en);
       toast(t("Whisper ready: it listens now"));
     }
-    // Being loaded (the first time: a minute or two): asked again until it is ready.
-    if (w.downloaded && !w.ready && !w.error) setTimeout(whisperState, 3000);
-    $("#whisper-state").textContent = w.downloaded
+    // Being loaded: a countdown, each second, until it is ready.
+    const loading = w.downloaded && !w.ready; // a failed load is tried again by itself
+    if (loading) whisperPoll = setTimeout(whisperState, 1000);
+    const left = whisperLeft() ?? 0;
+    const wait = left > 2
+      ? t("Whisper is loading on this phone: ready in about {s}").replace("{s}", left >= 60 ? `${Math.floor(left / 60)} min ${left % 60} s` : `${left} s`)
+      : t("Whisper is loading on this phone: a few more seconds");
+    said("#whisper-state", w.downloaded
       ? w.ready ? t("Whisper is on this phone: it hears every language, with no network.")
-        : w.error ? `Whisper: ${w.error}`
-        : `${t("Whisper is getting ready on this phone (the first time only, a couple of minutes)…")} ${w.seconds ?? 0} s`
-      : `${t("glyphOS's own speech recognition: Whisper large-v3-turbo")} (${w.size}). ${t("Download it once, on Wi-Fi: until then Juno, Transcribe and Translate cannot hear.")}`;
-    $("#whisper-dl").textContent = t(w.downloaded ? "Delete" : w.downloading ? "Downloading…" : "Download");
+        : wait
+      : `${t("glyphOS's own speech recognition: Whisper large-v3-turbo")} (${w.size}). ${t("Download it once, on Wi-Fi: until then Juno, Transcribe and Translate cannot hear.")}`);
+    said("#whisper-dl", t(w.downloaded ? "Delete" : w.downloading ? "Downloading…" : "Download"));
     ($("#whisper-dl") as HTMLButtonElement).disabled = w.downloading;
     ($("#whisper-dl") as HTMLButtonElement).dataset.state = w.downloaded ? "delete" : "download";
   };
   GlyphNative.addListener("whisperProgress", p => {
     $("#whisper-bar").hidden = false;
     ($("#whisper-bar").firstElementChild as HTMLElement).style.width = `${Math.round(p.fraction * 100)}%`;
-    $("#whisper-state").textContent = `${t("Downloading…")} ${Math.round(p.fraction * 100)}%`;
+    // Downloaded: made ready as part of the download (one wait, not two).
+    $("#whisper-state").textContent = p.fraction >= 1 ? t("Getting Whisper ready…") : `${t("Downloading…")} ${Math.round(p.fraction * 100)}%`;
   }).catch(() => {});
   $("#whisper-dl").onclick = async () => {
     const b = $("#whisper-dl") as HTMLButtonElement;

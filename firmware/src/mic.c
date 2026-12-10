@@ -19,7 +19,14 @@ LOG_MODULE_REGISTER(mic, LOG_LEVEL_INF);
 /* Even's firmware: +12 dB (0.5 dB steps, 0x28 is 0 dB). */
 #define GAIN 0x40
 
-K_MEM_SLAB_DEFINE_STATIC(blocks, BLOCK_BYTES, 8, 4);
+/*
+ * The driver's blocks: made afresh each time the microphone starts (start). The PDM driver can keep
+ * a block when it is stopped (one in flight); stop after stop, the slab ran dry, and the
+ * microphone gave a few pieces (0.1 s) and then nothing, until the glasses were restarted.
+ */
+#define BLOCKS 8
+static char __aligned(4) block_buf[BLOCKS * BLOCK_BYTES];
+static struct k_mem_slab blocks;
 
 /*
  * The microphone never waits for Bluetooth: if it did, the PDM driver would run out of blocks
@@ -96,6 +103,12 @@ static int start(void)
 		.channel = {.req_num_streams = 1, .req_num_chan = 1},
 	};
 	cfg.channel.req_chan_map_lo = dmic_build_channel_map(0, 0, PDM_CHAN_LEFT);
+	/* Stopped, the driver holds none of them: all eight back, whatever an earlier stop kept. */
+	uint32_t free_before = k_mem_slab_num_free_get(&blocks);
+	k_mem_slab_init(&blocks, block_buf, BLOCK_BYTES, BLOCKS);
+	if (free_before != BLOCKS && free_before != 0) {
+		LOG_WRN("microphone: %u of %u blocks were lost at the last stop (made anew)", BLOCKS - free_before, BLOCKS);
+	}
 	int err = dmic_configure(dmic, &cfg);
 	if (!err) {
 		nrf_pdm_gain_set(NRF_PDM0, GAIN, GAIN); /* the driver always sets 0 dB */
@@ -233,9 +246,16 @@ int mic_init(void)
 		return -ENODEV;
 	}
 	ready = true;
-	k_thread_create(&thread, mic_stack, K_THREAD_STACK_SIZEOF(mic_stack), run, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
+	/*
+	 * Above the screen's thread (6): while something moves on the lens (Juno's bars) that one
+	 * draws frame after frame without stopping, and at 7 and 8 the microphone got the processor
+	 * once every two seconds or so: one piece of 20 ms each time, the driver stalling in between
+	 * (a 9 s sentence reached the phone as 3 pieces, none lost). Their work is little: 20 ms of
+	 * sound packed, then handed to Bluetooth.
+	 */
+	k_thread_create(&thread, mic_stack, K_THREAD_STACK_SIZEOF(mic_stack), run, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
 	k_thread_name_set(&thread, "mic");
-	k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), send_run, NULL, NULL, NULL, 8, 0, K_NO_WAIT);
+	k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), send_run, NULL, NULL, NULL, 5, 0, K_NO_WAIT);
 	k_thread_name_set(&send_thread, "mic send");
 	return 0;
 }

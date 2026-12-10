@@ -10,6 +10,7 @@
 #include "netlink.h"
 #include "link.h"
 #include "link_v2.h"
+#include "mic.h"
 #include "radio.h"
 
 LOG_MODULE_REGISTER(lens, LOG_LEVEL_INF);
@@ -116,8 +117,22 @@ static void send(struct k_work *w)
 	p[PKT_SEQ] = seq;
 	sys_put_le32((uint32_t)k_uptime_get(), p + 36); /* last: as near the radio as can be */
 	netlink_esb_send(p, sizeof p);
-	if (board_is_right() && atomic_get(&host_view)) {
-		/* The phone follows too, as a third lens (its own glyphOS, drawing what the lenses show). */
+	/*
+	 * The phone follows too, as a third lens (its own glyphOS, drawing what the lenses show): once
+	 * for each new state, not at every resend to the other arm (every 12 ms, up to 40 times: with
+	 * Juno's panel moving that filled Bluetooth, and the microphone's pieces waited behind it until
+	 * they were dropped: 0.1 s of a sentence reached the phone). While the microphone streams, a
+	 * few times a second at most: the voice first.
+	 */
+	static uint8_t viewed_no = 0xff;
+	static int64_t viewed_at;
+	int64_t now_ms = k_uptime_get();
+	bool fresh = p[2] != KIND_TAPS && p[40] != viewed_no;
+	int64_t gap = mic_on() ? 300 : 40;
+	if (board_is_right() && atomic_get(&host_view) &&
+	    ((fresh && now_ms - viewed_at >= gap) || now_ms - viewed_at >= 1000)) {
+		viewed_no = p[40];
+		viewed_at = now_ms;
 		uint8_t e[2 + PKT_LEN] = {GLYPHOS_LINK_EVENT, L2_VIEW};
 		memcpy(e + 2, p, PKT_LEN);
 		radio_link_send(e, sizeof e);

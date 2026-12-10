@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.5.6 (2026-12-10)
+
+- The microphone, found with the debug log: a 9 s hold reached the phone as 3 pieces of 20 ms,
+  one every two seconds or so, none lost. While Juno's bars move, the screen's thread (priority
+  6) drew frame after frame without ever stopping, and the microphone's threads (7 and 8) got
+  the processor only now and then. They now run above it (4 and 5), and the screen's thread
+  rests 2 ms at least between frames.
+
+## 0.5.5 (2026-12-10)
+
+- The voice late by seconds: the app drew its whole page again (and translated it) after each
+  message from the glasses, the microphone's 50 pieces a second too; it fell behind, Juno heard
+  the voice after it had stopped listening (0.1-0.2 s of a sentence, 0% lost, the bars still for
+  3 s). Now the pieces go straight to Juno and the page is drawn a few times a second at most.
+- Juno's page: "Debug: send the log", a text file with the glasses' details, Whisper, the log and
+  a trace of every message and how late it was dealt with, the microphone's pieces too.
+- Juno's bars: a flat line in silence, rising only with the voice.
+- Whisper made ready as part of its download (one wait, "Getting Whisper ready…"), going on with
+  the app in the background, and tried again by itself if its loading was cut short.
+
+## 0.5.4 (2026-12-10)
+
+- The microphone, for real: with the app open, the right arm sent the phone its lens (L2_VIEW) at
+  every resend to the other arm, every 12 ms, up to 40 times for each change; Juno's panel moving
+  changes it many times a second, Bluetooth filled, and the voice's pieces waited behind it until
+  they were dropped (0.1 s of a 3 s sentence; the bars still for the first seconds). Now once for
+  each new state, and while the microphone streams a few times a second at most.
+- Whisper stays downloaded across installs: its folder kept as a path inside Application Support
+  (the app's folder changes name at every install from Xcode), and found again if it was saved
+  the old way.
+- Juno page: "Play the last audio" and "Share" full width, the audio's details under them.
+
+## 0.5.3 (2026-12-10)
+
+- The microphone after many presses: the PDM driver could keep a block at each stop, the eight
+  ran out, and holding the bar gave 0.1 s of sound and then nothing ("arrivati solo 0,1
+  secondi"), until the glasses restarted. Its blocks are made anew at every start.
+- Juno's panel: all of the message, always, four lines a page; tap for the next page, double tap
+  for the one before. The lines were sent run together (a line break was dropped: "28 s.Gli").
+
+## 0.5.2 (2026-12-10)
+
+- Whisper loaded once: Settings asking, Juno listening and the end of the download each started a
+  load of their own, two copies of the model at once ran the phone out of memory, iOS closed the
+  app and it started over ("si sta preparando" for ever). Now they all wait for the one load.
+- More memory for the app (the increased-memory-limit entitlement, added by
+  `scripts/companion.sh`): Whisper and Gemma in it together.
+- The wait for Whisper is a countdown, from how long its last load took: "pronto tra circa 30 s",
+  on the lenses (counting down each second, until Juno says it is ready) and in Settings.
+- Settings: the Whisper box is never hidden while it loads, and its text is written only when it
+  changes (it came and went).
+- Accents on the glasses: è, à, ì, ò, ù, é, ñ, ü, ç, ß, « », ¿ ¡ and ° (Latin-1) in every font,
+  the shell's and the apps'; "quando è" is no longer "quando e". Text is sent one byte a letter,
+  and the glasses read UTF-8 for those letters too (the phone's notifications).
+- Juno's words in a smaller reading font (Inter 17): four lines a page, about thirty letters
+  more on each, on the panel over every app and in the Juno app.
+
 ## 0.5.1 (2026-12-10)
 
 - Whisper is loaded on the phone's GPU: ready in seconds (on the Neural Engine its first load had
