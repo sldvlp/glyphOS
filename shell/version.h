@@ -2,5 +2,5 @@
 /* glyphOS's version: shown on the System and About pages, checked by scripts/production.sh. */
 #ifndef GLYPHOS_VERSION_H
 #define GLYPHOS_VERSION_H
-#define GLYPHOS_VERSION "0.9.5"
+#define GLYPHOS_VERSION "1.0.0"
 #endif

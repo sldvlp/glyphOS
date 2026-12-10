@@ -247,7 +247,7 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46, bo
     // Each column as wide as its widest cell (of all the pages: they do not move from one to the
     // next); too wide together, the widest give way, and a cell too long ends in "...".
     const want = v.columns.slice(0, cols).map((c, k) => Math.max(ui.measure(c.toUpperCase(), "small"), ...v.rows.map(r => ui.measure(r[k] ?? "", "read"))));
-    const gap = 18, room = 560 - gap * (cols - 1);
+    const gap = 18, room = 592 - gap * (cols - 1);
     const w = [...want];
     while (w.reduce((a, b) => a + b, 0) > room) {
       const k = w.indexOf(Math.max(...w));
@@ -257,10 +257,10 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46, bo
     }
     const spare = Math.max(0, room - w.reduce((a, b) => a + b, 0));
     const g = cols > 1 ? gap + Math.floor(spare / (cols - 1)) : 0;
-    let x = 40;
+    let x = 24;
     const xs = w.map(cw => { const at = x; x += cw + g; return at; });
     v.columns.forEach((c, k) => { if (k < cols) s.text(clip(ui, c.toUpperCase(), w[k], "small"), xs[k], y, { font: "small", level: 7 }); });
-    s.box(40, y + 19, 560, 1, { fill: 4 });
+    s.box(24, y + 19, 592, 1, { fill: 4 });
     rows.forEach((r, i) => r.forEach((c, k) => {
       if (k < cols) s.text(clip(ui, c, w[k]), xs[k], y + 24 + i * 22, { font: "read", level: k ? 12 : 15 });
     }));
@@ -269,20 +269,20 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46, bo
     const max = Math.max(...v.items.map(x => Math.abs(x.value)), 1e-9);
     const vw = Math.max(...v.items.map(x => ui.measure(`${fmt(x.value)}${v.unit ?? ""}`, "read"))) + 14;
     const lw = Math.min(180, Math.max(...v.items.map(x => ui.measure(x.label, "read"))) + 14);
-    const bw = 560 - lw - vw;
+    const bw = 592 - lw - vw;
     items.forEach((it, i) => {
       const yy = y + i * 22;
       s.text(clip(ui, it.label, lw - 14), 40, yy, { font: "read", level: 11 });
       const len = Math.max(2, Math.round((Math.abs(it.value) / max) * bw));
-      s.box(40 + lw, yy + 6, bw, 8, { fill: 2, radius: 4 });
-      s.box(40 + lw, yy + 6, len, 8, { fill: it.value < 0 ? 7 : 15, radius: 4 });
-      s.text(`${fmt(it.value)}${v.unit ?? ""}`, 600, yy, { font: "read", right: true, level: 14 });
+      s.box(24 + lw, yy + 6, bw, 8, { fill: 2, radius: 4 });
+      s.box(24 + lw, yy + 6, len, 8, { fill: it.value < 0 ? 7 : 15, radius: 4 });
+      s.text(`${fmt(it.value)}${v.unit ?? ""}`, 616, yy, { font: "read", right: true, level: 14 });
     });
   } else if (v.kind === "line") {
     const pts = v.points.filter(n => Number.isFinite(n));
     if (pts.length > 1) {
       const lo = Math.min(...pts), hi = Math.max(...pts);
-      const x0 = 40, w = 470, y0 = y + 4, h = Math.max(40, bottom - 22 - y0);
+      const x0 = 24, w = 502, y0 = y + 4, h = Math.max(40, bottom - 22 - y0);
       const yy = (n: number) => Math.round(y0 + h - (hi > lo ? ((n - lo) / (hi - lo)) * h : h / 2));
       s.box(x0, y0 + h + 2, w, 1, { fill: 3 });
       // Guide lines, dim: the top and the middle.
@@ -295,9 +295,9 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46, bo
       // The last point, a dot, with its value.
       const last = pick[pick.length - 1];
       s.box(px(pick.length - 1) - 3, yy(last) - 3, 7, 7, { fill: 15, radius: 3 });
-      s.text(`${fmt(hi)}${v.unit ?? ""}`, 600, y0 - 6, { font: "small", right: true, level: 8 });
-      s.text(`${fmt(lo)}${v.unit ?? ""}`, 600, y0 + h - 12, { font: "small", right: true, level: 8 });
-      s.text(`${fmt(last)}${v.unit ?? ""}`, 600, Math.min(y0 + h - 34, Math.max(y0 + 12, yy(last) - 9)), { font: "read", right: true, level: 15 });
+      s.text(`${fmt(hi)}${v.unit ?? ""}`, 616, y0 - 6, { font: "small", right: true, level: 8 });
+      s.text(`${fmt(lo)}${v.unit ?? ""}`, 616, y0 + h - 12, { font: "small", right: true, level: 8 });
+      s.text(`${fmt(last)}${v.unit ?? ""}`, 616, Math.min(y0 + h - 34, Math.max(y0 + 12, yy(last) - 9)), { font: "read", right: true, level: 15 });
       if (v.from) s.text(v.from.toUpperCase(), 40, y0 + h + 6, { font: "small", level: 6 });
       if (v.to) s.text(v.to.toUpperCase(), 510, y0 + h + 6, { font: "small", right: true, level: 6 });
     }
@@ -317,18 +317,22 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46, bo
       s.text(l.text, ING_X + 12, y + 20 + i * 20, { font: "read", level: 13 });
     });
   } else if (v.kind === "facts") {
-    // Three a row, two rows: the label small and dim, the value large.
-    v.items.slice(p * n, (p + 1) * n).forEach((f, i) => {
-      const x = 40 + (i % 3) * 190, yy = y + Math.floor(i / 3) * 58;
-      s.text(clip(ui, f.label.toUpperCase(), 176, "small"), x, yy, { font: "small", level: 7 });
-      s.text(clip(ui, f.value, 180, "text"), x, yy + 18, { level: 15 });
+    // Three a row, two rows: the label small and dim, the value large. Four of them go two and
+    // two, not three and one: the forecast's fourth fact sat alone under a row of empty space.
+    const shown = v.items.slice(p * n, (p + 1) * n);
+    const across = shown.length === 4 ? 2 : 3;
+    const span = Math.floor(592 / across);
+    shown.forEach((f, i) => {
+      const x = 24 + (i % across) * span, yy = y + Math.floor(i / across) * 58;
+      s.text(clip(ui, f.label.toUpperCase(), span - 14, "small"), x, yy, { font: "small", level: 7 });
+      s.text(clip(ui, f.value, span - 10, "text"), x, yy + 18, { level: 15 });
     });
   } else if (v.kind === "rings") {
     const items = v.items.slice(p * n, (p + 1) * n);
     const r = 32, cy = y + 40;
-    const span = 560 / items.length;
+    const span = 592 / items.length;
     items.forEach((it, i) => {
-      const cx = Math.round(40 + span * i + span / 2);
+      const cx = Math.round(24 + span * i + span / 2);
       const part = Math.max(0, Math.min(1, it.value / (it.max || 1)));
       ring(s, cx, cy, r, 1, 3);
       ring(s, cx, cy, r, part, 15);

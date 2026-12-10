@@ -131,8 +131,10 @@ export const DEFAULT_CONFIG: Required<Config> = {
   phoneCalendar: false,
   phoneCalendars: [],
   ai: {
-    chat: { provider: "openai" },
-    speech: { provider: "openai" },
+    // On the phone itself to begin with: it costs nothing, needs no key and works with no line
+    // out. The settings still take a server of your own (Ollama on a Mac) or a paid one.
+    chat: { provider: "device" },
+    speech: { provider: "device" },
     translateTo: "it",
     me: "it",
     translateFrom: "en",

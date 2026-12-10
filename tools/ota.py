@@ -43,6 +43,11 @@ from smpclient import SMPClient
 from smpclient.generics import error, success
 from smpclient.mcuboot import IMAGE_TLV, ImageInfo
 from smpclient.requests.image_management import ImageStatesRead, ImageStatesWrite
+
+try:  # an older smpclient has no erase: the second slot then cannot be cleared from here
+    from smpclient.requests.image_management import ImageErase
+except ImportError:  # pragma: no cover
+    ImageErase = None
 from smpclient.requests.os_management import ResetWrite
 from smpclient.transport.ble import SMPBLETransport
 
@@ -154,10 +159,86 @@ async def scan(seconds, want):
     return found
 
 
+# Bytes per write while sending an image. macOS offers a large one and smpclient takes it; an
+# arm whose buffers are tight then drops the link a few kilobytes in. Smaller writes are slower
+# but they get there. 0: whatever the link offers.
+GENTLE = 0
+# Erase the second slot before sending, even when it reads as empty. Erasing the external flash
+# blocks the arm for seconds at a time, and doing it in the middle of an upload is what drops the
+# link half a second in, over and over. Done first, on its own, the upload has nothing left to
+# erase — which is how the one run that reached 77% came about.
+ERASE_FIRST = False
+
+
 async def connect(address):
     client = SMPClient(SMPBLETransport(), address)
     await client.connect(15)
+    if GENTLE:
+        t = client._transport
+        now = getattr(t, "_max_write_without_response_size", 0)
+        if now > GENTLE:
+            t._max_write_without_response_size = GENTLE
     return client
+
+
+async def upload_resuming(client, address, b, on_done, stuck_limit=15):
+    """
+    Send the image, picking up where the last try stopped, for as long as it is getting anywhere.
+
+    The link drops part way through, again and again. That alone would not matter: smpclient puts
+    the image's SHA in the first request, so the arm answers with the offset it already holds and
+    the sending carries on from there. What does matter is that the arm sometimes restarts — the
+    offset then falls back to nothing, which is why the bar has gone 59%, 6%, 3%. Its own count of
+    what it has received does not survive its restart.
+
+    So there is no fixed number of goes. It keeps going while the high-water mark rises, and stops
+    only after `stuck_limit` goes in a row that got no further than the best so far. Given a link
+    that drops but an arm that stays up long enough, the image lands; given an arm that restarts
+    every few seconds, it says so instead of trying for ever.
+
+    Returns (client, True) when it is all there.
+    """
+    best = 0
+    stuck = 0
+    goes = 0
+    while True:
+        goes += 1
+        sent = 0
+        try:
+            async for done in client.upload(b.data, slot=b.index, first_timeout_s=60):
+                sent = done
+                on_done(done)
+            return client, True
+        except Exception as e:  # noqa: BLE001 - any drop is worth another go
+            pct = sent * 100 // max(1, len(b.data))
+            if sent > best:
+                best, stuck = sent, 0
+                note = f"carrying on from there (go {goes})"
+            else:
+                stuck += 1
+                was = best * 100 // max(1, len(b.data))
+                note = (f"the arm went back to the start (its best was {was}%): it restarted. "
+                        f"Trying again ({stuck}/{stuck_limit})")
+            say(f"\n    {DIM}the link went at {pct}% ({e.__class__.__name__}): {note}{OFF}")
+            if stuck >= stuck_limit:
+                say(f"\n    {RED}{stuck_limit} goes in a row got no further than {best * 100 // max(1, len(b.data))}%: "
+                    f"the arm is restarting during the update, not just dropping the link.{OFF}")
+                raise
+            try:
+                await client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            # Longer after a restart than after a dropped link: the arm has to come all the way up,
+            # and connecting to it while it is still starting only wastes a go.
+            await asyncio.sleep(8 if stuck else 3)
+            for again in range(4):
+                try:
+                    client = await connect(address)
+                    break
+                except Exception:  # noqa: BLE001
+                    if again == 3:
+                        raise
+                    await asyncio.sleep(4)
 
 
 async def states(client):
@@ -165,6 +246,36 @@ async def states(client):
     if not success(r):
         raise RuntimeError(f"the arm did not list its images: {r}")
     return r.images
+
+
+async def clear_second_slot(client, before, say_):
+    """
+    A try that stopped half way leaves part of an image in the second slot. The arm then refuses
+    the next upload outright and the link drops at 0%, over and over — which is exactly what it
+    did. Anything in there that is not a whole build waiting to be installed is cleared first.
+
+    Erasing 390 KB of the arm's flash takes it tens of seconds, far past smpclient's own 2.5 s:
+    on that timeout the library's cleanup itself fell over ("Lock is not acquired."). Hence the
+    long wait here. If it will not clear, the upload is tried anyway: it can only fail the way it
+    already fails.
+    """
+    stale = [s for s in before if not s.active and not (s.pending or s.permanent)]
+    if (not stale and not ERASE_FIRST) or ImageErase is None:
+        return
+    what = stale[0].version if stale else "nothing in it, but its sectors are not blank"
+    say_(f"    clearing the second slot ({what}; this takes up to a minute, and the link "
+         f"will very likely drop — the arm goes on erasing anyway)")
+    # Even when the link drops midway, the arm goes on erasing: running this again then finds the
+    # slot clear. So a failure here is not the end of it — it is worth running twice.
+    try:
+        r = await client.request(ImageErase(), timeout_s=180)
+    except Exception as e:  # noqa: BLE001 - the arm may drop the link; the caller sees it
+        say_(f"    (it would not clear: {e}; sending anyway)")
+        return
+    if error(r):
+        say_(f"    (it would not clear: {r}; sending anyway)")
+    else:
+        say_("    the second slot is clear")
 
 
 def show_states(images, build=None):
@@ -255,10 +366,15 @@ async def flash_arm(address, name, build, args):
             if any(s.hash == b.hash and not s.active for s in before):
                 say(f"    {b.name} is already in the second slot (an earlier try): not sent again")
             else:
+                stale = [x for x in before if not x.active and not (x.pending or x.permanent)]
+                if stale:
+                    say(f"    {RED}the second slot still holds {stale[0].version or 'part of an image'}: "
+                        f"it has to be cleared, one arm at a time{OFF}")
+                    return False
                 say(f"    sending {b.name} (image {b.index}, {len(b.data) // 1024} KB)")
                 t0 = time.monotonic()
-                async for done in client.upload(b.data, slot=b.index, first_timeout_s=60):
-                    bar(done, len(b.data), t0)
+                client, _ = await upload_resuming(client, address, b, lambda done: bar(done, len(b.data), t0))
+                ble = getattr(getattr(client, "_transport", None), "_client", None)
                 say(f"  {time.monotonic() - t0:.0f} s")
             # Is it there, whole? The arm says what its slots hold.
             staged = await states(client)
@@ -386,13 +502,16 @@ async def stage_arm(arm, address, name, build, args):
                 say(f"\n    {RED}{arm}: another build waits in the second slot, marked for install "
                     f"({other[0].version}): scripts/ota.sh reset installs it, then flash again{OFF}")
                 return client, False, False
+            await clear_second_slot(client, before, say)
             PROGRESS[arm] = (0, len(b.data))
             PACE[arm] = (0.0, time.monotonic())
-            async for done in client.upload(b.data, slot=b.index, first_timeout_s=60):
-                PROGRESS[arm] = (done, len(b.data))
-                PACE[arm] = (done / len(b.data), time.monotonic())
+
+            def step(done, _b=b):
+                PROGRESS[arm] = (done, len(_b.data))
+                PACE[arm] = (done / len(_b.data), time.monotonic())
                 bars()
-                await keep_pace(arm, EXPECTED)
+
+            client, _ = await upload_resuming(client, address, b, step)
         staged = await states(client)
         if not any(s.hash == b.hash and not s.active for s in staged):
             say(f"\n    {RED}{arm}: the image is not in the second slot{OFF}")
@@ -556,10 +675,64 @@ async def cmd_reset(args):
     return 0 if arms else 1
 
 
+async def cmd_safe(args):
+    """
+    Walk an arm into safe mode: Bluetooth and updates, nothing else.
+
+    The firmware counts starts that did not get anywhere (recovery.c): an arm that is restarted
+    three times running, each time before it has been up a minute, comes up the fourth time with
+    neither the display nor the server — just the radio. Nothing is drawn, nothing is said to the
+    other arm, the microphone never starts, so there is nothing left to knock the update over.
+
+    The counter lives through a restart but not through a power cut, and a single start that lasts
+    a minute clears it. So the restarts have to land, one after another, and a reset that cannot
+    connect must be tried again rather than shrugged off — doing this by hand in a shell loop got
+    one restart out of three and left the arm exactly where it was.
+    """
+    want = args.arm if args.arm in ("L", "R") else None
+    if not want:
+        say(f"{RED}one arm at a time: --arm R or --arm L{OFF}")
+        return 1
+    say(f"{BOLD}Into safe mode, {want} arm{OFF}")
+    say(f"{DIM}Three restarts in a row, each within the minute. Take the arms out of the case first:")
+    say(f"a start from cold sets the count back to nothing.{OFF}")
+    for n in range(1, 4):
+        done = False
+        for attempt in range(1, 13):  # a minute and a half of trying: the window is 60 s
+            arms = await scan(max(4.0, args.scan / 2), want)
+            if want not in arms:
+                say(f"    {DIM}restart {n}/3: not found, looking again ({attempt}){OFF}")
+                continue
+            address, name, _ = arms[want]
+            try:
+                client = await connect(address)
+                await client.request(ResetWrite())
+                try:
+                    await client.disconnect()
+                except Exception:  # noqa: BLE001
+                    pass
+                say(f"    restart {n}/3: {name}")
+                done = True
+                break
+            except Exception as e:  # noqa: BLE001 - it drops a lot in this state; keep at it
+                say(f"    {DIM}restart {n}/3: {e.__class__.__name__}, again ({attempt}){OFF}")
+                await asyncio.sleep(2)
+        if not done:
+            say(f"\n{RED}restart {n}/3 never landed: the count is not where it needs to be.{OFF}")
+            say("Put both arms in the case for ten seconds, take them out, and run this again.")
+            return 1
+        await asyncio.sleep(7)  # let it come up, well inside the minute
+    say(f"\n{GREEN}Three restarts in.{OFF} The fourth start should be safe mode: "
+        f"{BOLD}the lens stays dark{OFF} — that is the sign, the display is never started.")
+    say("Now:  scripts/ota.sh flash --arm " + want + " --one-by-one --scan 12")
+    say(f"{DIM}Safe mode restarts itself after ten minutes with no update, so nothing is stuck.{OFF}")
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(prog="scripts/ota.sh", description="glyphOS over the air.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("list", "flash", "reset"):
+    for name in ("list", "flash", "reset", "safe"):
         s = sub.add_parser(name)
         s.add_argument("--arm", choices=("L", "R", "both"), default="both")
         s.add_argument("--scan", type=float, default=6.0, help="seconds to look for the arms")
@@ -570,8 +743,15 @@ def main():
             s.add_argument("--yes", action="store_true", help="do not ask before replacing Even's firmware")
             s.add_argument("--no-wait", action="store_true", help="do not wait for the arm to come back")
             s.add_argument("--one-by-one", action="store_true", help="one arm after the other (as for Even's firmware)")
+            s.add_argument("--gentle", type=int, nargs="?", const=128, default=0, metavar="BYTES",
+                           help="smaller writes (default 128 B): slower, for an arm that drops the link while taking an image")
+            s.add_argument("--erase", action="store_true",
+                           help="erase the second slot first, on its own: the upload then has no flash to erase as it goes")
     args = p.parse_args()
-    run = {"list": cmd_list, "flash": cmd_flash, "reset": cmd_reset}[args.cmd]
+    global GENTLE, ERASE_FIRST
+    GENTLE = getattr(args, "gentle", 0) or 0
+    ERASE_FIRST = bool(getattr(args, "erase", False))
+    run = {"list": cmd_list, "flash": cmd_flash, "reset": cmd_reset, "safe": cmd_safe}[args.cmd]
     try:
         sys.exit(asyncio.run(run(args)))
     except KeyboardInterrupt:

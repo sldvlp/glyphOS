@@ -1859,8 +1859,8 @@ static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
  * capitals, then its words (up to four lines, the host wrapped them). Listening: bars that follow
  * the voice; thinking: three dots; its answer: the lines, "1/2" when there are pages.
  */
-#define JUNO_X0 24
-#define JUNO_X1 (W - 24)
+#define JUNO_X0 8
+#define JUNO_X1 (W - 8)
 #define JUNO_BOTTOM (H - 4)
 #define JUNO_LINE 19 /* its words: the reading font, five lines at most */
 
@@ -1871,7 +1871,7 @@ static int juno_height(const struct gsys *s)
 	}
 	if (s->juno_draw_n) {
 		int h = s->juno_draw_h;
-		return h > JUNO_BOTTOM - 20 ? JUNO_BOTTOM - 20 : h; /* never over the whole screen */
+		return h > JUNO_BOTTOM - 6 ? JUNO_BOTTOM - 6 : h; /* the whole lens, bar the top row */
 	}
 	if ((s->juno == 1 || s->juno == 2) && !s->juno_n) {
 		return 40; /* the label's row only */
@@ -2041,7 +2041,9 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 	 * thinking, they rise one after the other; answering, at rest; an error, the ring blinks.
 	 */
 	int x = ov_text(fb, &glyphos_font_small, "JUNO", JUNO_X0 + 16, y0 + 10, 12, JUNO_X1);
-	const char *what = s->juno == 1 ? tr("LISTENING") : s->juno == 2 ? tr("THINKING") : s->juno == 4 ? tr("ERROR")
+	/* Listening and thinking say nothing: the sign at the right is alive for both, and the row is
+	 * left to the words being spoken. Only what the user could not guess is written. */
+	const char *what = s->juno == 4 ? tr("ERROR")
 			 : s->juno == 5 ? tr("INFO") : s->juno == 6 ? tr("WARNING") : s->juno == 7 ? tr("TRANSLATING")
 			 : s->juno == 8 ? tr("TRANSCRIBING") : "";
 	if (*what) {

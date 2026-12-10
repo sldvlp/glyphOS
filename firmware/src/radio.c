@@ -158,9 +158,15 @@ void radio_fast(bool on)
 	if (!last_writer) {
 		return;
 	}
-	/* Apple's rules: 15 ms both, or max at least min + 15 ms; timeout 2-6 s. */
-	const struct bt_le_conn_param fast = BT_LE_CONN_PARAM_INIT(12, 12, 0, 400);
-	const struct bt_le_conn_param usual = BT_LE_CONN_PARAM_INIT(24, 36, 0, 400);
+	/*
+	 * Apple's rule is Interval Max at least Interval Min + 15 ms. Asking 15 and 15 breaks it, so
+	 * iOS threw the request away without a word and the connection stayed at 30 ms with the
+	 * microphone on — at 30 ms the 50 pieces a second do not fit beside the lenses' own traffic,
+	 * and 14% to 42% of what was said was lost on the way. 15 to 30 is allowed, and iOS settles
+	 * on the shortest it can give.
+	 */
+	const struct bt_le_conn_param fast = BT_LE_CONN_PARAM_INIT(12, 24, 0, 400);
+	const struct bt_le_conn_param usual = BT_LE_CONN_PARAM_INIT(24, 40, 0, 400);
 	int err = bt_conn_le_param_update(last_writer, on ? &fast : &usual);
 	LOG_INF("connection interval %s (%d)", on ? "15 ms" : "30-45 ms", err);
 }

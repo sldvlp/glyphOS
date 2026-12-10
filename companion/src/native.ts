@@ -8,7 +8,7 @@ export interface GlyphNativePlugin {
   /** Whisper on the phone (glyphOS's own recognizer, the only one). */
   transcribe(o: { wav: string; language: string }): Promise<{ text: string; language?: string; error?: string; by?: string }>;
   /** Whisper on the phone (WhisperKit): glyphOS's own recognizer, every language. */
-  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; expected?: number; model: string; size: string; ane?: boolean; aneUsed?: boolean; stage?: string; memFree?: number }>;
+  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; expected?: number; model: string; size: string; ane?: boolean; aneUsed?: boolean; stage?: string; aneWhy?: string; aneTries?: number; memFree?: number }>;
   /** On Wi-Fi now: the gigabytes of setting up do not go over the phone's own data. */
   onWifi(): Promise<{ value: boolean }>;
   /** A file to the share sheet (AirDrop, Files, Messages). data: base64. */

@@ -81,7 +81,6 @@ static void level_tick(int64_t now)
 }
 static int light_err = -ENODEV;
 static bool in_case;                       /* on power: in the case, charging */
-static bool parked;                        /* tilted far from upright: put down, not worn (poll_head) */
 static int64_t last_input;
 /* For the diagnostics (debug_message): how the arm came up, and what it has seen. */
 static int touch_err = -EAGAIN, imu_err = -EAGAIN;
@@ -151,8 +150,14 @@ void server_update_progress(int per_mille)
 	int pm = per_mille < 0 ? 0 : per_mille > 1000 ? 1000 : per_mille;
 	int was = (int)atomic_set(&update_pm, pm);
 	atomic_set(&update_at, (atomic_val_t)k_uptime_get_32());
-	if (was / 10 != pm / 10 || was < 0) {
-		lens_set_own(255, (uint8_t)(1 + pm / 10)); /* the other lens shows it too, at once */
+	/*
+	 * Every tenth of the way, not every hundredth. The update slot is in the external flash, and
+	 * telling the other arm meant a message over the arms' own radio while this one was writing
+	 * to it: at full speed that fell three times a second, and the arm went down and restarted
+	 * before a tenth of the image was in. Ten times less of it, and the update survives.
+	 */
+	if (was / 100 != pm / 100 || was < 0) {
+		lens_set_own(255, (uint8_t)(1 + pm / 10)); /* the other lens shows it too */
 	}
 }
 
@@ -414,8 +419,8 @@ static void power_tick(void)
 	 * In the case: the screen off, and kept off (Juno's panel, a message, the head: nothing turns it
 	 * on there; it went on again and the battery ran down while charging). Out: as usual.
 	 */
-	if (board_is_right() && (in_case || parked) != gs.docked) { /* (the lock is held: power_tick's caller) */
-		gsys_dock(&gs, in_case || parked, now);
+	if (board_is_right() && in_case != gs.docked) { /* (the lock is held: power_tick's caller) */
+		gsys_dock(&gs, in_case, now);
 		if (gs.docked) {
 			head_up = false;
 		}
@@ -692,10 +697,6 @@ static int64_t tilt_at, tilt_since;
 #define AHEAD_RECENT_MS 10000 /* the head looked ahead (or down) this recently: it can look up now */
 #define MOVED_RECENT_MS 15000
 #define STILL_OFF_MS 120000  /* on, and not a tremor for this long: not on a head */
-#define PARK_DEG 70.0f    /* tilted beyond this from upright, for PARK_MS: put down, the screen off */
-#define PARK_MS 4000
-#define UNPARK_DEG 50.0f  /* upright within this again, for UNPARK_MS: picked up */
-#define UNPARK_MS 600
 #define ROLL_MAX 0.64f       /* sideways component of gravity (unit, ~40 degrees): beyond, not worn upright */
 
 static int64_t ahead_at, moved_at;
@@ -731,43 +732,11 @@ static void poll_head(void)
 	memcpy(last_g, u, sizeof last_g);
 	have_last_g = true;
 	/*
-	 * Tilted far from how a head looks ahead (lying on a table, on a side, upside down, folded in the
-	 * case or a bag): not on a head. For PARK_MS on end: the screen off, and kept off (as in the case: no
-	 * head-up, no message, no Juno turns it on), until the glasses are upright again for UNPARK_MS.
-	 * (Looking up for the screen is ~30-45 degrees from ahead; down at a phone, ~45.)
+	 * Tilting the glasses far from upright used to put the screen off and keep it off — nothing
+	 * turned it back on, not head-up, not a message, not Juno, not even "turn it on" from the app.
+	 * Lying on one's back looking at the ceiling counts as tilted, and that is a fine way to wear
+	 * them. It is gone: the case is what saves the battery, and it still does (in_case, below).
 	 */
-	{
-		float tilt = headcal_off_ahead(u); /* from looking ahead, any way: 0..180 */
-		static int64_t steep_since, upright_since;
-		if (tilt > PARK_DEG) {
-			upright_since = 0;
-			steep_since = steep_since ? steep_since : now;
-		} else if (tilt < UNPARK_DEG) {
-			steep_since = 0;
-			upright_since = upright_since ? upright_since : now;
-		} else {
-			steep_since = upright_since = 0;
-		}
-		bool want = parked ? !(upright_since && now - upright_since >= UNPARK_MS)
-				   : steep_since && now - steep_since >= PARK_MS && !gsys_calibrating(&gs);
-		if (want != parked) {
-			parked = want;
-			LOG_INF("%s (tilted %d degrees from upright)", parked ? "put down: screen off, kept off" : "upright again",
-				(int)tilt);
-			k_mutex_lock(&lock, K_FOREVER);
-			if ((in_case || parked) != gs.docked) {
-				gsys_dock(&gs, in_case || parked, now);
-			}
-			if (parked) {
-				head_up = false;
-			}
-			publish();
-			k_mutex_unlock(&lock);
-		}
-		if (parked) {
-			return;
-		}
-	}
 	if (gsys_calibrating(&gs)) {
 		/* Calibrating: how far up the head is now, live on the glasses. */
 		int from = headcal_from_ahead(g);
@@ -1423,7 +1392,9 @@ static void run(void *a, void *b, void *c)
 		}
 		if (pm >= 0) {
 			updating = true;
-			int key = pm / 10;
+			/* Redrawn every tenth of the way, not every hundredth: pushing a whole frame to the
+			 * lens while the external flash is being written is what knocked the arm over. */
+			int key = pm / 100;
 			if (key != update_drawn) {
 				update_drawn = key;
 				update_screen(pm);

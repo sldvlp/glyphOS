@@ -87,6 +87,8 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         if let e = w.prepareError { out["error"] = e }
         out["seconds"] = w.preparingFor
         out["expected"] = w.expectedSeconds
+        out["aneWhy"] = w.aneWhy
+        out["aneTries"] = w.aneTries
         // What iOS still lets the app take, in MB (it closes the app at 0): for the debug log.
         out["memFree"] = Int(os_proc_available_memory() / 1_048_576)
         // The Neural Engine: compiled for it (once, in the background), in use now, and what it is
@@ -266,12 +268,19 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         #endif
-        guard LocalLLM.isDownloaded(model) else {
-            call.reject("The on-phone model is not downloaded yet: Settings > Intelligence > Download")
-            return
-        }
         let maxTokens = call.getInt("maxTokens") ?? 400
         let fallback = call.getString("fallback")
+        // Either the one asked for or the one to fall back on: with only the other of the two on
+        // the phone this used to refuse outright, because the check ran before the falling back.
+        // It says which it looked for and where, so a refusal can be read rather than guessed at.
+        let other = fallback.map { LocalLLM.Model.named($0) }
+        guard LocalLLM.isDownloaded(model) || (other.map { LocalLLM.isDownloaded($0) } ?? false) else {
+            let where1 = LocalLLM.path(model).lastPathComponent
+            let where2 = other.map { LocalLLM.path($0).lastPathComponent } ?? "none"
+            CrashNote.step("model: neither \(where1) nor \(where2) is on the phone")
+            call.reject("The on-phone model is not downloaded yet (looked for \(where1), and \(where2)): Settings > Intelligence > Download")
+            return
+        }
         // Metal while the app is on screen (fast); the CPU otherwise — the phone in a pocket, or the
         // user on another app — where Metal is refused. The app is told which, so it can ask the
         // smaller model there (the larger one on the processor alone takes minutes).
@@ -282,12 +291,15 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             // The one it asked for only when the memory is there for it: otherwise the smaller
             // model, which answers, where the larger one would have the app closed mid-answer.
             var model = model
+            // Not on the phone, or no memory for it: the other one, which is.
+            let here = LocalLLM.isDownloaded(model)
             let roomForIt = await LocalLLM.shared.fits(model)
-            if !roomForIt, let other = fallback, other != model.id {
-                let small = LocalLLM.Model.named(other)
+            if !here || !roomForIt, let name = fallback, name != model.id {
+                let small = LocalLLM.Model.named(name)
                 let roomForSmall = await LocalLLM.shared.fits(small)
                 if LocalLLM.isDownloaded(small), roomForSmall {
-                    CrashNote.step("model: too little memory for the larger one: the smaller one asked")
+                    CrashNote.step(here ? "model: too little memory for the larger one: the smaller one asked"
+                                        : "model: \(LocalLLM.path(model).lastPathComponent) is not on the phone: the other one asked")
                     model = small
                 }
             }

@@ -16,11 +16,11 @@ import { drawVisual, pageSize, visualPages, type Visual } from "./visual.ts";
 const BOTTOM = 196;
 /** The first row (the label and the sign) before what is drawn. */
 const LABEL = 30;
-/** Never over the whole screen: what is on show keeps its top row above it. */
-const MAX_HEIGHT = 162;
+/** The whole lens bar its top row: a drawing has all the room there is. */
+const MAX_HEIGHT = 190;
 /** Where the drawing ends, above the panel's bottom edge. */
 const FOOT = 6;
-const X0 = 40, X1 = 600;
+const X0 = 24, X1 = 616;
 
 type Op = number[];
 
@@ -86,7 +86,7 @@ const panelUi = {
 } as unknown as UI;
 
 /** The drawing's title goes on the panel's own first row, beside "JUNO": no row of its own. */
-const TITLE_X = 96, TITLE_W = 420;
+const TITLE_X = 80, TITLE_W = 430;
 
 /**
  * How many pages a drawing takes in the panel, and how tall the panel is for it. The panel is as

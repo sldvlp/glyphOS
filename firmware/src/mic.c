@@ -40,6 +40,11 @@ struct piece {
 	bool live; /* recorded while Juno (or an app) listened: always sent, even after it stopped */
 	uint8_t data[PIECE];
 };
+/*
+ * 1.3 s of sound waiting for Bluetooth. It was tried at 128 pieces (2.6 s), which is 10 KB more
+ * of static RAM and took the arm to 88.85% of what it has; a left arm then would not come up at
+ * all. Not worth it: at a 15 ms connection the queue hardly fills in the first place.
+ */
 K_MSGQ_DEFINE(pieces, sizeof(struct piece), 64, 4);
 static uint32_t dropped, waited;
 

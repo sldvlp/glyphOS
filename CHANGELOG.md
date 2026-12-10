@@ -1,5 +1,126 @@
 # Changelog
 
+## 1.0.0 (2026-12-10) — where this stands
+
+The glasses run 1.0.0 and work. The app is 1.0.0 and matches them. The change that mattered — the
+15–30 ms connection, which stops a seventh to a half of what is said being lost on the way — is in
+1.0.0 and already on them.
+
+What is written but not on them, waiting for a flash that will go through:
+- the progress screen redrawn every tenth of the image instead of every hundredth, and the other
+  arm told as rarely;
+- logging deferred instead of immediate, so no log line blocks a thread mid-update;
+- the sound queue back to 1.3 s (86.73% of the arm's RAM instead of 88.85%).
+
+What we learned about why flashing fails, which is where to start next time:
+- it drops 0.3 to 1 second in, whatever the speed — the first touch of the external flash;
+- erasing that flash blocks the arm for seconds and the link goes with it;
+- the arm restarts during the upload and loses the offset it had reached (59%, 77%, then back to 3%);
+- while one arm takes an image it tells the other a hundred times, and the arm that is listening
+  lights up and takes the radio with it: 49 KB/s with the other arm dark, 0.2 KB/s awake;
+- the counter that walks an arm into safe mode lives through a restart but not a power cut, and
+  safe mode clears it on the way in — so an arm that restarts mid-flash comes back awake.
+
+Tools that came out of it and are worth keeping: `ota.sh safe`, `--gentle`, `--erase`, and an
+upload that resumes and keeps going while it is gaining ground.
+
+## 1.0.1 (2026-12-10) — the one that can be flashed
+
+The update slot is in the external flash. Every hundredth of the image the arm redrew the progress
+screen and told the other arm over their own radio — at full speed, three times a second, while
+writing to that flash. It went down and restarted before a tenth of the image was in, and the
+offset went with it: 59%, then 6%, then 3%.
+
+Both now happen every tenth of the way instead: ten times less of it while the flash is being
+written. Everything else as in 1.0.0, with the sound queue back to 1.3 s.
+
+Once this one is on the arms, flashing is ordinary again.
+
+## 1.0.0 (2026-12-10) — the app, again
+
+The glasses have run 1.0.0 all evening and they are fine. 1.0.1 only gave back the 10 KB of RAM
+the sound queue had taken; the one change that matters, the 15–30 ms connection that stops a
+seventh to a half of what is said being lost on the way, is already in 1.0.0 and already on them.
+So the app carries this evening's work under the number the glasses have, and nothing has to be
+flashed tonight.
+
+Why flashing kept failing, for when we come back to it: the arm asks for encryption on every
+connection from a host it has a bond with, and it has no way to forget a bond. If the Mac's side
+of that bond is gone, the request fails and Zephyr drops the link — connect, refuse, drop, over
+and over, which is what the lens turning off and on with every attempt was showing.
+
+## 1.0.1 (2026-12-10)
+
+- Compiling for the chip is no longer the first thing the app does. It is minutes of Core ML with
+  the whole phone behind it, and run first thing it took the start of the app with it: one arm of
+  the glasses connected and the other did not, head-up brought nothing up, and "connect" found no
+  glasses at all — until the compiling finished, when everything came good at once. It now waits
+  half a minute, long enough for the glasses to be found and connected.
+- The box under the splash is gone. The glasses say it where it matters: hold the bar and Juno
+  tells you it cannot hear yet, with how long is left.
+- The sound queue on the arm is back to 1.3 s. 2.6 s cost 10 KB of static RAM and took the arm to
+  88.85% of what it has, which is not a thing to spend on a queue that a 15 ms connection hardly
+  fills. Back to 86.73%.
+
+## 1.0.0 (2026-12-10)
+
+Two numbers from the debug log, and what was behind them.
+
+- **14% to 42% of what was said was lost on the way.** With the microphone on, the arm asks the
+  phone for a 15 ms connection — as 15 and 15. Apple's rule is that the maximum must be at least
+  the minimum plus 15 ms, so iOS threw the request away without a word and the connection stayed
+  at 30 ms, where fifty pieces of sound a second do not fit beside the lenses' own traffic. It now
+  asks 15 to 30, which is allowed, and iOS settles on the shortest it can give.
+- And 2.6 seconds of sound can wait for Bluetooth instead of 1.3: a stall longer than the queue
+  threw away the oldest piece, which is the beginning of the sentence.
+- **"ane": false with no reason given.** The chip gets three goes instead of two, a go only counts
+  once it has really begun, a go that succeeds gives the others back, and what went wrong is kept
+  and written in the debug log. Until now it simply said false, which could have been anything.
+
+## 0.9.9 (2026-12-10)
+
+- "The on-phone model is not downloaded yet" with both models on the phone: the check ran before
+  the falling back, so being asked for one of the two it refused outright instead of using the
+  other, which was right there. Either one will do now, and the refusal says which files it looked
+  for, so it can be read rather than guessed at.
+
+## 0.9.8 (2026-12-10)
+
+- The splash waits for downloads and for nothing else. Compiling for the chip and loading Whisper
+  are minutes in which the whole app works except Juno's ear; held against the door they gave a bar
+  that ran to 100%, dropped back to nought and round again, with no way in and nothing saying what
+  was happening. Now the app opens, and Juno says for itself that it cannot hear yet — on the
+  glasses when the bar is held, and in the app, with a word when it can.
+- The bar says what it is doing and the percentage beside it.
+- Nothing moving for three quarters of a minute and the app opens anyway, whatever the reason:
+  never locked out.
+- The debug button copies at once: a tap takes the app's own log, which is the one that says what
+  went wrong. The arms' own logs, which are the minute of waiting that made the button look dead,
+  come with a long press.
+
+## 0.9.7 (2026-12-10)
+
+- The screen no longer refuses to come on because of how the head is held. Tilted far from upright
+  the glasses were taken for put down: the screen went off and stayed off, and nothing brought it
+  back — not head-up, not a message, not Juno, not even "turn it on" from the app. Lying on one's
+  back looking at the ceiling counts as tilted, and that is a fine way to wear them. The case is
+  what saves the battery, and it still does.
+- Listening and thinking say nothing in the panel: the sign at the right is alive for both, and the
+  row is left to the words — what is being said while it is said, then the question. Only what
+  cannot be guessed is written (an error, a warning).
+- The panel goes out to the edges of the lens and down to the top row: 32 px wider and 28 taller,
+  so a drawing has nearly the whole screen.
+- The forecast fits one page: four facts at most, and the fifth no longer lands on a page of its
+  own with its value cut to "10° poco nuvo…". What it is doing now is on the Dashboard already.
+
+## 0.9.6 (2026-12-10)
+
+- On the phone itself from the start: a new install answers and listens with its own models, with
+  no key, nothing to pay and nothing to set up. A server of your own (Ollama on a Mac) or a paid
+  one are still there in the settings for anyone who wants them.
+- Four facts go two and two, not three and one: the forecast's fourth sat alone under a row of
+  empty space.
+
 ## 0.9.5 (2026-12-10)
 
 - The top row is left alone while Juno works. Its own panel is up the whole time it is working and

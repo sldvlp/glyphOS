@@ -205,8 +205,10 @@ function weatherVisual(l: Lang): Visual | null {
       { label: tr("Sky"), value: sky(d.code, l) },
       { label: tr("Min"), value: round(d.min) },
       { label: tr("Max"), value: round(d.max) },
-      ...(d.rain > 0 ? [{ label: tr("Rain"), value: `${Math.round(d.rain)}%` }] : []),
-      ...(c.now ? [{ label: tr("Now"), value: `${round(c.now.temp)} ${sky(c.now.code, l)}` }] : []),
+      // Four at most, so it is one page and nothing is cut: a fifth put the rest on a page of its
+      // own, with its value clipped to "10° poco nuvo…". What it is doing now is on the Dashboard.
+      ...(d.rain > 0 ? [{ label: tr("Rain"), value: `${Math.round(d.rain)}%` }]
+        : c.now ? [{ label: tr("Now"), value: `${round(c.now.temp)} ${sky(c.now.code, l)}` }] : []),
     ] };
   }
   return { kind: "table", title: c.place, columns: [tr("Day"), tr("Min"), tr("Max"), tr("Sky")],

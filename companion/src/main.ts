@@ -1207,9 +1207,17 @@ async function setup(): Promise<void> {
     catch (e) { toast((e as Error).message); }
   };
   // The same, copied (the button by Settings, on the home page): to paste it in a message.
+  // A tap: the app's own log, at once — that is the one that says what went wrong, and it was a
+  // minute of silence before anything was copied, which read as a dead button. Held: the arms'
+  // own logs too, which is what takes the minute.
+  let armsToo = false;
+  const copyHold = (on: boolean) => { armsToo = on; };
+  $("#copy-debug").onpointerdown = () => { const at = Date.now(); const h = setTimeout(() => copyHold(true), 600); const up = () => { clearTimeout(h); void at; document.removeEventListener("pointerup", up); }; document.addEventListener("pointerup", up); };
   $("#copy-debug").onclick = async () => {
-    toast(t("Reading the arms' logs…"));
-    const text = await debugText();
+    const withArms = armsToo;
+    armsToo = false;
+    if (withArms) toast(t("Reading the arms' logs…"));
+    const text = await debugText(withArms);
     // Natively first (the page's clipboard refuses after the seconds the arms' logs take).
     try { await GlyphNative.copyText({ text }); toast(t("Debug log copied")); return; } catch { /* an older app: the page's */ }
     try { await navigator.clipboard.writeText(text); toast(t("Debug log copied")); }
@@ -1218,13 +1226,14 @@ async function setup(): Promise<void> {
       await GlyphNative.shareFile({ data: toBase64(new TextEncoder().encode(text)), name: `glyphos-debug-${stamp}.txt` }).catch(e => toast((e as Error).message));
     }
   };
-  async function debugText(): Promise<string> {
+  async function debugText(withArms = true): Promise<string> {
     auFlush();
     // The arms' numbers now (not as they were at connecting: the touches since), and their own logs.
     await refreshInfo().catch(() => {});
     const armLogs: string[] = [];
+    if (!withArms) armLogs.push("", "(the arms' own logs: hold the button to read them, it takes about a minute)");
     const within = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error(`no answer in ${ms / 1000} s`)), ms))]);
-    for (const side of ["R", "L"] as const) {
+    for (const side of withArms ? (["R", "L"] as const) : ([] as const)) {
       // Its start (the boot: the touch bar's controller, the IMU), then its last 12 KB.
       const head = await within(armLogHead(side, 6000), 10000).catch(e => `(could not read it: ${(e as Error).message})`);
       const text = await within(armLog(side, 12000), 15000).catch(e => `(could not read it: ${(e as Error).message})`);
@@ -1730,20 +1739,29 @@ async function setup(): Promise<void> {
   // The bar alone, no words: it says there is something to wait for, and that is all it needs to
   // say. No way past it either — until this is done there is nothing to use.
   const box = $("#setup"), stepBar = $("#setup-fill");
-  let barAt = 0;
-  let showing = false;
+  const stepText = $("#setup-what");
+  let stepNow = "", showing = false, movedAt = Date.now();
+  // What it is doing, and how far: a full bar with nothing beside it says nothing about whether it
+  // is working or stuck, which is exactly how it felt.
+  const paint = (frac: number) => {
+    movedAt = Date.now();
+    stepBar.style.width = frac >= 0 ? `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%` : "0%";
+    stepText.textContent = stepNow + (frac >= 0 ? ` · ${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%` : "");
+  };
   // Not shown at all for a wait too short to notice: on a phone with everything already there,
   // the splash is the splash and nothing else appears under it.
-  const showStep = (frac = -1) => {
-    barAt = frac;
+  const showStep = (text: string, frac = -1) => {
+    stepNow = text;
     if (!showing) { showing = true; setTimeout(() => { if (showing) box.hidden = false; }, 1200); }
-    stepBar.style.width = frac >= 0 ? `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%` : "0%";
+    paint(frac);
   };
   const doneStep = () => { showing = false; box.hidden = true; };
-  const withPercent = (frac: number) => {
-    if (!showing || barAt < 0) return;
-    stepBar.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`;
-  };
+  const withPercent = (frac: number) => { if (showing) paint(frac); };
+  // Never locked out: nothing moving for three quarters of a minute and the app opens anyway, with
+  // the rest going on behind it.
+  const stalled = setInterval(() => {
+    if (showing && Date.now() - movedAt > 45_000) { log("setting up: nothing moving: in anyway"); doneStep(); letIn(); }
+  }, 5000);
   void GlyphNative.addListener("whisperProgress", p => withPercent(p.fraction)).catch(() => {});
   void GlyphNative.addListener("modelProgress", p => withPercent(p.fraction)).catch(() => {});
 
@@ -1764,11 +1782,11 @@ async function setup(): Promise<void> {
         // Nothing to fetch: in at once, and the chip's own wait is below.
         if (toGet && !(await GlyphNative.onWifi().then(r => r.value).catch(() => true))) {
           // Not over the phone's own data: this is gigabytes. The bar waits, empty, until Wi-Fi.
-          showStep();
+          showStep(t("Wi-Fi is needed: there is a lot to download"));
         }
         if (!w.downloaded && !w.downloading && wantSpeech) {
           log("setting up: downloading Whisper (Wi-Fi only)");
-          showStep(0);
+          showStep(t("Downloading what hears you"), 0);
           // Its sign on the lenses while it comes in: on a fresh install this is minutes, and
           // nothing said so (the countdown only starts once it is downloaded and loading).
           juno.working(true);
@@ -1782,7 +1800,7 @@ async function setup(): Promise<void> {
             const a = await GlyphNative.available({ model: m }).catch(() => null);
             if (a && !a.local) {
               log(`setting up: downloading ${shortModel(m)} (Wi-Fi only)`);
-              showStep(0);
+              showStep(t(m === AUTO_SMALL ? "Downloading the quick model" : "Downloading the model that knows more"), 0);
               juno.working(true);
               try { await GlyphNative.downloadModel({ model: m, wifiOnly: true }); } finally { juno.working(false); }
               log(`setting up: ${shortModel(m)} ready`);
@@ -1790,30 +1808,15 @@ async function setup(): Promise<void> {
             }
           }
         }
-        // The one-off compiling of Whisper for this phone's chip: minutes, and the phone can hear
-        // nothing while it runs, so it is waited out here rather than in the user's way later.
-        if (wantSpeech) {
-          for (let i = 0; i < 600; i++) {
-            const st = await GlyphNative.whisperStatus().catch(() => null);
-            if (!st || st.stage !== "ane") break;
-            showStep(Math.min(0.97, i / ((st.expected || 240) / 2)));
-            await new Promise(r => setTimeout(r, 2000));
-          }
-        }
-        // Downloaded is not ready: Whisper still has to be loaded before it can hear a word, and
-        // until it is, holding the bar does nothing. The bar runs on to there, so what opens is an
-        // app that works with the glasses rather than one that cannot listen yet.
-        if (wantSpeech) {
-          for (let i = 0; i < 300; i++) {
-            const st = await GlyphNative.whisperStatus().catch(() => null);
-            if (!st || !st.downloaded || st.ready) break;
-            showStep(Math.min(0.97, (st.seconds || i * 1.5) / (st.expected || 45)));
-            await new Promise(r => setTimeout(r, 1500));
-          }
-        }
+        // Nothing else is waited for here. The compiling for the chip and the loading of Whisper
+        // are minutes in which the whole app works but Juno's ear, and holding them against the
+        // door gave a bar that ran to 100%, dropped back to nought and round again, with no way
+        // in. Juno says for itself that it cannot hear yet: on the glasses when the bar is held,
+        // and here.
+        localStorage.setItem("glyph.setUpOnce", "1");
+        clearInterval(stalled);
         doneStep();
         letIn();
-        box.hidden = true;
         return; // all of it here
       } catch (e) {
         // No Wi-Fi yet, or it was cut off: again later (iOS keeps what it downloaded). The app is

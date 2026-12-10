@@ -79,16 +79,24 @@ actor LocalWhisper {
         // Going on with the app in the background too (iOS gives it some time: enough, usually).
         let bg = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "whisper") }
         await LocalLLM.shared.release() // not both models in memory at once (iOS closed the app)
-        // The Neural Engine made ready first of all, when it never has been: it takes minutes and
-        // nothing else can run beside it, so it is done now, plainly, with the app saying so and
-        // hearing nothing until it is done — rather than waiting for a quiet moment that never
-        // came (it was put off a minute and skipped whenever the user was already talking, so on
-        // a fresh install it never ran at all, and Whisper stayed on the GPU fighting the model).
-        if !Self.aneReady { await readyNeuralEngine() }
-        if pipe == nil {
-            do { try await load(gpu: await Self.onScreen()) } catch { Self.flags.failed = error.localizedDescription }
-        }
+        do { try await load(gpu: await Self.onScreen()) } catch { Self.flags.failed = error.localizedDescription }
         await MainActor.run { UIApplication.shared.endBackgroundTask(bg) }
+        /*
+         * The chip made ready behind the start, not in front of it. Compiling for it is minutes of
+         * Core ML with the whole phone behind it, and run first thing it took the start of the app
+         * with it: one arm of the glasses connected and the other did not, head-up brought nothing
+         * up, and "connect" in the app found no glasses at all — until the compiling finished, when
+         * everything came good at once.
+         *
+         * Half a minute is enough for the glasses to be found and connected. Not while the user is
+         * talking, and the phone's model is put out of memory for it (that is in readyNeuralEngine).
+         */
+        if !Self.aneReady {
+            Task {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                await self.readyNeuralEngine()
+            }
+        }
     }
 
     // ── the Neural Engine ────────────────────────────────────────────────────────
@@ -115,7 +123,13 @@ actor LocalWhisper {
         // Not while it is listening. The phone's model away first, so the memory it holds is not
         // what stops this (it was: 1.5 GB free with the larger model loaded never happened).
         await LocalLLM.shared.release()
-        guard tries < 2, !busy, os_proc_available_memory() > 1_500_000_000 else { return }
+        // Three goes, not two, and a go only counts once it has really begun; what went wrong is
+        // kept, so the debug log says why the chip was never made ready instead of leaving it at
+        // "ane: false".
+        guard tries < 3, !busy, os_proc_available_memory() > 1_500_000_000 else {
+            if tries >= 3 { Self.flags.aneWhy = "given up after \(tries) tries" }
+            return
+        }
         UserDefaults.standard.set(tries + 1, forKey: Self.aneTriesKey)
         // The one in memory away first, and the app says it is getting ready while this runs: it
         // cannot hear until it is done, so the user is told instead of being left waiting.
@@ -140,10 +154,12 @@ actor LocalWhisper {
             Self.flags.ane = true
             Self.flags.ready = true
             UserDefaults.standard.set(true, forKey: Self.aneKey)
+            UserDefaults.standard.removeObject(forKey: Self.aneTriesKey)
             UserDefaults.standard.set(max(10, Int(Date().timeIntervalSince(started).rounded())), forKey: "glyph.whisper.aneSeconds")
         } catch {
             // It stays on the GPU (or the CPU in the background), as before: loaded again now.
             Self.flags.aneRefused = true
+            Self.flags.aneWhy = error.localizedDescription
             try? await load(gpu: await Self.onScreen())
         }
     }
@@ -180,6 +196,9 @@ actor LocalWhisper {
     }
     /// What it is doing, for the app and for Juno.
     nonisolated var stage: String { Self.flags.aneRunning ? "ane" : Self.flags.preparing ? "loading" : "" }
+    /// Why the chip was never made ready, for the debug log.
+    nonisolated var aneWhy: String { Self.flags.aneWhy }
+    nonisolated var aneTries: Int { UserDefaults.standard.integer(forKey: Self.aneTriesKey) }
 
     nonisolated var isReady: Bool { Self.flags.ready }
     nonisolated var isPreparing: Bool { Self.flags.preparing }
@@ -323,6 +342,8 @@ actor LocalWhisper {
         private let lock = NSLock()
         private var on = false
         private var _ready = false, _preparing = false, _failed: String?, _since: Date?
+        private var _aneWhy = ""
+        var aneWhy: String { get { lock.lock(); defer { lock.unlock() }; return _aneWhy } set { lock.lock(); _aneWhy = newValue; lock.unlock() } }
         private var _ane = false, _aneRefused = false, _aneRunning = false
         /// Compiling for the Neural Engine right now (the one-off): it cannot hear while it runs.
         var aneRunning: Bool { get { lock.lock(); defer { lock.unlock() }; return _aneRunning } set { lock.lock(); _aneRunning = newValue; lock.unlock() } }
