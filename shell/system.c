@@ -1164,6 +1164,7 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		s->juno_page = len > 3 ? m[3] : 0;
 		s->juno_pages = len > 4 ? m[4] : 0;
 		s->juno_n = 0;
+		s->juno_draw_n = 0; /* words: whatever was drawn before is gone */
 		memset(s->juno_lines, 0, sizeof s->juno_lines);
 		for (size_t i = 5, k = 0; i < len && s->juno_n < JUNO_MAX_LINES; i++) {
 			if (m[i] == '\n') {
@@ -1184,6 +1185,60 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		if (was_h && (!s->juno || juno_height(s) < was_h) && s->showing) {
 			s->animating = true;
 		}
+		return true;
+	}
+	case L2_JUNO_DRAW: {
+		/* The same panel, with what the host drew in it (a table, a chart, a recipe) in place of
+		 * its words, and as tall as the host asked. */
+		int was_h = s->juno_h;
+		s->juno_asked = false;
+		s->juno_host_at = now;
+		s->juno_local = false;
+		s->juno_let_go = false;
+		s->juno = len > 1 ? m[1] : 0;
+		s->juno_level = len > 2 ? m[2] : 0;
+		s->juno_page = len > 3 ? m[3] : 0;
+		s->juno_pages = len > 4 ? m[4] : 0;
+		s->juno_draw_h = len > 5 ? m[5] : 0;
+		s->juno_n = 0;
+		memset(s->juno_lines, 0, sizeof s->juno_lines);
+		if (len > 6) {
+			size_t n = len - 6;
+			if (n > JUNO_DRAW_MAX) {
+				n = JUNO_DRAW_MAX; /* more than the panel holds: what fits (the host keeps it small) */
+			}
+			memcpy(s->juno_draw, m + 6, n);
+			s->juno_draw_n = (uint16_t)n;
+		}
+		/* The header alone: the same drawing again (the host says every 2 s that it is still there). */
+		if (!s->juno || s->juno_draw_h < 40) {
+			s->juno_draw_n = 0; /* nothing to draw, or no room: the panel as it was */
+		}
+		s->juno_dirty = true;
+		if (s->juno && !s->v.on && s->port.right) {
+			screen_on(s, now);
+		}
+		if (was_h && (!s->juno || juno_height(s) < was_h) && s->showing) {
+			s->animating = true;
+		}
+		return true;
+	}
+	case L2_WAIT: {
+		unsigned left = len >= 3 ? (unsigned)(m[1] | m[2] << 8) : 0;
+		int64_t end = left ? now + (int64_t)left * 1000 : 0;
+		if (len >= 4 && m[3] == 1) {
+			/* Juno is doing something: its sign alone, alive, while the phone keeps saying so. */
+			if ((end == 0) != (s->busy_until == 0)) {
+				s->badge_drawn = -2;
+			}
+			s->busy_until = end;
+			return true;
+		}
+		/* Juno getting ready on the phone: the time left, counted down here. */
+		if ((end == 0) != (s->wait_end == 0) || (end && (end - s->wait_end > 2000 || s->wait_end - end > 2000))) {
+			s->badge_drawn = -2; /* drawn again */
+		}
+		s->wait_end = end;
 		return true;
 	}
 	case L2_BADGE:
@@ -1697,7 +1752,13 @@ static void badge_px(uint8_t *fb, int x, int y, uint8_t level)
 
 static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 {
-	if (!s->badge_end && !s->badge_left) {
+	/* The timer's countdown, or (with no timer) Juno getting ready on the phone: the same place,
+	 * the top right, each with its own sign. */
+	bool waiting = !s->badge_end && !s->badge_left && s->wait_end > now;
+	bool busy = !s->badge_end && !s->badge_left && !waiting && s->busy_until > now;
+	if (!s->badge_end && !s->badge_left && !waiting && !busy) {
+		s->wait_end = 0;
+		s->busy_until = 0;
 		if (s->badge_drawn != -1 && s->badge_drawn != 0) {
 			s->badge_drawn = -1;
 			return false; /* the next frame clears it */
@@ -1707,42 +1768,67 @@ static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 	if (!s->v.on || s->closing || !s->showing) {
 		return false;
 	}
-	int64_t left = s->badge_running ? s->badge_end - now : (int64_t)s->badge_left;
+	int64_t left = waiting ? s->wait_end - now : s->badge_running ? s->badge_end - now : (int64_t)s->badge_left;
 	int sec = left > 0 ? (int)((left + 999) / 1000) : 0;
-	if (!drew && sec == s->badge_drawn) {
+	if (!drew && !busy && sec == s->badge_drawn) {
 		return false;
 	}
 	s->badge_drawn = sec;
+	/* Doing something: the sign alone, no time beside it. */
 	char t[12];
-	int n = snprintf(t, sizeof t, sec >= 3600 ? "%d:%02d:%02d" : "%02d:%02d", sec >= 3600 ? sec / 3600 : sec / 60,
+	int n = busy ? 0 : snprintf(t, sizeof t, sec >= 3600 ? "%d:%02d:%02d" : "%02d:%02d", sec >= 3600 ? sec / 3600 : sec / 60,
 			 sec >= 3600 ? sec / 60 % 60 : sec % 60, sec % 60);
-	/* Top centre, a stopwatch and the time, over a black box; done: it blinks. */
-	const int cw = 12, iw = 18, x0 = W / 2 - (n * cw + iw) / 2 + iw, y0 = 6;
-	for (int y = y0 - 4; y < y0 + 17; y++) {
-		for (int x = x0 - iw - 8; x < x0 + n * cw + 6; x++) {
+	t[n] = 0;
+	/* Top right (by the battery), the sign and the time, over a black box; done: it blinks. */
+	/* Doing something, with no time beside it: a little further in, clear of the right edge. */
+	const int cw = 12, iw = 18, x0 = W - 26 - n * cw - (busy ? 10 : 0), y0 = 6;
+	/* Down past the top row's own text (the battery, the clock): none of it left showing under this. */
+	for (int y = y0 - 5; y < y0 + 28; y++) {
+		/* Doing something: wide enough to take the battery with it, so no half of it is left showing. */
+		for (int x = x0 - iw - (busy ? 30 : 8); x < x0 + n * cw + (busy ? 18 : 8); x++) {
 			badge_px(fb, x, y, 0);
 		}
 	}
-	uint8_t level = sec == 0 ? ((now / 500) % 2 ? 15 : 4) : s->badge_running ? 13 : 6;
-	/* The stopwatch: a ring (r 6), its button on top, a hand. */
+	uint8_t level = waiting || busy ? 11 : sec == 0 ? ((now / 500) % 2 ? 15 : 4) : s->badge_running ? 13 : 6;
 	const int cx = x0 - iw + 6, cy = y0 + 8;
-	for (int y = cy - 7; y <= cy + 7; y++) {
-		for (int x = cx - 7; x <= cx + 7; x++) {
-			int d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
-			if (d >= 25 && d <= 44) {
-				badge_px(fb, x, y, level);
+	if (waiting || busy) {
+		/* Juno's sign, as its panel draws it: a ring with three bars of sound in it. */
+		for (int y = cy - 7; y <= cy + 7; y++) {
+			for (int x = cx - 7; x <= cx + 7; x++) {
+				int d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+				if (d >= 30 && d <= 46) {
+					badge_px(fb, x, y, level);
+				}
 			}
 		}
+		/* The bars breathe while it gets ready, so it reads as working, not stuck. */
+		for (int i = -1; i <= 1; i++) {
+			int q = (int)((now / 180 + (1 - i)) % 6);
+			int hh = 1 + (q < 3 ? q : 6 - q) + (i == 0 ? 1 : 0);
+			for (int y = -hh; y <= hh; y++) {
+				badge_px(fb, cx + i * 3, cy + y, level);
+			}
+		}
+	} else {
+		/* The stopwatch: a ring (r 6), its button on top, a hand. */
+		for (int y = cy - 7; y <= cy + 7; y++) {
+			for (int x = cx - 7; x <= cx + 7; x++) {
+				int d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+				if (d >= 25 && d <= 44) {
+					badge_px(fb, x, y, level);
+				}
+			}
+		}
+		for (int x = cx - 2; x <= cx + 2; x++) {
+			badge_px(fb, x, cy - 9, level);
+		}
+		badge_px(fb, cx, cy - 8, level);
+		for (int y = cy - 4; y <= cy; y++) {
+			badge_px(fb, cx, y, level);
+		}
+		badge_px(fb, cx + 1, cy, level);
+		badge_px(fb, cx + 2, cy, level);
 	}
-	for (int x = cx - 2; x <= cx + 2; x++) {
-		badge_px(fb, x, cy - 9, level);
-	}
-	badge_px(fb, cx, cy - 8, level);
-	for (int y = cy - 4; y <= cy; y++) {
-		badge_px(fb, cx, y, level);
-	}
-	badge_px(fb, cx + 1, cy, level);
-	badge_px(fb, cx + 2, cy, level);
 	for (int i = 0; i < n; i++) {
 		int g = t[i] == ':' ? 10 : t[i] - '0';
 		if (g < 0 || g > 10) {
@@ -1762,6 +1848,8 @@ static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 	}
 	if (sec == 0) {
 		s->badge_drawn = -3 - (int)((now / 500) % 2); /* blinking: drawn again each half second */
+	} else if (waiting || busy) {
+		s->badge_drawn = -5 - (int)((now / 180) % 6); /* the bars move: drawn again as they do */
 	}
 	return true;
 }
@@ -1782,6 +1870,10 @@ static int juno_height(const struct gsys *s)
 {
 	if (!s->juno) {
 		return 0;
+	}
+	if (s->juno_draw_n) {
+		int h = s->juno_draw_h;
+		return h > JUNO_BOTTOM - 20 ? JUNO_BOTTOM - 20 : h; /* never over the whole screen */
 	}
 	if ((s->juno == 1 || s->juno == 2) && !s->juno_n) {
 		return 40; /* the label's row only */
@@ -1819,9 +1911,101 @@ static int ov_text(uint8_t *fb, const struct gx_font *f, const char *t, int x, i
 	return x;
 }
 
+/* A filled rectangle, clipped to the panel. */
+static void ov_box(uint8_t *fb, int x, int y, int w, int h, uint8_t level, int top, int bottom)
+{
+	for (int yy = y; yy < y + h; yy++) {
+		if (yy < top || yy >= bottom) {
+			continue;
+		}
+		for (int xx = x; xx < x + w; xx++) {
+			if (xx >= JUNO_X0 + 4 && xx < JUNO_X1 - 4) {
+				badge_px(fb, xx, yy, level);
+			}
+		}
+	}
+}
+
+/* A line between two points (Bresenham), clipped to the panel: the charts' strokes. */
+static void ov_line(uint8_t *fb, int x0, int y0, int x1, int y1, uint8_t level, int top, int bottom)
+{
+	int dx = x1 - x0, dy = y1 - y0;
+	dx = dx < 0 ? -dx : dx;
+	dy = dy < 0 ? -dy : dy;
+	int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
+	for (int guard = 0; guard < 1400; guard++) {
+		if (y0 >= top && y0 < bottom && x0 >= JUNO_X0 + 4 && x0 < JUNO_X1 - 4) {
+			badge_px(fb, x0, y0, level);
+		}
+		if (x0 == x1 && y0 == y1) {
+			break;
+		}
+		int e2 = 2 * err;
+		if (e2 > -dy) {
+			err -= dy;
+			x0 += sx;
+		}
+		if (e2 < dx) {
+			err += dx;
+			y0 += sy;
+		}
+	}
+}
+
+/*
+ * What the host drew in the panel (L2_JUNO_DRAW): text, boxes and lines, in screen coordinates.
+ * The host laid it out for this panel's height; anything outside it is left out.
+ */
+static void juno_draw_ops(const struct gsys *s, uint8_t *fb, int y0)
+{
+	const uint8_t *p = s->juno_draw, *end = p + s->juno_draw_n;
+	/* From the label's row (the host puts the drawing's title there, beside "JUNO") to the bottom. */
+	const int top = y0 + 6, bottom = JUNO_BOTTOM - 2;
+	while (end - p >= 1) {
+		uint8_t op = *p++;
+		if (op == 1) { /* TEXT [u16 x] [y] [font] [level] [len] [bytes] */
+			if (end - p < 5) {
+				return;
+			}
+			int x = p[0] | p[1] << 8, y = p[2];
+			uint8_t font = p[3], level = p[4] > 15 ? 15 : p[4];
+			size_t n = p[5];
+			p += 6;
+			if ((size_t)(end - p) < n) {
+				return;
+			}
+			const struct gx_font *f = font == 1 ? &glyphos_font_small : font == 2 ? &glyphos_font_text : &glyphos_font_read;
+			char line[88];
+			size_t keep = n > sizeof line - 1 ? sizeof line - 1 : n;
+			memcpy(line, p, keep);
+			line[keep] = 0;
+			p += n;
+			if (y >= top && y + f->height <= bottom && level) {
+				ov_text(fb, f, line, x, y, level, JUNO_X1 - 8);
+			}
+		} else if (op == 2) { /* BOX [u16 x] [y] [u16 w] [h] [level] */
+			if (end - p < 7) {
+				return;
+			}
+			ov_box(fb, p[0] | p[1] << 8, p[2], p[3] | p[4] << 8, p[5], p[6] > 15 ? 15 : p[6], top, bottom);
+			p += 7;
+		} else if (op == 3) { /* LINE [u16 x0] [y0] [u16 x1] [y1] [level] */
+			if (end - p < 7) {
+				return;
+			}
+			ov_line(fb, p[0] | p[1] << 8, p[2], p[3] | p[4] << 8, p[5], p[6] > 15 ? 15 : p[6], top, bottom);
+			p += 7;
+		} else {
+			return; /* not an op: the rest is not read */
+		}
+	}
+}
+
 bool gsys_overlay_moving(const struct gsys *s)
 {
-	return s->v.on && (s->juno == 1 || s->juno == 2 || s->juno == 4 || s->juno >= 7 || s->juno_morphing);
+	/* Juno's sign while it is getting ready on the phone moves too (its bars breathe). */
+	return s->v.on && (s->juno == 1 || s->juno == 2 || s->juno == 4 || s->juno >= 7 || s->juno_morphing ||
+			   s->wait_end || s->busy_until);
 }
 
 static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
@@ -1935,6 +2119,10 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 			snprintf(p, sizeof p, "%u/%u", s->juno_page + 1, s->juno_pages);
 			ov_text(fb, &glyphos_font_small, p, cx - hw - 12 - gx_text_width(&glyphos_font_small, p), y0 + 10, 7, JUNO_X1);
 		}
+	}
+	if (s->juno_draw_n) {
+		juno_draw_ops(s, fb, y0);
+		return true;
 	}
 	bool words = s->juno_n > 0; /* listening, thinking: what it heard so far, under the label */
 	if (s->juno >= 3 || words) {

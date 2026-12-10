@@ -367,6 +367,7 @@
           <option value="ko">Korean</option><option value="ru">Russian</option><option value="ar">Arabic</option>
         </select></label>
         <label>Claude, for the hardest requests (optional)<input id="expert-key" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
+        <label class="switch"><input id="expert-off" type="checkbox"><span></span>And for everything while the app is off screen (the phone's own model takes minutes there)</label>
         <p class="dim">With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.</p>
         <div class="row"><button id="ai-save" class="primary">Save</button><span id="ai-saved" class="dim"></span></div>
         <p class="dim">Keys stay on this phone.</p>

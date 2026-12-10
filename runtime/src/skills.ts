@@ -232,6 +232,11 @@ export async function dashAdd(kind: string, l: Lang, chartOf?: string): Promise<
     chartNote = say("chartSet", l, { s: f.name });
     if (ps.some(p => p.kind === "chart")) return { answer: chartNote };
   }
+  // The chart is there and no company was given: the model meant to change which one it shows,
+  // and left it out ("il grafico è già nella Home" was all the user got). Told, so it calls again.
+  if (kind === "chart" && !chartOf && ps.some(p => p.kind === "chart")) {
+    return { answer: `The chart is already on the Dashboard, showing ${config().dashboard?.chart ?? "a stock"}. To change which company it shows, call dashboard_widget again with "company".` };
+  }
   if (ps.some(p => p.kind === kind)) return { answer: say("dashThere", l, { w: widgetName(kind, l) }) };
   const free = SLOTS.find(s => !ps.some(p => overlaps(p, s)));
   if (free) ps.push({ kind, ...free });
@@ -456,7 +461,7 @@ export function skillTools(l: Lang): Tool[] {
         action: { type: "string", enum: ["add", "remove", "replace"] },
         widget: { type: "string", enum: kinds },
         instead_of: { type: "string", enum: kinds },
-        company: { type: "string", description: "for the chart: the company" },
+        company: { type: "string", description: "the chart's company. ALWAYS give it with widget \"chart\" — adding one, or changing which company the chart shows." },
       }, required: ["action", "widget"] },
       run: a => run(() => a.action === "remove" ? dashRemove(String(a.widget), l)
         : a.action === "replace" && a.instead_of ? dashReplace(String(a.widget), String(a.instead_of), l, a.company ? String(a.company) : undefined)

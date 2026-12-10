@@ -9,6 +9,7 @@ import Capacitor
 import AVFoundation
 import UIKit
 import MapKit
+import Network
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -31,7 +32,10 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "whisperDelete", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "lastCrash", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "copyText", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "copyText", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "onScreen", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openPhoneApp", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openDirections", returnType: CAPPluginReturnPromise)
     ]
 
     /// Text to the clipboard, natively: the web page's clipboard refuses once the tap is a few
@@ -83,13 +87,37 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         out["expected"] = w.expectedSeconds
         // What iOS still lets the app take, in MB (it closes the app at 0): for the debug log.
         out["memFree"] = Int(os_proc_available_memory() / 1_048_576)
-        // The Neural Engine: compiled for it (once, in the background), and in use now.
+        // The Neural Engine: compiled for it (once, in the background), in use now, and what it is
+        // doing right now ("" ready, "loading", "ane": the one-off compiling).
         out["ane"] = LocalWhisper.aneReady
         out["aneUsed"] = w.usingAne
+        out["stage"] = w.stage
         call.resolve(out)
     }
 
+    /// On Wi-Fi, and not a connection the user pays by the megabyte: what the app's own first-run
+    /// download waits for (Whisper's download goes through WhisperKit, which has no setting for it).
+    static func onWifi(timeout: TimeInterval = 3) -> Bool {
+        let monitor = NWPathMonitor()
+        let sem = DispatchSemaphore(value: 0)
+        var answered = false, wifi = false
+        monitor.pathUpdateHandler = { path in
+            if answered { return }
+            answered = true
+            wifi = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+            sem.signal()
+        }
+        monitor.start(queue: DispatchQueue(label: "glyph.net"))
+        _ = sem.wait(timeout: .now() + timeout)
+        monitor.cancel()
+        return wifi
+    }
+
     @objc func whisperDownload(_ call: CAPPluginCall) {
+        if call.getBool("wifiOnly") ?? false, !Self.onWifi() {
+            call.reject("waiting for Wi-Fi")
+            return
+        }
         Task {
             do {
                 try await LocalWhisper.shared.download { [weak self] fraction in
@@ -119,6 +147,68 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         #endif
         return false
+    }
+
+    /// Another app on the phone, opened by Juno ("aprimi WhatsApp"): by the address its maker gave
+    /// it. The app that is not there simply does not open, and Juno says so.
+    static let schemes: [String: String] = [
+        "whatsapp": "whatsapp://", "telegram": "tg://", "signal": "sgnl://",
+        "instagram": "instagram://", "tiktok": "snssdk1128://", "facebook": "fb://",
+        "messenger": "fb-messenger://", "x": "twitter://", "twitter": "twitter://",
+        "youtube": "youtube://", "netflix": "nflx://", "spotify": "spotify://",
+        "music": "music://", "podcasts": "podcasts://", "photos": "photos-redirect://",
+        "maps": "maps://", "google maps": "comgooglemaps://", "waze": "waze://",
+        "mail": "message://", "gmail": "googlegmail://", "outlook": "ms-outlook://",
+        "messages": "sms:", "phone": "tel:", "facetime": "facetime:",
+        "calendar": "calshow://", "notes": "mobilenotes://", "reminders": "x-apple-reminderkit://",
+        "safari": "http://apple.com", "chrome": "googlechrome://", "shortcuts": "shortcuts://",
+        "settings": "App-prefs:", "wallet": "shoebox://", "strava": "strava://",
+        "amazon": "com.amazon.mobile.shopping://", "uber": "uber://", "booking": "booking://",
+        "slack": "slack://", "discord": "discord://", "linkedin": "linkedin://",
+        "chatgpt": "chatgpt://", "claude": "claude://",
+    ]
+
+    @objc func openPhoneApp(_ call: CAPPluginCall) {
+        let asked = (call.getString("name") ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        guard !asked.isEmpty else { call.resolve(["opened": false]); return }
+        // Its known address, else the name itself as one ("fantastical" -> "fantastical://").
+        let plain = asked.replacingOccurrences(of: " ", with: "")
+        let tries = [Self.schemes[asked], Self.schemes[plain], "\(plain)://"].compactMap { $0 }
+        DispatchQueue.main.async {
+            func attempt(_ i: Int) {
+                guard i < tries.count, let url = URL(string: tries[i]) else {
+                    call.resolve(["opened": false])
+                    return
+                }
+                UIApplication.shared.open(url, options: [:]) { ok in
+                    if ok { call.resolve(["opened": true]) } else { attempt(i + 1) }
+                }
+            }
+            attempt(0)
+        }
+    }
+
+    /// The way to a place, in the phone's Maps: the glasses show the turns, but Maps knows the
+    /// trains and the buses, which glyphOS's own routing does not.
+    @objc func openDirections(_ call: CAPPluginCall) {
+        guard let lat = call.getDouble("lat"), let lon = call.getDouble("lon") else {
+            call.resolve(["opened": false])
+            return
+        }
+        // Apple Maps: d drive, w walk, r public transport (and bikes, which it routes as walking).
+        let flag = ["car": "d", "foot": "w", "bike": "w", "transit": "r"][call.getString("mode") ?? "car"] ?? "d"
+        let name = (call.getString("name") ?? "").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let url = URL(string: "maps://?daddr=\(lat),\(lon)&dirflg=\(flag)" + (name.isEmpty ? "" : "&q=\(name)"))
+        DispatchQueue.main.async {
+            guard let url else { call.resolve(["opened": false]); return }
+            UIApplication.shared.open(url, options: [:]) { ok in call.resolve(["opened": ok]) }
+        }
+    }
+
+    /// On screen right now (Metal, and the larger model): what the app asks before each question.
+    @objc func onScreen(_ call: CAPPluginCall) {
+        let active = { UIApplication.shared.applicationState == .active }
+        call.resolve(["onScreen": Thread.isMainThread ? active() : DispatchQueue.main.sync(execute: active)])
     }
 
     @objc func available(_ call: CAPPluginCall) {
@@ -166,7 +256,9 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let maxTokens = call.getInt("maxTokens") ?? 400
-        // Metal while the app is on screen (fast); the CPU with the phone locked (Metal is refused then).
+        // Metal while the app is on screen (fast); the CPU otherwise — the phone in a pocket, or the
+        // user on another app — where Metal is refused. The app is told which, so it can ask the
+        // smaller model there (the larger one on the processor alone takes minutes).
         let active = { UIApplication.shared.applicationState == .active }
         let gpu = Thread.isMainThread ? active() : DispatchQueue.main.sync(execute: active)
         let size = messages.reduce(0) { $0 + $1.1.count }
@@ -202,7 +294,7 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve(["done": true])
             return
         }
-        LocalLLM.download(model, progress: { [weak self] fraction in
+        LocalLLM.download(model, wifiOnly: call.getBool("wifiOnly") ?? false, progress: { [weak self] fraction in
             self?.notifyListeners("modelProgress", data: ["fraction": fraction, "model": model.id])
         }, done: { error in
             if let error = error {

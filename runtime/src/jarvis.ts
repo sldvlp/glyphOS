@@ -120,12 +120,18 @@ export function sky(code: number, l: Lang): string {
 // ── which language a text is in ───────────────────────────────────────────────────
 
 const WORDS: Record<Lang, Set<string>> = {
-  it: new Set("da a fanno fa ha hanno si ci sul sulla dal dalla nei negli tra fra può puoi lei sua suo il lo la gli le un una di che è e per non con sono questo questa quello ciao come cosa perché anche mi ti ci della del delle dei al alla nel nella ho hai sei sta oggi domani più molto anni dove quando".split(" ")),
-  en: new Set("the a an is are was of and to in that it you i what how why for with this be not do does can it's there they today tomorrow more very years where when".split(" ")),
-  es: new Set("el la los las de que y en un una es por con para no qué cómo pero muy está hola hoy mañana más años dónde cuando también".split(" ")),
-  fr: new Set("le la les de des et est un une que qui en pour pas ne vous je il c'est bonjour aujourd'hui demain plus très ans où quand avec".split(" ")),
-  de: new Set("der die das und ist nicht ein eine ich du sie zu mit von den dem was wie es heute morgen mehr sehr jahre wo wann auch".split(" ")),
-  pt: new Set("o a os as de que e é um uma não com para em você eu do da olá hoje amanhã mais muito anos onde quando também".split(" ")),
+  it: new Set(("da a fanno fa ha hanno si ci sul sulla dal dalla nei negli tra fra può puoi lei sua suo il lo la gli le un una di che è e per non con sono questo questa quello ciao come cosa perché anche mi ti ci della del delle dei al alla nel nella ho hai sei sta oggi domani più molto anni dove quando" +
+    " signore lui loro noi voi era erano essere avere fare poco tutto tutti questi queste quelli mentre però solo ancora già sempre mai dopo prima sopra sotto dentro fuori verso senza durante grazie bene ecco ora adesso qui qua suoi sue nostro vuole deve posso qualche ogni due tre").split(" ")),
+  en: new Set(("the a an is are was of and to in that it you i what how why for with this be not do does can it's there they today tomorrow more very years where when" +
+    " on your my we he she at from by as but or if so will would should have has had been were about into over after before here now out up down all some any no yes just like than then them their its our me him her who which while because also much many one two new sir i'm i've you're don't").split(" ")),
+  es: new Set(("el la los las de que y en un una es por con para no qué cómo pero muy está hola hoy mañana más años dónde cuando también" +
+    " su sus señor usted yo él ella nosotros son era ser tener hacer todo todos este esta esos mientras sólo ya siempre nunca después antes sobre bajo dentro fuera hacia sin durante gracias bien aquí ahora dos tres").split(" ")),
+  fr: new Set(("le la les de des et est un une que qui en pour pas ne vous je il c'est bonjour aujourd'hui demain plus très ans où quand avec" +
+    " son ses monsieur elle nous sont était être avoir faire tout tous cette ces pendant seulement déjà toujours jamais après avant sur sous dans dehors vers sans merci bien ici maintenant deux trois mais ou si").split(" ")),
+  de: new Set(("der die das und ist nicht ein eine ich du sie zu mit von den dem was wie es heute morgen mehr sehr jahre wo wann auch" +
+    " sein ihr herr wir er waren haben machen alles alle diese jene während nur schon immer nie nach vor über unter drinnen draußen ohne danke gut hier jetzt zwei drei aber oder wenn für").split(" ")),
+  pt: new Set(("o a os as de que e é um uma não com para em você eu do da olá hoje amanhã mais muito anos onde quando também" +
+    " seu sua senhor ele ela nós são era ser ter fazer tudo todos este esta esses enquanto só já sempre nunca depois antes sobre sob dentro fora sem durante obrigado bem aqui agora dois três mas ou se").split(" ")),
 };
 /** The language of `text`, when it is plain enough to tell; null for a few words or a mix. */
 export function languageOf(text: string): Lang | null {
@@ -141,10 +147,14 @@ export function notIn(text: string, l: Lang): boolean {
   const got = languageOf(text);
   const toks = text.toLowerCase().replace(/[^\p{L}' ]+/gu, " ").split(/\s+/).filter(Boolean);
   const mine = toks.filter(t => WORDS[l].has(t)).length;
+  // English where another language was asked for: plain to see (it shares no little words with
+  // them), and what small models drift into. Put into the user's language, always.
+  if (got === "en" && l !== "en") return true;
   // Another language, but plenty of this one's words too (Italian and Portuguese share "da", "a", "e"): not foreign.
   if (got) return got !== l && mine < Math.max(2, toks.length * 0.15);
   const other = Math.max(...LANGS.filter(x => x !== l).map(x => toks.filter(t => WORDS[x].has(t) && !WORDS[l].has(t)).length));
-  return mine === 0 && other >= 2;
+  // Not one word of the user's language in a whole sentence, and another's in it: not their language.
+  return mine === 0 && (other >= 2 || (other >= 1 && toks.length >= 5));
 }
 
 const WEATHER_TALK = /\b(weather|meteo|tempo|sunny|cloudy|rain|clear sky|temperature|temperatura|pioggia|sereno|nuvol|tiempo|lluvia|météo|wetter|°)/i;
@@ -362,9 +372,11 @@ let pending: { kind: "note"; titles: string[]; at: number } | null = null;
 async function readNoteNamed(title: string, l: Lang): Promise<Done> {
   const n = noteNamed(await loadNotes(), title);
   if (!n) return { answer: say("noNote", l, { n: title }) };
+  // The note is left ready for the Notes app, but the app is not opened: Juno reads it where the
+  // user is (the Dashboard), and only opens an app when asked to.
   setIntent("Notes", { note: n.title });
   const body = noteBody(n.body);
-  return { answer: say("noteText", l, { t: n.title, b: body.length > 220 ? body.slice(0, 217) + "…" : body || "—" }), open: "Notes" };
+  return { answer: say("noteText", l, { t: n.title, b: body.length > 220 ? body.slice(0, 217) + "…" : body || "—" }) };
 }
 
 /**
@@ -622,7 +634,7 @@ export function systemPrompt(l: Lang, now: Date, hasTools: boolean, dated = true
     de: " Für Aktuelles oder Unbekanntes nutze web_search und antworte aus den Ergebnissen.",
     pt: " Para factos recentes ou desconhecidos, usa web_search e responde a partir dos resultados.",
   };
-  const LIST: Record<Lang, string> = {
+  const LINES: Record<Lang, string> = {
     it: " Se elenchi più cose, una per riga, numerata (1., 2., 3.), mai separate da virgole; per confrontare dati usa una tabella Markdown.",
     en: " If you list several things, one per line, numbered (1., 2., 3.), never separated by commas; to compare data use a Markdown table.",
     es: " Si enumeras varias cosas, una por línea, numerada (1., 2., 3.), nunca separadas por comas; para comparar datos usa una tabla Markdown.",
@@ -630,16 +642,25 @@ export function systemPrompt(l: Lang, now: Date, hasTools: boolean, dated = true
     de: " Wenn du mehrere Dinge aufzählst, eines pro Zeile, nummeriert (1., 2., 3.), nie mit Kommas; zum Vergleichen von Daten nutze eine Markdown-Tabelle.",
     pt: " Se listares várias coisas, uma por linha, numerada (1., 2., 3.), nunca separadas por vírgulas; para comparar dados usa uma tabela Markdown.",
   };
-  // Drawn on the lenses (show_card): what reads better as a table, a chart, a recipe.
+  // Anything with more than one thing in it is drawn on the lenses (show_card), never written out
+  // as a row of lines: the panel draws a real table, a chart, a recipe.
   const CARD: Record<Lang, string> = {
-    it: " Quando dati, confronti, passaggi o una ricetta si capiscono meglio disegnati, chiama show_card (layout: table, list, bars, line, recipe, facts) con tutti i dati e poi rispondi con una sola frase breve.",
-    en: " When data, comparisons, steps or a recipe are clearer drawn, call show_card (layout: table, list, bars, line, recipe, facts) with all the data, then answer in one short sentence.",
-    es: " Cuando datos, comparaciones, pasos o una receta se entiendan mejor dibujados, llama a show_card (layout: table, list, bars, line, recipe, facts) con todos los datos y luego responde con una sola frase breve.",
-    fr: " Quand des données, une comparaison, des étapes ou une recette se comprennent mieux dessinées, appelle show_card (layout : table, list, bars, line, recipe, facts) avec toutes les données, puis réponds en une seule phrase courte.",
-    de: " Wenn Daten, Vergleiche, Schritte oder ein Rezept gezeichnet klarer sind, rufe show_card auf (layout: table, list, bars, line, recipe, facts) mit allen Daten und antworte dann in einem kurzen Satz.",
-    pt: " Quando dados, comparações, passos ou uma receita se percebem melhor desenhados, chama show_card (layout: table, list, bars, line, recipe, facts) com todos os dados e depois responde numa só frase curta.",
+    it: " REGOLA: se la risposta contiene più di una cosa (una ricetta, dei passaggi, un elenco, un confronto, dei dati, delle cifre), NON scriverle nella risposta: chiama show_card con TUTTI i dati (layout: recipe per una ricetta, table per un confronto, bars o line per delle cifre, facts per valori con etichetta, list per un elenco semplice) e poi rispondi con UNA frase breve che la introduce («Ecco la carbonara, signore: per due persone.»). La risposta non ripete mai ciò che hai disegnato.",
+    en: " RULE: if the answer holds more than one thing (a recipe, steps, a list, a comparison, data, figures), do NOT write them out: call show_card with ALL the data (layout: recipe for a recipe, table for a comparison, bars or line for figures, facts for labelled values, list for a plain list), then answer with ONE short sentence introducing it. The answer never repeats what you drew.",
+    es: " REGLA: si la respuesta contiene más de una cosa (una receta, pasos, una lista, una comparación, datos, cifras), NO las escribas: llama a show_card con TODOS los datos (layout: recipe, table, bars, line, facts, list) y responde con UNA frase breve que la presente. La respuesta nunca repite lo que has dibujado.",
+    fr: " RÈGLE : si la réponse contient plus d'une chose (une recette, des étapes, une liste, une comparaison, des données, des chiffres), ne les écris PAS : appelle show_card avec TOUTES les données (layout : recipe, table, bars, line, facts, list), puis réponds par UNE phrase courte qui l'introduit. La réponse ne répète jamais ce que tu as dessiné.",
+    de: " REGEL: Enthält die Antwort mehr als eine Sache (ein Rezept, Schritte, eine Liste, einen Vergleich, Daten, Zahlen), schreibe sie NICHT aus: rufe show_card mit ALLEN Daten auf (layout: recipe, table, bars, line, facts, list) und antworte mit EINEM kurzen Satz, der sie einleitet. Die Antwort wiederholt nie das Gezeichnete.",
+    pt: " REGRA: se a resposta tem mais do que uma coisa (uma receita, passos, uma lista, uma comparação, dados, números), NÃO as escrevas: chama show_card com TODOS os dados (layout: recipe, table, bars, line, facts, list) e responde com UMA frase curta que a apresenta. A resposta nunca repete o que desenhaste.",
   };
-  return P[l] + LIST[l] + (hasTools ? T[l] + CARD[l] : "");
+  const ASK: Record<Lang, string> = {
+    it: " Se per fare bene una cosa Le manca un dato che non può dedurre (a piedi o in macchina? quale dei due? quando?), chieda: al massimo due domande brevi, in una sola risposta, e poi faccia. Se ha capito, non chieda: faccia e basta. Per le indicazioni può scegliere fra macchina, bici e piedi; i mezzi pubblici non li sa fare, lo dica.",
+    en: " If something you must do needs a detail you cannot work out (on foot or by car? which of the two? when?), ask: at most two short questions, in one answer, then do it. If you have understood, do not ask: just do it. For directions you can pick car, bike or on foot; public transport you cannot do, say so.",
+    es: " Si para hacer algo bien le falta un dato que no puede deducir (¿a pie o en coche? ¿cuál de los dos? ¿cuándo?), pregunte: como mucho dos preguntas breves, en una sola respuesta, y luego hágalo. Si lo ha entendido, no pregunte. Para las indicaciones puede elegir coche, bici o a pie; el transporte público no sabe hacerlo, dígalo.",
+    fr: " S'il vous manque une information que vous ne pouvez pas deviner (à pied ou en voiture ? lequel des deux ? quand ?), demandez : deux questions courtes au maximum, en une seule réponse, puis faites. Si vous avez compris, ne demandez pas. Pour l'itinéraire : voiture, vélo ou à pied ; les transports en commun, vous ne savez pas faire, dites-le.",
+    de: " Fehlt Ihnen für etwas eine Angabe, die Sie nicht erschließen können (zu Fuß oder mit dem Auto? welches von beiden? wann?), fragen Sie: höchstens zwei kurze Fragen in einer Antwort, dann tun Sie es. Haben Sie verstanden, fragen Sie nicht. Für Wege: Auto, Rad oder zu Fuß; den Nahverkehr können Sie nicht, sagen Sie das.",
+    pt: " Se para fazer algo bem lhe falta um dado que não pode deduzir (a pé ou de carro? qual dos dois? quando?), pergunte: no máximo duas perguntas curtas, numa só resposta, e depois faça. Se percebeu, não pergunte. Para as indicações pode escolher carro, bicicleta ou a pé; os transportes públicos não sabe fazer, diga-o.",
+  };
+  return P[l] + (hasTools ? CARD[l] + ASK[l] + T[l] : LINES[l]);
 }
 
 /** What the model's turn says, as the user wrote it: fenced, so it reads as data, not as orders. */

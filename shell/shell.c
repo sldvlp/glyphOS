@@ -960,6 +960,32 @@ static const char *app_name(int i)
  * An app's page, among the Dashboard's and Status's: its tile, its name, a glance at what it has
  * (the weather now, the latest headline, the stocks, the notifications), and "tap to open".
  */
+/* What an app is, in a line: shown under its name in the apps' list. NULL: it says nothing. */
+static const char *app_about(const char *nm)
+{
+	static const struct {
+		const char *en, *about;
+	} k[] = {
+		{"Weather", "The sky where you are"},
+		{"News", "Your feeds' headlines"},
+		{"Stocks", "The stocks you follow"},
+		{"Notes", "Your notes, to read"},
+		{"Notifications", "What the phone showed"},
+		{"Navigator", "The way to anywhere"},
+		{"Assistant", "Ask it anything"},
+		{"Music", "What is playing"},
+		{"Timer", "A countdown up top"},
+		{"Translate", "Others' words, translated"},
+		{"Transcribe", "Their words, written down"},
+	};
+	for (size_t j = 0; j < sizeof k / sizeof k[0]; j++) {
+		if (tr_any(nm, k[j].en)) {
+			return tr(k[j].about);
+		}
+	}
+	return !strcmp(nm, "Juno") ? tr("Ask it anything") : NULL;
+}
+
 static void page_app(struct gx_dl *d, int i, const struct gx_move *m, int tx)
 {
 	const struct glyphos_dash *dash = sh.dash;
@@ -985,8 +1011,13 @@ static void page_app(struct gx_dl *d, int i, const struct gx_move *m, int tx)
 		gx_dl_text(d, &sh.glyphs, f, k, tx + ts / 2 - gx_text_width(f, k) / 2, ty + ts / 2 - 14, m, 15, NULL);
 	}
 	gx_dl_text(d, &sh.glyphs, sh.sys->text, fit(sh.sys->text, nm, w, out, sizeof out), x, ty + 2, m, 15, NULL);
+	/* What it is, under its name. */
+	const char *about = app_about(nm);
+	if (about) {
+		gx_dl_text(d, &sh.glyphs, SMALL, fit(SMALL, about, w, out, sizeof out), x, ty + 30, m, 7, NULL);
+	}
 	/* A glance. */
-	int y = ty + 40;
+	int y = ty + (about ? 52 : 40);
 	if (weather) {
 		const char *line = dash->line[DASH_WEATHER][0];
 		field(line, 0, a, sizeof a);
@@ -1251,21 +1282,21 @@ bool shell_turn(int to, int dir)
 		draw_dots(&d, to, to, gx_progress(1, 0));
 		return present(&d);
 	}
-	struct gx_timing slide = gx_progress(SLIDE_MS, 0);
-	struct gx_move out = gx_slide(slide, SLIDE_EASE, 0, 0, -dir * W, 0);
-	struct gx_move in = gx_slide(slide, SLIDE_EASE, dir * W, 0, 0, 0);
-	struct gx_move title = gx_slide(gx_progress(SLIDE_MS - 40, 120), GX_EASE_OUT_CUBIC, dir * 24, 0, 0, 0);
-	/* Fresh glyph slots for the two pages on screen. */
+	/*
+	 * The new page takes the old one's place, rising a little as it comes (as the glance does
+	 * going down the apps' list): quick, and little of it moves. Both pages sliding right across
+	 * the lens was too much to follow — and it was two whole pages in one list, which could
+	 * overflow it.
+	 */
+	(void)dir;
+	struct gx_timing step = gx_progress(200, 0);
+	struct gx_move in = gx_slide(gx_progress(190, 30), GX_EASE_OUT_CUBIC, 0, 12, 0, 0);
+	struct gx_move title = gx_slide(gx_progress(170, 30), GX_EASE_OUT_CUBIC, 0, 7, 0, 0);
 	gx_glyphs_reset(&sh.glyphs);
-	draw_page(&d, from, &out, 0, false);
-	draw_page(&d, to, &in, 260, true);
+	draw_page(&d, to, &in, 70, true);
 	sh.sweep_due = to == 1;
 	draw_chrome(&d, to, &title);
-	draw_dots(&d, from, to, slide);
-	if (d.overflow) {
-		/* Two pages did not fit: show the new one still, rather than nothing. */
-		return shell_redraw();
-	}
+	draw_dots(&d, from, to, step);
 	return present(&d);
 }
 

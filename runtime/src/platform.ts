@@ -29,6 +29,12 @@ export interface Platform {
   /** A language model on this device (Apple's, or Qwen run by the app): no network. */
   /** `piece`: the answer so far, while it is written (shown at once). */
   deviceChat?(messages: { role: "system" | "user" | "assistant"; content: string }[], piece?: (text: string) => void, effort?: "quick" | "deep"): Promise<string>;
+  /** The app on screen: off it the phone has no Metal, so answers go the short way round. */
+  deviceOnScreen?(): Promise<boolean>;
+  /** Another app on the phone, by name ("WhatsApp"): opened if it is there. */
+  openPhoneApp?(name: string): Promise<boolean>;
+  /** The way to a place in the phone's Maps: "car", "foot", "bike" or "transit". */
+  openDirections?(to: { lat: number; lon: number; name?: string; mode?: string }): Promise<boolean>;
   /**
    * Places and addresses as typed, near a point (iPhone: Apple Maps' search: shops, stations,
    * house numbers). Without it: OpenStreetMap's Photon.

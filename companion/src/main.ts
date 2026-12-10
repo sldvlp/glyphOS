@@ -1500,6 +1500,7 @@ async function setup(): Promise<void> {
   v("chat-provider").value = ai.chat.provider;
   v("chat-key").value = ai.chat.key ?? "";
   v("expert-key").value = ai.expert?.key ?? "";
+  ($("#expert-off") as HTMLInputElement).checked = ai.expert?.offScreen !== false;
   v("chat-url").value = ai.chat.url ?? "";
   v("chat-model").value = ai.chat.model ?? "";
   v("speech-provider").value = ai.speech.provider;
@@ -1638,7 +1639,7 @@ async function setup(): Promise<void> {
     }
     whisperSeen = true;
     const was = hasWhisperReady;
-    setWhisper(!w.downloaded ? "none" : w.ready ? "ready" : "preparing", w.seconds ?? 0, w.expected ?? 45);
+    setWhisper(!w.downloaded ? "none" : w.ready ? "ready" : "preparing", w.seconds ?? 0, w.expected ?? 120, (w as any).stage ?? "");
     hasWhisperReady = !!w.ready;
     // Ready after waiting: Juno says so, on the glasses.
     if (w.ready && was === false && juno.toldToWait) {
@@ -1651,10 +1652,16 @@ async function setup(): Promise<void> {
     const loading = w.downloaded && !w.ready; // a failed load is tried again by itself
     if (loading) whisperPoll = setTimeout(whisperState, 1000);
     const left = whisperLeft() ?? 0;
+    // And on the lenses, at the top right by the battery, with Juno's sign: how long is left.
+    juno.waiting(loading ? Math.max(1, left) : 0);
     const secs = (n: number) => n >= 60 ? `${Math.floor(n / 60)} min ${n % 60} s` : `${n} s`;
-    const wait = left > 2
-      ? t("Whisper is loading on this phone: ready in about {s}").replace("{s}", secs(left))
-      : t("Whisper has been loading on this phone for {s}: almost ready").replace("{s}", secs(w.seconds ?? 0));
+    const stage = (w as any).stage ?? "";
+    const wait = stage === "ane" && left > 2
+      // The one-off compiling for the phone's chip: said as what it is, and what it buys.
+      ? t("Getting Whisper ready for this phone's Neural Engine: once only, about {s} left. It listens much faster afterwards, locked phone included.").replace("{s}", secs(left))
+      : left > 2
+        ? t("Whisper is loading on this phone: ready in about {s}").replace("{s}", secs(left))
+        : t("Whisper has been loading on this phone for {s}: almost ready").replace("{s}", secs(w.seconds ?? 0));
     said("#whisper-state", w.downloaded
       ? w.ready ? t("Whisper is on this phone: it hears every language, with no network.")
         : wait
@@ -1690,6 +1697,47 @@ async function setup(): Promise<void> {
     whisperState();
   };
   whisperState();
+
+  /**
+   * Everything the phone needs to hear and answer, brought in by the app itself the first time:
+   * Whisper, then the two models. Only on Wi-Fi (iOS holds the downloads back off it and waits),
+   * in the background, in order, one at a time. The user is not asked and does not wait for it;
+   * the settings still let them change or delete any of it.
+   */
+  const setUpItself = async () => {
+    if (config().ai.speech.provider !== "device" && config().ai.chat.provider !== "device") return;
+    for (let round = 0; ; round++) {
+      // Not while the user is downloading one themselves, and not over and over: once an hour is
+      // plenty for a download iOS is holding back until Wi-Fi.
+      if (round) await new Promise(r => setTimeout(r, 3600_000));
+      try {
+        const w = await GlyphNative.whisperStatus().catch(() => null);
+        if (!w) return; // not this phone (no Whisper here)
+        if (!w.downloaded && !w.downloading && config().ai.speech.provider === "device") {
+          log("setting up: downloading Whisper (Wi-Fi only)");
+          await GlyphNative.whisperDownload({ wifiOnly: true });
+          log("setting up: Whisper ready");
+          whisperState();
+        }
+        if (config().ai.chat.provider === "device" && (config().ai.chat.model || "auto") === "auto") {
+          for (const m of [AUTO_BIG, AUTO_SMALL]) {
+            const a = await GlyphNative.available({ model: m }).catch(() => null);
+            if (a && !a.local) {
+              log(`setting up: downloading ${shortModel(m)} (Wi-Fi only)`);
+              await GlyphNative.downloadModel({ model: m, wifiOnly: true });
+              log(`setting up: ${shortModel(m)} ready`);
+              modelState();
+            }
+          }
+        }
+        return; // all of it here
+      } catch (e) {
+        // No Wi-Fi yet, or it was cut off: again later (iOS keeps what it downloaded).
+        log(`setting up: ${(e as Error).message}`);
+      }
+    }
+  };
+  void setUpItself();
 
   const fields = () => {
     for (const [sel, card] of [["chat-provider", 0], ["speech-provider", 1]] as const) {
@@ -1733,15 +1781,18 @@ async function setup(): Promise<void> {
         search: "duckduckgo",
         speak: false,
         me: $<HTMLSelectElement>("#me").value,
-        expert: v("expert-key").value.trim() ? { key: v("expert-key").value.trim() } : undefined,
+        expert: v("expert-key").value.trim()
+          ? { key: v("expert-key").value.trim(), offScreen: ($("#expert-off") as HTMLInputElement).checked }
+          : undefined,
       },
     });
     toast("Saved");
   };
 
-  // Locked phone.
+  // Locked phone: on unless the user turns it off (the glasses are worn with the phone in a
+  // pocket: the apps and the Dashboard have to keep going).
   const keep = v("keep");
-  keep.checked = (await Preferences.get({ key: "keep" })).value === "1";
+  keep.checked = (await Preferences.get({ key: "keep" })).value !== "0";
   if (keep.checked) keepRunning(true).catch(e => log((e as Error).message));
   keep.onchange = async () => {
     await Preferences.set({ key: "keep", value: keep.checked ? "1" : "0" });

@@ -8,16 +8,23 @@ export interface GlyphNativePlugin {
   /** Whisper on the phone (glyphOS's own recognizer, the only one). */
   transcribe(o: { wav: string; language: string }): Promise<{ text: string; language?: string; error?: string; by?: string }>;
   /** Whisper on the phone (WhisperKit): glyphOS's own recognizer, every language. */
-  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; expected?: number; model: string; size: string }>;
+  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; expected?: number; model: string; size: string; ane?: boolean; aneUsed?: boolean; memFree?: number }>;
   /** A file to the share sheet (AirDrop, Files, Messages). data: base64. */
   shareFile(o: { data: string; name: string }): Promise<void>;
   copyText(o: { text: string }): Promise<{ length: number }>;
+  /** The app on screen right now: off it the phone has no Metal, so the smaller model answers. */
+  onScreen(): Promise<{ onScreen: boolean }>;
+  /** Another app on the phone, by name ("WhatsApp"): opened if it is there. */
+  openPhoneApp(o: { name: string }): Promise<{ opened: boolean }>;
+  /** The way to a place in the phone's Maps (which knows trains and buses). */
+  openDirections(o: { lat: number; lon: number; name?: string; mode?: string }): Promise<{ opened: boolean }>;
   /** What the app was doing when it last crashed (once; "" none). */
   lastCrash(): Promise<{ text: string; step?: string }>;
-  whisperDownload(): Promise<{ done: boolean }>;
+  whisperDownload(o?: { wifiOnly?: boolean }): Promise<{ done: boolean }>;
   whisperDelete(): Promise<void>;
   addListener(event: "whisperProgress", fn: (p: { fraction: number }) => void): Promise<PluginListenerHandle>;
-  downloadModel(o: { model?: string }): Promise<{ done: boolean }>;
+  /** `wifiOnly`: iOS holds it back off Wi-Fi (the app's own first-run download). */
+  downloadModel(o: { model?: string; wifiOnly?: boolean }): Promise<{ done: boolean }>;
   deleteModel(o: { model?: string }): Promise<void>;
   notificationAccess(): Promise<{ granted: boolean; supported: boolean }>;
   openNotificationSettings(): Promise<void>;

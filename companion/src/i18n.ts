@@ -210,6 +210,18 @@ export function setLanguage(lang: string): void {
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 }
 
+Object.assign(IT, {"Getting Whisper ready for this phone's Neural Engine: once only, about {s} left. It listens much faster afterwards, locked phone included.": "Preparo Whisper per il Neural Engine di questo telefono: una volta sola, mancano circa {s}. Dopo ascolta molto pi\u00f9 in fretta, anche a telefono bloccato."});
+Object.assign(ES, {"Getting Whisper ready for this phone's Neural Engine: once only, about {s} left. It listens much faster afterwards, locked phone included.": "Preparando Whisper para el Neural Engine de este tel\u00e9fono: una sola vez, faltan unos {s}. Despu\u00e9s escucha mucho m\u00e1s r\u00e1pido, tambi\u00e9n con el tel\u00e9fono bloqueado."});
+Object.assign(FR, {"Getting Whisper ready for this phone's Neural Engine: once only, about {s} left. It listens much faster afterwards, locked phone included.": "Pr\u00e9paration de Whisper pour le Neural Engine de ce t\u00e9l\u00e9phone : une seule fois, environ {s} restantes. Il \u00e9coute bien plus vite ensuite, t\u00e9l\u00e9phone verrouill\u00e9 compris."});
+Object.assign(DE, {"Getting Whisper ready for this phone's Neural Engine: once only, about {s} left. It listens much faster afterwards, locked phone included.": "Whisper wird f\u00fcr den Neural Engine dieses Telefons vorbereitet: nur einmal, noch etwa {s}. Danach h\u00f6rt es viel schneller zu, auch bei gesperrtem Telefon."});
+Object.assign(PT, {"Getting Whisper ready for this phone's Neural Engine: once only, about {s} left. It listens much faster afterwards, locked phone included.": "A preparar o Whisper para o Neural Engine deste telefone: uma s\u00f3 vez, faltam cerca de {s}. Depois ouve muito mais depressa, mesmo com o telefone bloqueado."});
+
+Object.assign(IT, {"And for everything while the app is off screen (the phone's own model takes minutes there)": "E per tutto quando l'app non \u00e8 in primo piano (l\u00ec il modello del telefono ci mette minuti)"});
+Object.assign(ES, {"And for everything while the app is off screen (the phone's own model takes minutes there)": "Y para todo cuando la app no est\u00e1 en pantalla (ah\u00ed el modelo del tel\u00e9fono tarda minutos)"});
+Object.assign(FR, {"And for everything while the app is off screen (the phone's own model takes minutes there)": "Et pour tout quand l'app n'est pas \u00e0 l'\u00e9cran (l\u00e0, le mod\u00e8le du t\u00e9l\u00e9phone met des minutes)"});
+Object.assign(DE, {"And for everything while the app is off screen (the phone's own model takes minutes there)": "Und f\u00fcr alles, wenn die App nicht im Vordergrund ist (dort braucht das Modell des Telefons Minuten)"});
+Object.assign(PT, {"And for everything while the app is off screen (the phone's own model takes minutes there)": "E para tudo quando a app n\u00e3o est\u00e1 no ecr\u00e3 (a\u00ed o modelo do telefone demora minutos)"});
+
 /** A text in the app's language (for messages made in code). */
 export function t(en: string): string {
   return dict?.[en] ?? en;

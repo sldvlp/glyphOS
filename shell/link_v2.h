@@ -26,6 +26,18 @@
  *   0x0D JUNO        [state: 0 none, 1 listening, 2 thinking, 3 answer, 4 error] [voice 0-255]
  *                    [page] [pages] [lines, '\n' between, at most 3]   Juno, the assistant, over
  *                    whatever is on show (both lenses draw it: firmware's panel, the host's words)
+ *   0x0E JUNO_DRAW   [state] [voice] [page] [pages] [panel height] [ops]   the same panel, with
+ *                    what the host drew in it instead of its words (a table, a chart, a recipe).
+ *                    The ops, in screen coordinates (640x200), clipped to the panel:
+ *                      0x01 TEXT [u16 x] [u8 y] [font 0 read, 1 small, 2 text] [level 0-15]
+ *                                [u8 len] [bytes]   (the host measured it: it is not wrapped here)
+ *                      0x02 BOX  [u16 x] [u8 y] [u16 w] [u8 h] [level]   filled, 1 px high: a rule
+ *                      0x03 LINE [u16 x0] [u8 y0] [u16 x1] [u8 y1] [level]
+ *   0x0F WAIT        [u16 seconds] [kind]   at the top right, where the timer's countdown goes.
+ *                    kind 0 (or absent): Juno is getting ready on the phone, with the time left,
+ *                    counted down by the glasses themselves; 0 seconds takes it away.
+ *                    kind 1: Juno is doing something — its sign alone, alive, for `seconds` (the
+ *                    phone says so again while it works; 0 takes it away).
  *   0x0A MIRROR      [0 off, 1 the view (VIEW events), 2 the view and the pixels (FRAME events)]
  *                    what the lenses show, for the phone (the right arm; both show the same)
  *   21/22/26/27/28   the draw protocol (Glyph CFW's), for the app tab on show
@@ -83,6 +95,8 @@ enum {
 	L2_BADGE = 0x0B,
 	L2_LANG = 0x0C,
 	L2_JUNO = 0x0D,
+	L2_JUNO_DRAW = 0x0E,
+	L2_WAIT = 0x0F,
 	L2_DIAG = 0x10,
 	L2_WAKE = 0x11,
 	L2_GESTURE = 0x12,

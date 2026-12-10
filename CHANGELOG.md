@@ -1,5 +1,119 @@
 # Changelog
 
+## 0.8.9 (2026-12-10)
+
+- The answer no longer appears, vanishes and appears again (four times for one question, per the
+  log): the words the model writes are shown under THINKING as it writes them, not as the answer.
+  Nothing is taken back; when it is really finished, the panel turns into the answer.
+- With the phone in a pocket Juno took two minutes and looked stuck. Now:
+  - one call to the model there, not three (the retry for an empty answer was a minute more);
+  - Claude answers everything off screen when a key is set (Settings → Intelligence, a switch
+    under the key, on unless turned off): seconds instead of minutes, and only off screen — with
+    the app on screen the phone answers by itself, as before;
+  - nothing after three minutes: Juno says so, instead of sitting on THINKING for ever;
+  - the log says how long each round of the model took, so a slow answer can be traced.
+- "Sostituisci il simbolo di Microsoft con quello di Nvidia" was answered "il grafico è già nella
+  Home": the model had left out which company. The tool now says what the chart shows and asks
+  for the company, so the model calls again instead of giving up.
+- "Leggimi la lista della spesa" opened the Notes app and left the user there: reading a note is
+  read_note, and the app opens only when asked. Both tools now say so.
+- Juno's sign at the top right of the lenses whenever it is doing something, wherever you are and
+  whether or not its panel is up: no more wondering if anything is happening (link v2: L2_WAIT
+  kind 1). It goes by itself if the app stops saying so.
+- A place that could be one of several near you: find_place reads them back, nearest first, for
+  you to pick ("Azama" in Milan gives the two Milanese ones, not Okinawa). Juno asks the way to
+  travel when you have not said.
+- The way somewhere in the phone's Maps, from Juno: "aprimi le indicazioni in metro" — Maps knows
+  the trains and the buses, which the glasses' own routing does not.
+
+## 0.8.8 (2026-12-10)
+
+- "Indicazioni per Azama" answered with Azumada, 11,589 km away: the search only leaned towards
+  where you are, it did not stay there. Now a shop, a venue or a street has to be within reach,
+  and of several hits the nearest wins; a place further off is taken only when it is called what
+  you said ("Roma" is Rome 480 km away, "Azumada" is not "Azama"). Nothing near enough: Juno says
+  so and asks where it is, or whether it heard the name right, instead of sending you across the
+  world. A lost connection during the search is "not found" too, not an error out of nowhere.
+- Juno may ask when it really needs to: at most two short questions in one answer (on foot or by
+  car? which of the two?), then it does it. Having understood, it asks nothing. It cannot do
+  public transport — car, bike and on foot — and now says so instead of pretending.
+- Reading a note no longer opens the Notes app and leaves you there: Juno reads it where you are,
+  and opens an app only when you ask it to. The same for everything it does for you.
+- A shopping list drawn as a recipe with an empty "Steps" column beside it: a drawing with only
+  one side to it is a list. And both its headings are in the user's language, on the lenses and in
+  the app — they were in English.
+- The notes' list in the app: a note whose first line is long ran off the card.
+
+## 0.8.7 (2026-12-10)
+
+- A page turn no longer slides the whole lens across: the new page takes the old one's place and
+  rises a little into it, as the glance does going down the apps' list — quick, and little of it
+  moves. (It also halves what a turn costs: two whole pages in one list could overflow it, and
+  then the turn fell back to no animation at all.)
+- Each app says what it is, in a line under its name in the apps' list: "Il cielo dove si trova",
+  "Gli avvisi del telefono", in all six languages. Its glance (the weather now, the headline, the
+  stocks) follows under it, as before.
+
+## 0.8.6 (2026-12-10)
+
+- "The model stopped", and the half answer that sat there frozen. Three things, all one story:
+  - The talk's memory in 8 bits (0.8.3) was the cause: llama.cpp only reads a quantized one back
+    with flash attention, and off the screen — on the processor, which is all a phone in a pocket
+    has — it is not on. Back to 16 bits.
+  - Off screen the phone has no Metal, so the larger model takes minutes a round: there the small
+    one answers, in at most two rounds, with no second ask and no larger model behind it. An
+    answer that claims what it did not do still says plainly that it could not.
+  - Its words are shown as it writes them; when it then goes on to do something, the panel says
+    THINKING again instead of leaving half an answer looking like the answer.
+- The wait is at the top right of the lenses now, by the battery, with Juno's own sign and the
+  time left, and the glasses count it down themselves. The timer's countdown moved there too, from
+  the top centre: one place, two signs (link v2: L2_WAIT).
+- "Aprimi WhatsApp": Juno opens another app on the phone by name — WhatsApp, Instagram, Spotify,
+  Maps, Mail and the rest, or anything else by its own name.
+
+## 0.8.5 (2026-12-10)
+
+- The app sets itself up: on the first run it downloads Whisper and the two models by itself, in
+  the background, in order, without being asked and without anyone waiting for it. Only on Wi-Fi
+  (iOS holds the downloads back off it and waits for it to come back; nothing goes on the user's
+  data), and it tries again every hour until it has them. The settings still change or delete any
+  of it, as before.
+- The apps and the Dashboard keep running with the phone locked, from now on: the setting was
+  there but nothing ever turned it on, so everything stopped a minute after the screen went off.
+  It is on unless turned off (Settings → Phone).
+- The wait says what it is doing and how long is left, instead of "almost ready" for ever: the
+  first load's estimate was 45 s when it really takes about two minutes, so it ran out at once
+  and sat there. Now the estimate is honest, and the one-off compiling for the phone's chip says
+  what it is and what it buys ("once only, about 4 minutes; it listens much faster afterwards,
+  locked phone included"), in all six languages.
+- Whisper's compiling for the Neural Engine: one model in memory at a time (it would have loaded
+  a second copy beside the first, which is how the app was closed for memory before), a minute
+  after the app starts, never while it is listening, and it keeps the model it made rather than
+  loading it again. Its state is in the debug log (ane, aneUsed, stage).
+
+## 0.8.4 (2026-12-10)
+
+- Juno draws inside its own panel, and there is no Juno app any more. The panel grows for a table,
+  a chart, a recipe or a list and shows it over whatever is on show, on both lenses, with the
+  Dashboard still underneath; its title goes beside "JUNO" on the panel's first row. Tap: the next
+  page, as ever; after the last, away. (Link v2: L2_JUNO_DRAW, the host's text, boxes and lines
+  drawn by the firmware, so both arms draw the same thing. Said again every 2 s as its header
+  alone, not the whole drawing.)
+- The model draws instead of writing things out: the instructions told it to number its lines,
+  which fought show_card, so it wrote a recipe out and nothing was drawn. Now anything with more
+  than one thing in it goes to show_card with all its data, and the answer is one short sentence
+  that introduces it.
+- And when it writes one out anyway, it is still drawn: a recipe ("Ingredienti:" / "Preparazione:",
+  in any of the six languages) becomes a recipe, "Label: value" lines become values with their
+  labels.
+- "Apri la borsa su NVDA" opens the Stocks app on NVDA: open_app takes what the app should open on
+  (a company or its ticker, a note's title, a news source). It used to have no way to say it, and
+  changed the Dashboard's chart widget instead.
+- English answers to Italian questions are caught and put back into the user's language: the
+  language test knew too few words to tell ("I've updated the chart widget on your dashboard."
+  went through).
+- Numbers in the user's language in the panel too, and "EUR" where the lenses have no euro sign.
+
 ## 0.8.3 (2026-12-10)
 
 - Juno's card: what reads better drawn than said comes over the whole lens, on both lenses — a real

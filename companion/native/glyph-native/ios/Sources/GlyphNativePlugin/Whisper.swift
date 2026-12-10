@@ -66,6 +66,7 @@ actor LocalWhisper {
         let url = try await WhisperKit.download(variant: Self.variant, downloadBase: Self.base) { p in
             progress(p.fractionCompleted)
         }
+        Self.flags.failed = nil
         // Inside the base (survives a new install): "models/argmaxinc/…".
         let base = Self.base.standardizedFileURL.path
         let path = url.standardizedFileURL.path
@@ -80,8 +81,12 @@ actor LocalWhisper {
         await LocalLLM.shared.release() // not both models in memory at once (iOS closed the app)
         do { try await load(gpu: await Self.onScreen()) } catch { Self.flags.failed = error.localizedDescription }
         await MainActor.run { UIApplication.shared.endBackgroundTask(bg) }
-        // The Neural Engine made ready behind it (minutes, once): nobody waits for it.
-        Task { await self.readyNeuralEngine() }
+        // The Neural Engine made ready behind it (minutes, once). A minute later: the user can
+        // talk in the meantime, and it is not started while they are talking.
+        Task {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            await self.readyNeuralEngine()
+        }
     }
 
     // ── the Neural Engine ────────────────────────────────────────────────────────
@@ -96,31 +101,45 @@ actor LocalWhisper {
     /// Tries that did not finish (the app closed while it compiled) or failed: two at most (no loop
     /// of crashes at each start), until the model changes.
     private static var aneTriesKey: String { "glyph.whisper.aneTries.\(variant)" }
-    private var aneRunning = false
 
     /// The compiling for the Neural Engine, once, while the app has nothing else for Whisper to do:
     /// the models loaded as Whisper loads them (WhisperKit's own load), so Core ML keeps what it made
     /// for the loads that follow, and let go.
     private func readyNeuralEngine() async {
-        guard !Self.aneReady, !aneRunning, let f = folder else { return }
+        guard !Self.aneReady, !Self.flags.aneRunning, let f = folder else { return }
         let tries = UserDefaults.standard.integer(forKey: Self.aneTriesKey)
-        guard tries < 2, os_proc_available_memory() > 1_500_000_000 else { return }
+        // Not while it is listening, and never with the phone's model also holding memory: one
+        // Whisper in memory at a time (two of them and iOS closes the app).
+        guard tries < 2, !busy, os_proc_available_memory() > 1_500_000_000 else { return }
         UserDefaults.standard.set(tries + 1, forKey: Self.aneTriesKey)
-        aneRunning = true
-        defer { aneRunning = false }
-        let task = Task.detached(priority: .background) { () -> Bool in
-            do {
-                // Loaded for the Neural Engine (that is what makes Core ML compile it), then let go.
-                let config = WhisperKitConfig(modelFolder: f.path, computeOptions: LocalWhisper.compute(.ane), verbose: false, prewarm: false, load: true, download: false)
-                let kit = try await WhisperKit(config)
-                await kit.unloadModels()
-                return true
-            } catch {
-                return false
-            }
+        // The one in memory away first, and the app says it is getting ready while this runs: it
+        // cannot hear until it is done, so the user is told instead of being left waiting.
+        if let old = pipe {
+            await old.unloadModels()
+            pipe = nil
         }
-        if await task.value {
+        Self.flags.aneRunning = true
+        Self.flags.ready = false
+        Self.flags.preparing = true
+        Self.flags.since = Date()
+        let started = Date()
+        defer {
+            Self.flags.aneRunning = false
+            Self.flags.preparing = false
+        }
+        do {
+            let config = WhisperKitConfig(modelFolder: f.path, computeOptions: LocalWhisper.compute(.ane), verbose: false, prewarm: false, load: true, download: false)
+            let kit = try await WhisperKit(config)
+            pipe = kit
+            pipeUnit = .ane
+            Self.flags.ane = true
+            Self.flags.ready = true
             UserDefaults.standard.set(true, forKey: Self.aneKey)
+            UserDefaults.standard.set(max(10, Int(Date().timeIntervalSince(started).rounded())), forKey: "glyph.whisper.aneSeconds")
+        } catch {
+            // It stays on the GPU (or the CPU in the background), as before: loaded again now.
+            Self.flags.aneRefused = true
+            try? await load(gpu: await Self.onScreen())
         }
     }
 
@@ -144,11 +163,18 @@ actor LocalWhisper {
         return os_proc_available_memory() > (Self.flags.ane ? 700_000_000 : 1_600_000_000)
     }
 
-    /// How long loading took the last time (what the wait is counted down from); 45 s before the first.
+    /// How long the wait should be: loading it, or the one-off compiling for the Neural Engine.
+    /// The last time's own length once it is known; before that, long enough not to lie.
     nonisolated var expectedSeconds: Int {
+        if Self.flags.aneRunning {
+            let a = UserDefaults.standard.integer(forKey: "glyph.whisper.aneSeconds")
+            return a > 0 ? a : 240
+        }
         let s = UserDefaults.standard.integer(forKey: "glyph.whisper.loadSeconds")
-        return s > 0 ? s : 45
+        return s > 0 ? s : 120
     }
+    /// What it is doing, for the app and for Juno.
+    nonisolated var stage: String { Self.flags.aneRunning ? "ane" : Self.flags.preparing ? "loading" : "" }
 
     nonisolated var isReady: Bool { Self.flags.ready }
     nonisolated var isPreparing: Bool { Self.flags.preparing }
@@ -292,7 +318,9 @@ actor LocalWhisper {
         private let lock = NSLock()
         private var on = false
         private var _ready = false, _preparing = false, _failed: String?, _since: Date?
-        private var _ane = false, _aneRefused = false
+        private var _ane = false, _aneRefused = false, _aneRunning = false
+        /// Compiling for the Neural Engine right now (the one-off): it cannot hear while it runs.
+        var aneRunning: Bool { get { lock.lock(); defer { lock.unlock() }; return _aneRunning } set { lock.lock(); _aneRunning = newValue; lock.unlock() } }
         /// The model in memory is the Neural Engine's.
         var ane: Bool { get { lock.lock(); defer { lock.unlock() }; return _ane } set { lock.lock(); _ane = newValue; lock.unlock() } }
         /// The Neural Engine failed once while the app runs: the GPU or the CPU until it starts again.

@@ -5,6 +5,7 @@ import { config } from "./config.ts";
 import { findNotes, loadNotes, noteNamed, saveNotes } from "./notes.ts";
 import { setIntent } from "./intent.ts";
 import { minutes, timer } from "./timer.ts";
+import { findSymbol } from "./company.ts";
 import { navigation } from "./nav.ts";
 import { platform } from "./platform.ts";
 import { findCity } from "./places.ts";
@@ -125,13 +126,21 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     },
     ...(open && apps.length ? [{
       name: "open_app",
-      description: `Open an app on the glasses after your answer, ONLY when the user asks for what that app shows ` +
-        `(the weather, the way somewhere, notes, a timer) or asks to open it. Never otherwise. Apps, with the name the ` +
+      description: `Open an app on the glasses after your answer, ONLY when the user asks in so many words to ` +
+        `open it or to be taken to it. NEVER after doing something for them: reading a note, writing one, adding a ` +
+        `stock, setting the weather's town — answer and leave them where they are. Apps, with the name the ` +
         `user calls them: ${apps.map(a => label(a) !== a ? `${a} ("${label(a)}")` : a).join(", ")}. ` +
-        `For Weather, view "days" (the next days) or "hours" (today).`,
+        `For Weather, view "days" (the next days) or "hours" (today). ` +
+        `"on": the one thing in the app the user asked for, in their own words — a company or its ticker ` +
+        `for Stocks ("NVDA", "Nvidia"), a note's title for Notes, a source for News. Opening an app on ` +
+        `something never changes the Dashboard: that is dashboard_widget, and only when the user asks for it.`,
       parameters: {
         type: "object",
-        properties: { name: { type: "string", enum: apps }, view: { type: "string", enum: ["days", "hours"] } },
+        properties: {
+          name: { type: "string", enum: apps },
+          view: { type: "string", enum: ["days", "hours"] },
+          on: { type: "string" },
+        },
         required: ["name"],
       },
       run: async (a: Record<string, any>) => {
@@ -139,7 +148,23 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
         const asked = String(a.name).toLowerCase();
         const name = apps.find(n => n.toLowerCase() === asked || label(n).toLowerCase() === asked);
         if (!name) return `No app called ${a.name}.`;
-        if (a.view) setIntent(name, { view: a.view });
+        const on = a.on ? String(a.on).trim() : "";
+        const intent: Record<string, unknown> = a.view ? { view: a.view } : {};
+        if (on) {
+          // "apri la borsa su NVDA": it opens on that one thing, whatever the user called it.
+          if (name === "Stocks") {
+            const f = await findSymbol(on).catch(() => null);
+            const sym = f?.symbol ?? on.toUpperCase().replace(/[^A-Z0-9.^-]/g, "");
+            if (!config().stocks.includes(sym)) {
+              return `${sym} is not among the stocks the user follows. Ask whether to add it (stock_watchlist), or open Stocks without "on".`;
+            }
+            intent.symbol = sym;
+            if (!a.view) intent.view = "info";
+          } else if (name === "Notes") intent.note = on;
+          else if (name === "News") intent.feed = on;
+          else intent.on = on;
+        }
+        if (Object.keys(intent).length) setIntent(name, intent);
         open(name);
         return "OK";
       },
@@ -192,7 +217,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     },
     {
       name: "read_note",
-      description: "One note's text, by its title (or what it is about).",
+      description: "One note's text, by its title (or what it is about). This is how you read a note to the user: say its text in your answer and do not open any app.",
       parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
       run: async a => {
         const n = noteNamed(await loadNotes(), String(a.title));
@@ -236,7 +261,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     },
     ...(open && apps.includes("Notes") ? [{
       name: "open_note",
-      description: "Show a note on the glasses to read (the Notes app), by its title or what it is about.",
+      description: "Put a note on the glasses in the Notes app, ONLY when the user asks to open or show it there. To read one out to them, use read_note and say its text: that leaves them where they are.",
       parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
       run: async (a: Record<string, any>) => {
         const n = noteNamed(await loadNotes(), String(a.title));
@@ -247,8 +272,18 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
       },
     } satisfies Tool] : []),
     {
+      name: "find_place",
+      description: "Places near the user matching a name, before navigating: use it for a shop, a bar, a restaurant or anything the user may have said imprecisely, and read the list back so they can pick one. Returns them nearest first.",
+      parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+      run: async a => {
+        const found = await navigation.near(String(a.name));
+        if (!found.length) return `Nothing called "${a.name}" near the user. Ask them for the street or the town, or whether the name was heard right.`;
+        return JSON.stringify(found.map((p, i) => ({ n: i + 1, name: p.name, where: p.detail, km: p.km })));
+      },
+    },
+    {
       name: "navigate_to",
-      description: "Start navigation on the glasses to a place (an address, a shop, a city).",
+      description: "Start navigation on the glasses to a place (an address, a shop, a city). `mode`: ask the user if they have not said. For a place that may be one of several near them, call find_place first and have them pick.",
       parameters: {
         type: "object",
         properties: { place: { type: "string" }, mode: { type: "string", enum: ["car", "bike", "foot"] } },
@@ -259,6 +294,22 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
         return r;
       },
     },
+    ...(p.openDirections ? [{
+      name: "directions_on_phone",
+      description: "Open the way to a place in the phone's Maps app, which the user then follows on the phone. Use it when they ask for Maps, or for public transport (trains, buses, the metro): the glasses' own navigation cannot do those, Maps can.",
+      parameters: {
+        type: "object",
+        properties: { place: { type: "string" }, mode: { type: "string", enum: ["car", "bike", "foot", "transit"] } },
+        required: ["place"],
+      },
+      run: async (a: Record<string, any>) => {
+        const found = await navigation.near(String(a.place));
+        if (!found.length) return `Nothing called "${a.place}" near the user. Ask them where it is.`;
+        const best = found[0];
+        const ok = await p.openDirections!({ lat: best.at[1], lon: best.at[0], name: best.name, mode: String(a.mode ?? "car") });
+        return ok ? `Maps is open on the phone, the way to ${best.name}.` : "Maps did not open on the phone.";
+      },
+    } as Tool] : []),
   ];
   if (p.addEvent) {
     tools.push({

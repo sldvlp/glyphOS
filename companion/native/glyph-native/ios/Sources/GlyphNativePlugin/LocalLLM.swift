@@ -54,9 +54,8 @@ actor LocalLLM {
     /// result) has that part read once, not again each time (it was most of the wait).
     private var ctx: OpaquePointer?
     private var ctxTokens: [llama_token] = []
-    /// The context's memory of the talk (its KV cache) in 8 bits ("q8"), or 16 where that could not
-    /// be made ("f16"): the file of Juno's instructions is for one of the two.
-    private var kvTag = "q8"
+    /// How the talk's memory is kept: the file of Juno's instructions is read back only into the same.
+    private var kvTag = "f16"
     /// For a model whose memory cannot be cut back (Qwen 3.5's recurrent layers): the state at the
     /// end of the last prompt, in memory. The next round of the same question (the tool's result
     /// after the model's call) goes on from it, instead of reading the whole question again.
@@ -84,26 +83,38 @@ actor LocalLLM {
 
     private static var downloads: [Downloader] = []
 
-    static func download(_ m: Model, progress: @escaping (Double) -> Void, done: @escaping (Error?) -> Void) {
-        let d = Downloader(model: m, progress: progress, done: done)
+    /// `wifiOnly`: iOS itself holds the download back off Wi-Fi (the app downloads the models by
+    /// itself on the first run: never on the user's data).
+    static func download(_ m: Model, wifiOnly: Bool = false, progress: @escaping (Double) -> Void, done: @escaping (Error?) -> Void) {
+        let d = Downloader(model: m, wifiOnly: wifiOnly, progress: progress, done: done)
         downloads.append(d)
         d.start()
     }
 
     final class Downloader: NSObject, URLSessionDownloadDelegate {
         let model: Model
+        let wifiOnly: Bool
         let progress: (Double) -> Void
         let done: (Error?) -> Void
         var lastSaid = 0.0
 
-        init(model: Model, progress: @escaping (Double) -> Void, done: @escaping (Error?) -> Void) {
+        init(model: Model, wifiOnly: Bool, progress: @escaping (Double) -> Void, done: @escaping (Error?) -> Void) {
             self.model = model
+            self.wifiOnly = wifiOnly
             self.progress = progress
             self.done = done
         }
 
         func start() {
-            let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+            let config = URLSessionConfiguration.default
+            if wifiOnly {
+                // Not on the user's data, and it waits by itself for Wi-Fi to come back.
+                config.allowsExpensiveNetworkAccess = false
+                config.allowsConstrainedNetworkAccess = false
+                config.waitsForConnectivity = true
+                config.timeoutIntervalForResource = 24 * 3600
+            }
+            let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
             session.downloadTask(with: URL(string: model.url)!).resume()
         }
 
@@ -326,22 +337,15 @@ actor LocalLLM {
             cparams.n_threads_batch = threads
             // Not swa_full (Gemma's window layers in full: ~300 MB more, with Whisper too the app
             // ran out of memory and closed): for Gemma the start is read again when it cannot be cut.
-            // The talk's memory in 8 bits (flash attention, which that needs): half the memory, half
-            // the file of the instructions to read back, quicker to look through; 16 bits where this
-            // model or the phone cannot.
+            // The talk's memory in 16 bits. (It was tried in 8: half the memory, but llama.cpp only
+            // reads a quantized one back with flash attention, and where that is not on — the CPU,
+            // which is all a phone in a pocket has — every answer died with "the model stopped".)
             cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO
-            cparams.type_k = GGML_TYPE_Q8_0
-            cparams.type_v = GGML_TYPE_Q8_0
-            if let made = llama_init_from_model(model, cparams) {
-                ctx = made
-                kvTag = "q8"
-            } else {
-                cparams.type_k = GGML_TYPE_F16
-                cparams.type_v = GGML_TYPE_F16
-                guard let made = llama_init_from_model(model, cparams) else { throw LocalLLMError.load("context") }
-                ctx = made
-                kvTag = "f16"
-            }
+            cparams.type_k = GGML_TYPE_F16
+            cparams.type_v = GGML_TYPE_F16
+            guard let made = llama_init_from_model(model, cparams) else { throw LocalLLMError.load("context") }
+            ctx = made
+            kvTag = "f16"
             ctxTokens = []
             mark = nil
             // The instructions' file from before 0.8.3 (one name for both ways): of no use now.

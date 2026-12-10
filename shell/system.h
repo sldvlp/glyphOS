@@ -29,6 +29,7 @@
 #define GSYS_MAX_APPS 14
 #define GSYS_NAME_MAX 20
 #define JUNO_MAX_LINES 5 /* Juno's panel: lines of words */
+#define JUNO_DRAW_MAX 1200 /* Juno's panel: what the host draws in it (a table, a chart), as ops */
 
 /* What the system needs from the program around it. */
 struct gsys_port {
@@ -132,7 +133,14 @@ struct gsys {
 	uint8_t juno_page, juno_pages;
 	uint8_t juno_n;                            /* lines */
 	char juno_lines[JUNO_MAX_LINES][80];
+	/* What the host drew in the panel instead of words (L2_JUNO_DRAW): text, boxes and lines, in
+	 * screen coordinates, clipped to the panel. The panel is as tall as the host asked. */
+	uint8_t juno_draw[JUNO_DRAW_MAX];
+	uint16_t juno_draw_n;                      /* bytes of it, 0: words */
+	uint8_t juno_draw_h;                       /* the panel's height with it */
 	int juno_h;                                /* the panel's height as last drawn, 0 none */
+	int64_t wait_end;                          /* Juno getting ready on the phone (L2_WAIT): until when */
+	int64_t busy_until;                        /* Juno is doing something: its sign at the top right until then */
 	int juno_drawn;                            /* the moment last drawn (its animation's step) */
 	bool juno_dirty;
 	bool juno_hold;                            /* the right bar held: Juno listening */

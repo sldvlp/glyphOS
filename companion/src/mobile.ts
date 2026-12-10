@@ -15,7 +15,6 @@ import stocks from "../../apps/stocks/app.ts";
 import notes from "../../apps/notes/app.ts";
 import notifications from "../../apps/notifications/app.ts";
 import weather from "../../apps/weather/app.ts";
-import card from "../../apps/juno/app.ts";
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>("BackgroundGeolocation");
 
@@ -28,8 +27,6 @@ const APPS: { dir: string; app: App }[] = [
   { dir: "notes", app: notes },
   { dir: "notifications", app: notifications },
   { dir: "weather", app: weather },
-  // Juno's card (tables, charts, recipes): no page of its own, Juno opens it with an answer.
-  { dir: "juno", app: card },
 ];
 export const mobileApps: AppLoader = async () => APPS.filter(a => !a.app.desktop);
 
@@ -136,6 +133,9 @@ export function useMobilePlatform(): void {
       u.onerror = () => resolve();
       synth.speak(u);
     }),
+    deviceOnScreen: native.chat ? async () => GlyphNative.onScreen().then(r => r.onScreen).catch(() => true) : undefined,
+    openPhoneApp: async name => GlyphNative.openPhoneApp({ name }).then(r => r.opened).catch(() => false),
+    openDirections: async to => GlyphNative.openDirections(to as any).then(r => r.opened).catch(() => false),
     deviceChat: native.chat ? async (messages, piece, effort) => {
       listenChatPieces();
       chatPiece = piece ?? null;
@@ -147,12 +147,16 @@ export function useMobilePlatform(): void {
         // "Automatic": the small model for quick things (much quicker), the larger for the rest; but
         // the larger already in memory (asked in the last minutes) answers the quick ones too: going
         // to the other model and back costs more (the phone loads it again) than it saves.
+        // Off screen (the phone in a pocket, the user on another app) there is no Metal: the larger
+        // model on the processor alone takes minutes, so the small one answers there, always.
+        const screen = await GlyphNative.onScreen().then(r => r.onScreen).catch(() => true);
         const chosen = config().ai.chat.model || undefined;
         const bigWarm = lastModel.id === AUTO_BIG && Date.now() - lastModel.at < 5 * 60_000;
-        const model = chosen === "auto" ? (effort === "quick" && !bigWarm ? AUTO_SMALL : AUTO_BIG) : chosen;
+        const model = chosen === "auto" ? (!screen || (effort === "quick" && !bigWarm) ? AUTO_SMALL : AUTO_BIG) : chosen;
         lastModel = { id: model ?? "", at: Date.now() };
-        // Words for the lenses are short; a drawing (show_card: a recipe, a table) needs room for its data.
-        const maxTokens = effort === "quick" ? 200 : 520;
+        // Words for the lenses are short; a drawing (show_card: a recipe, a table) needs room for its
+        // data. Off screen, shorter: every token is on the processor.
+        const maxTokens = !screen ? 260 : effort === "quick" ? 200 : 520;
         try {
           return (await GlyphNative.chat({ messages, system, prompt, model, maxTokens })).text;
         } catch (e) {

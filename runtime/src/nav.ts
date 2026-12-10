@@ -157,6 +157,25 @@ class Navigation {
     if (platform().watchPosition) this.watch();
   }
 
+  /**
+   * Places near the user whose name sounds like `q`, nearest first: what the assistant reads back
+   * when a venue could be one of several ("Azama" in Milan, not Azumada in Okinawa).
+   */
+  async near(q: string): Promise<{ name: string; detail: string; at: LonLat; km: number }[]> {
+    let here: Position | null = null;
+    try {
+      this.watch();
+      here = await this.fix();
+    } catch { /* no fix: the search still runs, just unplaced */ }
+    const found = await suggest(q, here).catch(() => [] as Place[]);
+    const me: LonLat | null = here ? [here.longitude, here.latitude] : null;
+    return found
+      .map(f => ({ name: f.name, detail: f.detail ?? "", at: f.at, km: me ? Math.round(kmApart(f.at, me) * 10) / 10 : -1 }))
+      .filter(f => !me || f.km <= FAR_KM)
+      .sort((a, b) => a.km - b.km)
+      .slice(0, 5);
+  }
+
   /** Finds `place` (or goes to a place already found: the app's suggestions) and starts. The answer is for the assistant to say. */
   async go(place: string | Place, mode: Mode = "car", pick = 0): Promise<string> {
     this.pick = pick;
@@ -177,7 +196,8 @@ class Navigation {
     if (!found) {
       Object.assign(this.state, { routing: false, error: "Not found" });
       this.changed();
-      return `I could not find ${place}.`;
+      // Near the user, not anywhere in the world: say so, so the assistant can ask instead of guessing.
+      return `I could not find "${typeof place === "string" ? place : place.name}" anywhere near here. Ask the user where it is (the town, the street), or whether the name was heard right.`;
     }
     this.target = found.at;
     Object.assign(this.state, { active: true, destination: found.name, mode, arrived: false, error: "" });
@@ -341,6 +361,42 @@ export function favourite(name: string): Place | null {
   return p ? { name: p.name, detail: p.detail, at: p.at } : null;
 }
 
+/** Kilometres between two points. */
+export function kmApart(a: LonLat, b: LonLat): number {
+  const R = 6371, rad = (x: number) => (x * Math.PI) / 180;
+  const dLat = rad(b[1] - a[1]), dLon = rad(b[0] - a[0]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * How far a hit may be from the user and still be what they meant. A town, a region or a country
+ * can be anywhere ("portami a Roma"); a shop, a street or a venue they named cannot — "Azama", a
+ * bar in Milan, was answered with a place 11,589 km away, because the search only leans towards
+ * where you are, it does not stay there.
+ */
+const FAR_KM = 120;
+const PLACE_KINDS = /^(city|town|village|hamlet|municipality|state|region|county|country|district|locality|suburb)$/i;
+
+/** The words of a name, without accents or little words: for telling "Roma" from "Azumada". */
+function words(t: string): string[] {
+  return t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z0-9]+/).filter(w => w.length > 2 && !/^(the|via|viale|corso|piazza|street|road|rue|calle|strasse|de|la|le|il|lo|di|da|del|della|al|alla|a|in|su|per|and|or)$/.test(w));
+}
+
+/**
+ * A hit far away is only what the user meant when it is called what they said: "Roma" is Rome,
+ * 480 km off, but "Azama" (a bar in Milan) is not "Azumada" in Okinawa, 11,589 km off. Near
+ * enough, anything goes; far away, the name has to answer to the one asked for.
+ */
+function nearEnough(hit: { name?: string; at: LonLat; kind?: string }, near: Position | null | undefined, asked: string): boolean {
+  if (!near) return true;
+  if (kmApart(hit.at, [near.longitude, near.latitude]) <= FAR_KM) return true;
+  if (hit.kind && PLACE_KINDS.test(hit.kind)) return true; // a town, a region, a country: anywhere
+  const q = words(asked), h = words(hit.name ?? "");
+  return q.some(w => h.includes(w)); // its name is one of the words asked for
+}
+
 /** Places matching what is typed so far, nearest first (Photon, OpenStreetMap): the app's suggestions. */
 export async function suggest(q: string, near?: Position | null, lang = "en"): Promise<Place[]> {
   if (q.trim().length < 2) return [];
@@ -353,8 +409,8 @@ export async function suggest(q: string, near?: Position | null, lang = "en"): P
   const bias = near ? `&lat=${near.latitude}&lon=${near.longitude}` : "";
   // Photon knows only these (another, "it" say, is refused: no suggestions at all); else local names.
   const l = ["en", "de", "fr"].includes(lang) ? `&lang=${lang}` : "";
-  const r = await fetch(`https://photon.komoot.io/api/?limit=6&q=${encodeURIComponent(q)}${bias}${l}`);
-  if (!r.ok) return [];
+  const r = await fetch(`https://photon.komoot.io/api/?limit=6&q=${encodeURIComponent(q)}${bias}${l}`).catch(() => null);
+  if (!r || !r.ok) return [];
   return (((await r.json()) as any).features ?? []).map((f: any) => {
     const p = f.properties;
     const street = p.street ? `${p.street}${p.housenumber ? " " + p.housenumber : ""}` : "";
@@ -399,21 +455,37 @@ export async function previewRoute(from: Position, to: LonLat, mode: Mode): Prom
   return { line: route.geometry.coordinates, distance: route.distance, duration: route.duration };
 }
 
-/** A place, near where we are (Photon, OpenStreetMap). */
+/**
+ * A place, near where we are (the phone's maps, then Photon/OpenStreetMap). A shop or a venue has
+ * to be within reach of the user; a town may be anywhere. Nothing near enough: null, and the
+ * assistant says it could not find it there instead of sending them across the world.
+ */
 export async function geocode(q: string, near?: Position | null): Promise<{ name: string; at: LonLat } | null> {
+  const close = (hits: { name: string; at: LonLat; kind?: string }[]) => {
+    const ok = hits.filter(h => nearEnough(h, near, q));
+    if (!ok.length) return null;
+    if (!near) return ok[0];
+    // The nearest of them: the one the user meant is the one they could get to.
+    const me: LonLat = [near.longitude, near.latitude];
+    return ok.slice().sort((a, b) => kmApart(a.at, me) - kmApart(b.at, me))[0];
+  };
   const native = platform().searchPlaces;
   if (native) {
-    const hit = (await native(q, near).catch(() => []))[0];
-    if (hit) return { name: [hit.name, hit.detail].filter(Boolean).join(", "), at: hit.at };
+    const found = await native(q, near).catch(() => []);
+    const hit = close(found.map(h => ({ name: [h.name, h.detail].filter(Boolean).join(", "), at: h.at })));
+    if (hit) return { name: hit.name, at: hit.at };
   }
   const bias = near ? `&lat=${near.latitude}&lon=${near.longitude}` : "";
-  const r = await fetch(`https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(q)}${bias}`);
-  if (!r.ok) return null;
-  const f = ((await r.json()) as any).features?.[0];
-  if (!f) return null;
-  const p = f.properties;
-  const name = [p.name, p.street && p.housenumber ? `${p.street} ${p.housenumber}` : p.street, p.city].filter(Boolean).join(", ");
-  return { name: name || q, at: f.geometry.coordinates };
+  // No network (a tunnel, a lost connection): not found, rather than an error out of nowhere.
+  const r = await fetch(`https://photon.komoot.io/api/?limit=8&q=${encodeURIComponent(q)}${bias}`).catch(() => null);
+  if (!r || !r.ok) return null;
+  const hits = (((await r.json()) as any).features ?? []).map((f: any) => {
+    const p = f.properties;
+    const name = [p.name, p.street && p.housenumber ? `${p.street} ${p.housenumber}` : p.street, p.city].filter(Boolean).join(", ");
+    return { name: name || q, at: f.geometry.coordinates as LonLat, kind: String(p.type ?? p.osm_value ?? "") };
+  });
+  const hit = close(hits);
+  return hit ? { name: hit.name, at: hit.at } : null;
 }
 
 /** The speed limit where we are (OpenStreetMap's maxspeed), or null. */

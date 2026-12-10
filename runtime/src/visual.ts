@@ -6,7 +6,7 @@
  * numbered lines or Markdown table become one (`fromText`).
  */
 import type { Screen, UI } from "./api.ts";
-import { uiLang } from "./lang.ts";
+import { tr, uiLang } from "./lang.ts";
 
 export type Visual =
   | { kind: "list"; title?: string; items: string[] }
@@ -18,6 +18,21 @@ export type Visual =
   | { kind: "recipe"; title?: string; ingredients: string[]; steps: string[]; note?: string }
   /** Facts side by side: a label, its value ("Min 4°", "Vento 12 km/h", "Prezzo 182 $"). */
   | { kind: "facts"; title?: string; items: { label: string; value: string }[] };
+
+/**
+ * A drawing as it should be shown: a recipe with only one side to it (a shopping list is
+ * ingredients and no steps) is a list, not two columns with an empty one.
+ */
+export function tidy(v: Visual): Visual {
+  if (v.kind === "recipe") {
+    const ing = v.ingredients.filter(x => x.trim());
+    const steps = v.steps.filter(x => x.trim());
+    if (!steps.length) return { kind: "list", title: v.title, items: ing };
+    if (!ing.length) return { kind: "list", title: v.title, items: steps };
+    return { ...v, ingredients: ing, steps };
+  }
+  return v;
+}
 
 /**
  * Drawn on a card of its own, over the whole lens (the Juno card): anything but a short list,
@@ -35,6 +50,44 @@ export function needsCard(v: Visual | null | undefined): boolean {
  * "Ecco i tre: 1. Alfa 2. Beta…", lines with "1." or "-", a Markdown table: the list or the table
  * taken out of the text, the words around it kept.
  */
+/** A recipe's two headings, in the app's six languages (what a model writes above each part). */
+const ING = /^\s*(?:\*\*|##)?\s*(ingredienti|ingredients|ingredientes|ingr[ée]dients|zutaten)\s*:?\s*(?:\*\*)?\s*$/i;
+const STEPS = /^\s*(?:\*\*|##)?\s*(preparazione|procedimento|passaggi|istruzioni|preparation|steps|method|instructions|preparaci[óo]n|pasos|pr[ée]paration|[ée]tapes|zubereitung|schritte|prepara[çc][ãa]o|passos)\s*:?\s*(?:\*\*)?\s*$/i;
+const BULLET = /^\s*(?:\d{1,2}[.)]|[-*•])\s+(.+)$/;
+const clean = (t: string) => t.replace(/\*\*/g, "").trim();
+
+/**
+ * A recipe written out: "Ingredienti:" then its things, "Preparazione:" then its steps. Drawn as a
+ * recipe (the steps on one side, the ingredients on the other), whatever language it is in.
+ */
+function recipeFrom(lines: string[]): { text: string; visual: Visual } | null {
+  const i = lines.findIndex(l => ING.test(l));
+  const k = lines.findIndex(l => STEPS.test(l));
+  if (i < 0 || k < 0) return null;
+  const part = (from: number, to: number) => lines.slice(from + 1, to < 0 ? lines.length : to).map(l => {
+    const m = BULLET.exec(l);
+    return clean(m ? m[1] : l);
+  }).filter(Boolean);
+  const first = Math.min(i, k);
+  const ingredients = part(i, i < k ? k : -1);
+  const steps = part(k, k < i ? i : -1);
+  if (!ingredients.length || !steps.length) return null;
+  return { text: lines.slice(0, first).map(clean).filter(Boolean).join(" "), visual: { kind: "recipe", ingredients, steps } };
+}
+
+/** Lines that are all "Label: value" (three or more): drawn as values with their labels. */
+function factsFrom(lines: string[]): { text: string; visual: Visual } | null {
+  const items: { label: string; value: string }[] = [];
+  const rest: string[] = [];
+  for (const l of lines) {
+    const m = /^\s*(?:[-*•]\s+)?(?:\*\*)?([^:]{2,24}?)(?:\*\*)?\s*:\s*(\S.{0,28})$/.exec(l);
+    if (m && !/^https?$/i.test(m[1])) items.push({ label: clean(m[1]), value: clean(m[2]) });
+    else if (l.trim()) rest.push(clean(l));
+  }
+  if (items.length < 3 || items.length < lines.filter(l => l.trim()).length - 2) return null;
+  return { text: rest.join(" "), visual: { kind: "facts", items } };
+}
+
 export function fromText(raw: string): { text: string; visual?: Visual } {
   const lines = raw.replace(/\r/g, "").split("\n");
   // A Markdown table: | a | b | rows, a |---| line under the head.
@@ -50,14 +103,19 @@ export function fromText(raw: string): { text: string; visual?: Visual } {
       return { text, visual: { kind: "table", columns, rows } };
     }
   }
+  const recipe = recipeFrom(lines);
+  if (recipe) return recipe;
   // Lines that are items: "1. …", "1) …", "- …", "• …" (two at least).
-  const item = /^\s*(?:\d{1,2}[.)]|[-*•])\s+(.+)$/;
+  const item = BULLET;
   const idx = lines.map((l, i) => (item.test(l) ? i : -1)).filter(i => i >= 0);
   if (idx.length >= 2) {
     const items = idx.map(i => item.exec(lines[i])![1].replace(/\*\*/g, "").trim());
     const text = lines.filter((_, i) => !idx.includes(i)).join("\n").trim();
     return { text, visual: { kind: "list", items } };
   }
+  // Lines that are all "Label: value" (the weather, a price list): their values, with their labels.
+  const facts = factsFrom(lines);
+  if (facts) return facts;
   // On one line: "1. Alfa 2. Beta 3. Gamma".
   const inline = /(?:^|\s)1[.)]\s+.+?\s2[.)]\s+/.exec(raw);
   if (inline) {
@@ -89,29 +147,33 @@ const fmt = (n: number) => {
 
 // ── on the lenses ────────────────────────────────────────────────────────────
 
-/** The card's drawing ends here: the hints are below (y 176). */
-const BOTTOM = 172;
-/** Rows of `h` px, `step` apart, from `first` px under `top`, before BOTTOM. */
-const fit = (top: number, first: number, step: number, h: number) => Math.max(1, Math.floor((BOTTOM - top - first - h) / step) + 1);
+/** Rows of `h` px, `step` apart, from `first` px under `top`, before `bottom`. */
+const fit = (top: number, bottom: number, first: number, step: number, h: number) =>
+  Math.max(1, Math.floor((bottom - top - first - h) / step) + 1);
 const LIST_W = 520, STEP_W = 300, ING_X = 380, ING_W = 220;
 type Of<K extends Visual["kind"]> = Extract<Visual, { kind: K }>;
 
-/** How many a page holds, from `top` (under the header, or under a line of words). */
-function perPage(v: Visual, top: number): number {
+/** How many a page holds, between `top` and `bottom`. */
+function perPage(v: Visual, top: number, bottom: number): number {
   switch (v.kind) {
-    case "list": return fit(top, 0, 27, 26);
-    case "table": return fit(top, 24, 22, 19);
-    case "bars": return fit(top, 0, 22, 19);
-    case "recipe": return fit(top, 20, 20, 19);
-    case "facts": return 6;
+    case "list": return fit(top, bottom, 0, 27, 26);
+    case "table": return fit(top, bottom, 24, 22, 19);
+    case "bars": return fit(top, bottom, 0, 22, 19);
+    case "recipe": return fit(top, bottom, 20, 20, 19);
+    case "facts": return bottom - top >= 104 ? 6 : 3;
     case "rings": return 4;
     case "line": return 1;
   }
 }
 
-/** How many pages it takes on the lenses, drawn from `top` (a long list, a long table, a recipe). */
-export function visualPages(v: Visual, ui: UI, top = 46): number {
-  const n = perPage(v, top);
+/** How many of it a page holds between `top` and `bottom` (the panel keeps this while it shrinks). */
+export function pageSize(v: Visual, top: number, bottom: number): number {
+  return perPage(v, top, bottom);
+}
+
+/** How many pages it takes on the lenses, drawn between `top` and `bottom`. */
+export function visualPages(v: Visual, ui: UI, top = 46, bottom = 190, per = perPage(v, top, bottom)): number {
+  const n = per;
   switch (v.kind) {
     case "list": return Math.max(1, paginate(listLines(v, ui), n).length);
     case "table": return Math.max(1, Math.ceil(v.rows.length / n));
@@ -171,8 +233,8 @@ function clip(ui: UI, text: string, width: number, font: "read" | "small" | "tex
  * Drawn from y = `top` down to the hints, across the lens; page `p` of it. The title is the
  * card's (its header), not drawn here.
  */
-export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46): void {
-  const y = top, n = perPage(v, top);
+export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46, bottom = 190, per = perPage(v, top, bottom)): void {
+  const y = top, n = per;
   if (v.kind === "list") {
     (paginate(listLines(v, ui), n)[p] ?? []).forEach((l, i) => {
       if (l.n) s.text(l.n, 52, y + i * 27, { right: true, level: 8 });
@@ -220,7 +282,7 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46): v
     const pts = v.points.filter(n => Number.isFinite(n));
     if (pts.length > 1) {
       const lo = Math.min(...pts), hi = Math.max(...pts);
-      const x0 = 40, w = 470, y0 = y + 4, h = Math.max(40, BOTTOM - 22 - y0);
+      const x0 = 40, w = 470, y0 = y + 4, h = Math.max(40, bottom - 22 - y0);
       const yy = (n: number) => Math.round(y0 + h - (hi > lo ? ((n - lo) / (hi - lo)) * h : h / 2));
       s.box(x0, y0 + h + 2, w, 1, { fill: 3 });
       // Guide lines, dim: the top and the middle.
@@ -248,7 +310,7 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46): v
       if (l.n) s.text(l.n, 54, y + 20 + i * 20, { font: "read", right: true, level: 8 });
       s.text(l.text, 62, y + 20 + i * 20, { font: "read", level: 14 });
     });
-    s.box(ING_X - 14, y + 2, 1, BOTTOM - y - 4, { fill: 3 });
+    s.box(ING_X - 14, y + 2, 1, Math.max(8, bottom - y - 2), { fill: 3 });
     if (ing.length) s.text("INGREDIENTS", ING_X, y, { font: "small", level: 7 });
     ing.forEach((l, i) => {
       if (l.first) s.box(ING_X, y + 28 + i * 20, 4, 4, { fill: 10, radius: 2 });
@@ -311,8 +373,9 @@ export function visualHtml(v: Visual): string {
       return `<div class="vis">${title}<svg viewBox="0 0 300 80" preserveAspectRatio="none"><polyline points="${path}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="vis-range"><span>${esc(v.from ?? "")}</span><span>${fmt(lo)}–${fmt(hi)}${esc(v.unit ?? "")}</span><span>${esc(v.to ?? "")}</span></div></div>`;
     }
     case "recipe":
-      return `<div class="vis recipe">${title}<div class="cols"><div><b>${esc("Ingredients")}</b><ul>${v.ingredients.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` +
-        `<div><b>${esc("Steps")}</b><ol>${v.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol></div></div>${v.note ? `<p>${esc(v.note)}</p>` : ""}</div>`;
+      // Its two headings in the user's language, as the lenses draw them.
+      return `<div class="vis recipe">${title}<div class="cols"><div><b>${esc(tr("Ingredients"))}</b><ul>${v.ingredients.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` +
+        `<div><b>${esc(tr("Steps"))}</b><ol>${v.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol></div></div>${v.note ? `<p>${esc(v.note)}</p>` : ""}</div>`;
     case "facts":
       return `<div class="vis facts">${title}<dl>${v.items.map(f => `<div><dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd></div>`).join("")}</dl></div>`;
     case "rings":

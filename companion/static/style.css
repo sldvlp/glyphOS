@@ -254,9 +254,11 @@ button.icon svg path { fill: none; }
 .kv dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Notes: a list of cards, and one to edit. */
-.notes-list { display: grid; gap: 8px; margin: 12px 0; }
-.note-card { text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--green-4); background: #0a140d; color: var(--green); }
-.note-card b { display: block; font-size: 16px; }
+/* minmax(0,...) and min-width: a grid item is as wide as its widest line unless told otherwise,
+   and a note's first line ran off the card. */
+.notes-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 12px 0; }
+.note-card { text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--green-4); background: #0a140d; color: var(--green); min-width: 0; overflow: hidden; }
+.note-card b { display: block; font-size: 16px; overflow-wrap: anywhere; }
 .note-card small { display: block; color: var(--green-3); font-size: 12px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note-card .tags { color: var(--green-2); }
 button.danger { color: #ff8a7a; border-color: #5a2a24; margin-top: 12px; }

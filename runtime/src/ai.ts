@@ -37,11 +37,17 @@ export function setDeviceModel(m: { ready: boolean; name?: string }): void { dev
 let whisperOnPhone: "none" | "preparing" | "ready" | null = null;
 let readyBy = 0; // when it should be loaded: the last load's length, counted from its start
 let loadingSince = 0;
-export function setWhisper(state: "none" | "preparing" | "ready", seconds = 0, expected = 45): void {
+/** What the phone is doing with it: "" loading it, "ane" the one-off compiling for the chip. */
+let whisperStage = "";
+export function whisperDoing(): string { return whisperStage; }
+export function setWhisper(state: "none" | "preparing" | "ready", seconds = 0, expected = 45, stage = ""): void {
   const by = Date.now() + (expected - seconds) * 1000;
-  // Loading still: the countdown kept (an extended one not moved back).
-  readyBy = state !== "preparing" ? 0 : whisperOnPhone === "preparing" ? Math.max(readyBy, by) : by;
+  // Loading still: the countdown kept (an extended one not moved back), unless it moved on to
+  // something else (loading it, then compiling it for the chip): then the new one's own time.
+  const same = whisperOnPhone === "preparing" && whisperStage === stage;
+  readyBy = state !== "preparing" ? 0 : same ? Math.max(readyBy, by) : by;
   whisperOnPhone = state;
+  whisperStage = state === "preparing" ? stage : "";
   loadingSince = state === "preparing" ? Date.now() - seconds * 1000 : 0;
 }
 /** Seconds since Whisper began loading (the count, once the countdown is over and it still loads). */
@@ -70,6 +76,16 @@ export function missing(kind: "chat" | "speech"): string | null {
         de: "Ich bereite mich auf dem Telefon vor: bereit in etwa {s}. Ich sage Bescheid",
         pt: "Estou a preparar-me no telefone: pronto dentro de cerca de {s}. Eu aviso",
       };
+      // The one-off compiling for the phone's chip: said as what it is, so the wait makes sense
+      // (it happens once, and the ear is quicker ever after).
+      const chip: Record<string, string> = {
+        it: "Preparo l'orecchio per il chip del telefono: una volta sola, {s} circa. Poi sarò molto più rapido, e glielo dico io",
+        en: "I'm getting my ear ready for the phone's chip: once only, about {s}. I'll be much quicker after, and I'll tell you",
+        es: "Preparo el oído para el chip del teléfono: una sola vez, unos {s}. Después seré mucho más rápido, y le aviso",
+        fr: "Je prépare mon oreille pour la puce du téléphone : une seule fois, environ {s}. Je serai bien plus rapide ensuite, et je vous préviens",
+        de: "Ich bereite mein Ohr für den Chip des Telefons vor: nur einmal, etwa {s}. Danach bin ich viel schneller, und ich sage Bescheid",
+        pt: "Estou a preparar o ouvido para o chip do telefone: uma só vez, cerca de {s}. Depois serei bem mais rápido, e eu aviso",
+      };
       const late: Record<string, string> = {
         it: "Mi sto preparando sul telefono da {s}: quasi pronto. Glielo dico io",
         en: "I've been getting ready on the phone for {s}: almost there. I'll tell you",
@@ -92,6 +108,7 @@ export function missing(kind: "chat" | "speech"): string | null {
         de: "Ich bereite mich auf dem Telefon vor: fast bereit. Ich sage Bescheid",
         pt: "Estou a preparar-me no telefone: quase pronto. Eu aviso",
       };
+      if (whisperStage === "ane" && left > 2) return (chip[me] ?? chip.en).replace("{s}", secs(left));
       if (left <= 2) return almost[me] ?? almost.en;
       return (soon[me] ?? soon.en).replace("{s}", secs(left));
     }
@@ -261,6 +278,11 @@ export function expert(): AiConfig["chat"] | null {
   const e = ai().expert;
   return e?.key ? { provider: "anthropic", key: e.key, model: e.model || "claude-sonnet-5-5" } : null;
 }
+/** Claude answers everything while the app is off screen, where the phone's own model crawls. */
+export function expertOffScreen(): boolean {
+  const e = ai().expert;
+  return !!e?.key && e.offScreen !== false;
+}
 export async function askExpert(system: string, turns: Turn[], tools: Tool[] = [], progress?: (s: string) => void): Promise<string> {
   const c = expert();
   if (!c) throw new Error("No Claude key in the settings");
@@ -307,6 +329,10 @@ async function claude(c: AiConfig["chat"], system: string, turns: Turn[], tools:
  * the system prompt; the model answers <tool_call>{"name", "arguments"}</tool_call>; the result
  * goes back as <tool_response>, a few rounds at most.
  */
+/** How long each round of the last answer took (ms), for the log. */
+let lastRounds: number[] = [];
+export function lastRoundsMs(): number[] { return lastRounds; }
+
 async function onDevice(system: string, turns: Turn[], tools: Tool[], progress?: (s: string) => void, onText?: (t: string) => void, effort: Effort = "deep"): Promise<string> {
   let sys = system;
   if (tools.length) {
@@ -317,11 +343,19 @@ async function onDevice(system: string, turns: Turn[], tools: Tool[], progress?:
       "<tool_call></tool_call> XML tags:\n<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>";
   }
   const messages: { role: "system" | "user" | "assistant"; content: string }[] = [{ role: "system", content: sys }, ...turns];
-  for (let round = 0; round < 4; round++) {
+  // Each round is a whole question read again by the model. On the processor alone (the phone in a
+  // pocket) that is a minute each: two at most there, four when the screen is on and Metal with it.
+  const rounds = effort === "quick" ? 2 : 4;
+  // How long each round took: a slow answer should say where the time went.
+  const rounds_ms: number[] = [];
+  lastRounds = rounds_ms;
+  for (let round = 0; round < rounds; round++) {
     // The words as they come, unless it is calling a tool (then the tool's result is what counts).
     const piece = onText ? (t: string) => { const x = t.trimStart(); if (x && !/^[<`[]/.test(x) && !/<tool_call|<function=|```/.test(x)) onText(x); } : undefined;
     // A thinking model's reasoning (<think>…</think>) is not the answer.
+    const t0 = Date.now();
     const answer = (await platform().deviceChat!(messages, piece, effort)).replace(/<think>[\s\S]*?<\/think>\s*/g, "").replace(/^[\s\S]*<\/think>\s*/, "");
+    rounds_ms.push(Date.now() - t0);
     const calls = toolCalls(answer);
     if (!calls.length || !tools.length) return answer.replace(/<\/?tool_call>/g, "").trim();
     messages.push({ role: "assistant", content: answer });

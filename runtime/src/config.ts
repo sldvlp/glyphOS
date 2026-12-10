@@ -101,7 +101,9 @@ export interface AiConfig {
    * Claude, for what the phone's model cannot do well (the hardest requests): the user's own key.
    * Unset: the phone's model does everything.
    */
-  expert?: { key: string; model?: string };
+  /** Claude, for what the phone's model cannot do. `offScreen`: and for everything while the app is
+   *  not on screen, where the phone has no Metal and its own model takes minutes (default: yes). */
+  expert?: { key: string; model?: string; offScreen?: boolean };
 }
 
 export const DEFAULT_CONFIG: Required<Config> = {

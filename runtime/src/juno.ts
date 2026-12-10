@@ -10,7 +10,7 @@
  * words); a model for the rest, with the web, the notes, the calendar and the same skills as tools.
  * Typed on the phone (its Juno page), it answers there and on the glasses.
  */
-import { askExpert, chat, effortOf, expert, languageName, missing, transcribe, translate, whisperLeft, type Tool, type Turn } from "./ai.ts";
+import { askExpert, chat, effortOf, expert, expertOffScreen, lastRoundsMs, languageName, missing, transcribe, translate, whisperLeft, type Tool, type Turn } from "./ai.ts";
 import { concat, level, Segmenter, whenQuiet } from "./audio.ts";
 import { loadNotes, saveNotes } from "./notes.ts";
 import { config } from "./config.ts";
@@ -37,7 +37,8 @@ import type { App } from "./api.ts";
 import { appName, isHelp, type Done } from "./jarvis.ts";
 import { facts, recall, remember, tagsFor } from "./memory.ts";
 import { currentFacts, engines, lastAudio } from "./status.ts";
-import { fromText, needsCard, visualText, type Visual } from "./visual.ts";
+import { fromText, tidy, visualText, type Visual } from "./visual.ts";
+import { captionOf, drawPanel, panelPages } from "./panel.ts";
 
 /** "Traduci", "trascrivi" (alone): Juno listens on, translating or writing down all it hears. */
 const TRANSLATE_ON = /^(?:juno[\s,]*)?(?:traduci|traduttore|traduzione|modalit[aà] traduzione|translate|translator|traduce|traductor|traduis|traduction|übersetze|übersetzen|übersetzer|traduz|tradutor)[.!]?$/i;
@@ -205,7 +206,25 @@ function cardOf(a: Record<string, any>): Visual | null {
 }
 
 /** Tools whose answer is a sentence for the user, in their language (what was done, or why not). */
-const SAYS_ITSELF = new Set(["dashboard_widget", "dashboard_strip", "stock_watchlist", "news_feed", "set_weather_city", "draft_mail", "app_command"]);
+/** An app on the phone opened: said in the user's language (the tools' answers are the answer). */
+const PHONE_APP: Record<Lang, string> = {
+  it: "Ho aperto {a} sul telefono, signore.",
+  en: "I've opened {a} on the phone, sir.",
+  es: "He abierto {a} en el teléfono, señor.",
+  fr: "J'ai ouvert {a} sur le téléphone, monsieur.",
+  de: "Ich habe {a} auf dem Telefon geöffnet, Sir.",
+  pt: "Abri o {a} no telefone, senhor.",
+};
+/** Still nothing after minutes: said, so the panel is not left on THINKING for ever. */
+const TOO_LONG: Record<Lang, string> = {
+  it: "Ci sto mettendo troppo, signore: il telefono è lento quando l'app non è in primo piano. Riprovi, o apra l'app.",
+  en: "This is taking too long, sir: the phone is slow while the app is off screen. Try again, or open the app.",
+  es: "Estoy tardando demasiado, señor: el teléfono va lento con la app fuera de pantalla. Inténtelo otra vez, o abra la app.",
+  fr: "Je mets trop de temps, monsieur : le téléphone est lent quand l'app n'est pas à l'écran. Réessayez, ou ouvrez l'app.",
+  de: "Das dauert zu lange, Sir: das Telefon ist langsam, wenn die App nicht im Vordergrund ist. Versuchen Sie es erneut, oder öffnen Sie die App.",
+  pt: "Estou a demorar demasiado, senhor: o telefone é lento com a app fora do ecrã. Tente de novo, ou abra a app.",
+};
+const SAYS_ITSELF = new Set(["dashboard_widget", "dashboard_strip", "stock_watchlist", "news_feed", "set_weather_city", "draft_mail", "app_command", "open_phone_app"]);
 
 /** An answer that says something was done (opened, put, added, removed, set, kept, started). */
 const CLAIMS = /\b(apro|aperto|aprendo|visualizzo|mostro|ho messo|metto|ho tolto|tolgo|ho aggiunto|aggiungo|ho rimosso|rimuovo|ho sostituito|ho impostato|imposto|ho cambiato|cambio|ho salvato|ho segnato|ho avviato|avvio|ho creato|creo|fatto|eccol[oa]|opening|opened|i've opened|showing|i've put|added|removed|replaced|i've set|saved|started|done|abro|he abierto|muestro|j'ouvre|j'ai ouvert|ich öffne|geöffnet|abri|abro)\b/i;
@@ -299,22 +318,12 @@ class Juno {
   /** The microphone kept on after the bar was let go (hands free): who turns it off. */
   private mic: ((on: boolean) => void) | null = null;
   /** The Juno app on show on the glasses: it draws Juno itself, the panel stays away. */
-  /** Juno's card on show (apps/juno): a new drawing comes on it, an answer in words closes it. */
-  card: { redraw(): void; close(): void } | null = null;
-  /** The card shows the last answer: no panel over it (listening, thinking, a notice: the panel). */
-  private cardFresh = false;
-  /** Where the card goes back to when closed: the app or the pages on show before it. */
-  cardBack = "Dashboard";
+  /** The answer as the model writes it, while it is still thinking (not the answer yet). */
+  private draft: string[] = [];
 
-  /** The card came on show (or went): the panel as it should be over it. */
-  cardShown(card: { redraw(): void; close(): void } | null): void {
-    const was = this.card !== null && this.cardFresh;
-    this.card = card;
-    this.cardFresh = card !== null;
-    // Closed by the user, the answer it showed goes with it (not back on the panel).
-    if (!card && was && SAID.has(this.state)) { this.hide(); return; }
-    this.show();
-  }
+  /** The answer's drawing in the panel: its pages, after the words' pages, and the words over it. */
+  private drawnPages = 0;
+  private caption: string[] = [];
   /** The last question and its answer (the Juno app shows them), and what it drew. */
   question = "";
   reply = "";
@@ -383,7 +392,7 @@ class Juno {
     } else if (code === 8) {
       if (this.state === "listening" && this.handsFree) this.finish();
       // Tap: the next page (all of the message, never cut), away after the last.
-      else if (SAID.has(this.state) && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(); }
+      else if (SAID.has(this.state) && this.page + 1 < this.pageCount()) { this.page++; this.show(); this.hideLater(); }
       else if (SAID.has(this.state)) this.hide();
     } else if (code === 9) {
       if (this.state === "listening" && this.handsFree) { this.stopListening(); this.hide(); }
@@ -420,9 +429,40 @@ class Juno {
     this.show();
   }
 
+  /**
+   * Juno getting ready on the phone: the time left, at the top right of the lenses (where the
+   * timer's countdown goes), with its sign. 0 takes it away. The glasses count it down themselves,
+   * so this is said now and then, not every second.
+   */
+  private waitSent = -1;
+  waiting(seconds: number): void {
+    const left = Math.max(0, Math.round(seconds));
+    // Said again when it is off by more than two seconds, or when it goes.
+    if (left === this.waitSent || (left && Math.abs(left - this.waitSent) < 3 && this.waitSent > 0)) return;
+    this.waitSent = left;
+    const msg = Uint8Array.from([L2.WAIT, left & 255, left >> 8, 0]);
+    for (const g of [...this.glasses].filter(x => x.connected)) g.send(msg);
+  }
+
+  /**
+   * Juno is doing something: its sign alive at the top right of the lenses, wherever the user is
+   * and whether or not its panel is up — so it is never a question whether anything is happening.
+   * Said again every two seconds; the glasses take it away by themselves if the app goes quiet.
+   */
+  private busyTimer: ReturnType<typeof setInterval> | null = null;
+  private busy(on: boolean): void {
+    const send = () => {
+      const msg = Uint8Array.from([L2.WAIT, on ? 6 : 0, 0, 1]);
+      for (const g of [...this.glasses].filter(x => x.connected)) g.send(msg);
+    };
+    if (this.busyTimer) { clearInterval(this.busyTimer); this.busyTimer = null; }
+    send();
+    if (on) this.busyTimer = setInterval(send, 2000);
+  }
+
   /** The next page of the answer: false when there is none. */
   nextPage(): boolean {
-    if (this.state !== "answer" || this.page + 1 >= this.pages.length) return false;
+    if (this.state !== "answer" || this.page + 1 >= this.pageCount()) return false;
     this.page++;
     this.show();
     this.hideLater();
@@ -769,6 +809,17 @@ class Juno {
           this.expertSaid = out;
           return out;
         } } satisfies Tool] : []),
+      ...(platform().openPhoneApp ? [{
+        name: "open_phone_app",
+        description: "Open another app on the user's phone by name (WhatsApp, Instagram, Spotify, Maps, Mail…), when the user asks for it. Not for the glasses' own apps: those are open_app.",
+        parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+        run: async (a: Record<string, any>) => {
+          const name = String(a.name ?? "").trim();
+          if (!name) return "No app named.";
+          const ok = await platform().openPhoneApp!(name).catch(() => false);
+          return ok ? PHONE_APP[l].replace("{a}", name) : `${name} did not open: it may not be installed on the phone.`;
+        },
+      } as Tool] : []),
       { name: "show_card",
         description: "Draw something with your answer, over the whole lens: a table (columns, rows), a list (items), bars or a line chart (labels/values or points), a recipe (ingredients, steps), facts (labels and values). Use it whenever data, steps or a comparison are clearer drawn than said; then answer in one short sentence.",
         parameters: { type: "object", properties: {
@@ -788,7 +839,7 @@ class Juno {
         run: async a => {
           const v = cardOf(a);
           if (!v) return "Nothing to draw: give the data for that layout.";
-          this.cardVisual = v;
+          this.cardVisual = tidy(v);
           return "Drawn on the lenses.";
         } },
       { name: "live_mode", description: "Start translating what people around say (translate) or writing it all down into a note (transcribe), until the user taps.",
@@ -813,9 +864,16 @@ class Juno {
     const mine = ++this.asking;
     const l = this.lang();
     this.stopTimers();
+    this.draft = [];
     this.state = "thinking";
     this.doing = "";
     this.show();
+    this.busy(true);
+    // Nothing after three minutes: said, rather than leaving the panel on THINKING for ever (the
+    // phone's model off screen took two minutes for one question).
+    const tooLong = setTimeout(() => {
+      if (mine === this.asking && this.state === "thinking") this.fail(TOO_LONG[l], "warning", 10_000);
+    }, 180_000);
     let toOpen = "";
     let link: { label: string; url: string } | undefined;
     let visual: Visual | undefined;
@@ -859,6 +917,7 @@ class Juno {
         let mode: "translate" | "transcribe" | null = null;
         // The apps by the names the user knows them by ("Borsa" is Stocks): "apri la borsa" was not understood.
         const tools = [...assistantTools([...apps, "Dashboard"], open, a => appName(a, l)), ...skillTools(l), ...this.ownTools(l, m => { mode = m; })];
+        // What it is doing now (the phone's Juno page shows it); the panel stays on THINKING.
         const progress = (tool: string) => { this.doing = tool; };
         // The instructions, the tools and the stable facts: the same at every question (read once).
         const system = `${systemPrompt(l, new Date(), tools.length > 0, false)}\n\n${this.stableContext(l)}`;
@@ -880,22 +939,40 @@ class Juno {
             return out;
           };
         }
-        const effort = effortOf(question);
+        // Off screen (the phone in a pocket, the user on another app) there is no Metal: the short
+        // way round, the small model, fewer rounds — the long one takes minutes there.
+        const screen = await platform().deviceOnScreen?.().catch(() => true) ?? true;
+        const effort = screen ? effortOf(question) : "quick";
         const show = (text: string) => {
           if (mine !== this.asking || Date.now() - shownAt < 150) return;
           shownAt = Date.now();
           this.writing(cleanAnswer(text));
         };
-        let raw = await chat(system, turns, tools, progress, show, effort);
-        // The small model with nothing to say (or lost): the larger one, at once.
-        if (effort === "quick" && (!cleanAnswer(raw.replace(/<\/?tool_call>/g, "")).trim() || /could not finish/i.test(raw))) {
+        // Off screen the phone has no Metal and its own model takes minutes a round: Claude
+        // answers there instead, in seconds, when the user has given a key (Settings → Intelligence).
+        const viaClaude = !screen && expertOffScreen();
+        let raw = viaClaude
+          ? await askExpert(system, turns, tools, progress).catch(async e => {
+              this.from?.log?.(`Juno: Claude could not (${(e as Error).message}): the phone's model`);
+              return chat(system, turns, tools, progress, show, effort);
+            })
+          : await chat(system, turns, tools, progress, show, effort);
+        // The small model with nothing to say (or lost): the larger one, at once. Not off screen,
+        // where the larger one on the processor alone would take minutes.
+        if (screen && effort === "quick" && (!cleanAnswer(raw.replace(/<\/?tool_call>/g, "")).trim() || /could not finish/i.test(raw))) {
           this.from?.log?.("Juno: the quick model had no answer: the larger one");
           raw = await chat(system, turns, tools, progress, show, "deep");
         }
-        this.from?.log?.(`Juno: ${effort === "quick" ? "quick" : "deep"} request${ran.length ? `, did: ${ran.join(", ")}` : ""}`);
+        const per = lastRoundsMs();
+        this.from?.log?.(`Juno: ${viaClaude ? "Claude" : effort === "quick" ? "quick" : "deep"} request${screen ? "" : ", off screen"}` +
+          `${ran.length ? `, did: ${ran.join(", ")}` : ""}${!viaClaude && per.length ? `, rounds ${per.map(x => (x / 1000).toFixed(1)).join(" + ")} s` : ""}`);
         const acted = ran.some(n => !READ.includes(n));
         const asksQuestion = (x: string) => /\?\s*$/.test(cleanAnswer(x));
-        if (!acted && (CLAIMS.test(raw) || (DO_VERBS.test(question) && !asksQuestion(raw))) && !textToolCall(raw, tools)) {
+        const claimed = !acted && (CLAIMS.test(raw) || (DO_VERBS.test(question) && !asksQuestion(raw))) && !textToolCall(raw, tools);
+        // Off screen there is no second round to spare (the processor alone takes minutes): an
+        // answer that claims what it did not do is not shown as it is, it says it could not.
+        if (!screen && claimed) raw = NOT_DONE[l];
+        if (screen && claimed) {
           // Asked to do something, or said it did, and did nothing ("Comprendo", the Dashboard left
           // half done): asked once more to do it for real, or to say it cannot.
           this.from?.log?.("Juno: nothing done for a request to do something: asked again");
@@ -933,13 +1010,14 @@ class Juno {
         } else {
           // Numbered lines, a Markdown table: drawn, not said in a row.
           const got = fromText(raw);
-          visual = this.cardVisual ?? got.visual;
+          visual = this.cardVisual ?? (got.visual && tidy(got.visual));
           this.cardVisual = null;
           answer = cleanAnswer(got.text) || (visual ? " " : "");
         }
         if (facts) tags.push("web");
-        // Nothing worth showing (a scrap of a tool call): once more, without tools.
-        if (!answer) answer = cleanAnswer(await chat(system, turns));
+        // Nothing worth showing (a scrap of a tool call): once more, without tools — on screen only,
+        // where a round costs a second, not a minute.
+        if (!answer && screen) answer = cleanAnswer(await chat(system, turns));
         // About something else (the weather to "why is the sky blue"): not shown.
         if (answer && offTopic(question, answer)) answer = "";
         // In another language (small models drift into English): put into the right one, or not shown.
@@ -963,23 +1041,16 @@ class Juno {
       if (spoken && (answer === say("unclear", l) || answer === say("noAnswer", l))) answer = HEARD[l].replace("{q}", question.trim());
       this.question = question;
       this.reply = answer;
-      this.visual = visual ?? null;
       const said = visual ? `${answer}\n${visualText(visual)}`.trim() : answer;
       // Short in the talk kept (a recipe's every step, read again at each question, was most of it).
       this.history.push({ role: "user", content: question.slice(0, 300) }, { role: "assistant", content: said.length > 400 ? `${said.slice(0, 400)}…` : said });
       this.history = this.history.slice(-12);
-      // A table, a chart, a recipe, facts, a long list: on the card, over the whole lens (both
-      // lenses), with the words; the panel only for words and short lists.
-      const card = needsCard(visual) && !toOpen && !this.toOpenLater;
-      this.answer(answer, card ? undefined : visual);
-      if (card) this.openCard();
-      // An answer in words, the card on show with an older one: the card goes, the panel says it.
-      else if (this.card) this.card.close();
+      // A table, a chart, a recipe, facts, a list: drawn in Juno's own panel, over whatever is on
+      // show, on both lenses (the panel grows for it; the Dashboard stays underneath).
+      this.answer(answer, visual);
       for (const k of assistantLink.heard) k({ question, answer, link, visual });
       // Kept, with the time and tags: the phone shows it again, Juno finds it.
       void remember({ question, answer, visual, link, tags: tagsFor(question, [...tags, ...(toOpen ? [toOpen.toLowerCase()] : [])]) });
-      // Something to see (a list, a table, a chart): the Juno app shows it, the panel cannot.
-      // Lists and tables stay in the panel, as lines (never the Juno app over what is on show).
       if (config().ai.speak && said) platform().speak?.(said, l).catch(() => {});
       if (!toOpen && this.toOpenLater) toOpen = this.toOpenLater;
       this.toOpenLater = "";
@@ -993,44 +1064,33 @@ class Juno {
       const msg = (e as Error).message;
       this.fail(msg);
       for (const k of assistantLink.heard) k({ question, answer: tr(msg), error: true });
+    } finally {
+      clearTimeout(tooLong);
+      if (mine === this.asking) this.busy(false);
     }
-  }
-
-  /** The card with the answer's drawing (both lenses: it is an app's frame). */
-  private openCard(): void {
-    if (this.card) {
-      // Already on show (asked again over it): the new drawing on it.
-      this.cardFresh = true;
-      this.card.redraw();
-      this.show();
-      return;
-    }
-    const gs = this.target();
-    const g = gs[0];
-    const tab = g?.currentTab ?? 0;
-    const name = tab > 0 ? g?.appNames[tab - 1] : "";
-    this.cardBack = name && name !== "Juno" ? name : "Dashboard";
-    gs.forEach(x => x.open("Juno"));
   }
 
   /** The answer while it is being written: its first page, kept on (the whole of it comes after). */
   private writing(text: string): void {
     if (!text.trim()) return;
-    const lines = wrap(text, WIDTH, FONT);
-    this.pages = [lines.slice(0, LINES)];
-    this.page = 0;
-    this.state = "answer";
-    if (this.hideTimer) { clearTimeout(this.hideTimer); this.hideTimer = null; }
+    // Shown under THINKING, as it is written: it is not the answer yet (the model may go on to do
+    // something, and a half-answer sitting there as if it were finished read as a bug).
+    this.draft = wrap(text, WIDTH, FONT).slice(-LINES);
     this.show();
   }
 
   private answer(text: string, visual?: Visual): void {
     this.from?.log?.(`Juno: said «${text.slice(0, 120)}»${visual ? ` (+${visual.kind})` : ""}`);
-    // On the panel: the words, then what was drawn as lines (a list item a line, never a row of commas).
-    const lines = [...(text ? wrap(text, WIDTH, FONT) : []), ...(visual ? visualText(visual).split("\n").flatMap(x => wrap(x, WIDTH, FONT)) : [])];
-    if (!lines.length) lines.push("...");
+    this.draft = [];
+    this.visual = visual ?? null;
+    // Something drawn: the words go over it when they are short (a line or two), else on pages of
+    // their own before it; then the drawing's pages. Nothing drawn: the words, as ever.
+    this.caption = visual ? captionOf(text) : [];
+    const words = visual && this.caption.length ? [] : (text ? wrap(text, WIDTH, FONT) : []);
     this.pages = [];
-    for (let i = 0; i < lines.length; i += LINES) this.pages.push(lines.slice(i, i + LINES));
+    for (let i = 0; i < words.length; i += LINES) this.pages.push(words.slice(i, i + LINES));
+    this.drawnPages = visual ? panelPages(visual, this.pages.length ? [] : this.caption).pages : 0;
+    if (!this.pages.length && !this.drawnPages) this.pages.push(["..."]);
     this.page = 0;
     this.state = "answer";
     this.show();
@@ -1043,14 +1103,12 @@ class Juno {
    */
   notice(text: string): void {
     if (this.state === "listening" || this.state === "sending" || this.state === "thinking") return;
-    this.cardFresh = false; // over the card too
     this.answer(text);
   }
 
   /** The same, as a warning (the yellow sign): something to do, such as an update. */
   warn(text: string): void {
     if (this.state === "listening" || this.state === "sending" || this.state === "thinking") return;
-    this.cardFresh = false;
     this.fail(text, "warning");
   }
 
@@ -1196,6 +1254,8 @@ class Juno {
 
   private fail(message: string, level: Level = "error", ms = 6000): void {
     this.stopListening();
+    this.visual = null;
+    this.drawnPages = 0;
     this.pages = paged(message);
     this.page = 0;
     this.state = level;
@@ -1206,10 +1266,10 @@ class Juno {
   /** Away after a while: long enough to read the page; the next page comes by itself. */
   private hideLater(ms?: number): void {
     if (this.hideTimer) clearTimeout(this.hideTimer);
-    if (this.card && this.cardFresh) return; // on the card the answer stays
-    const chars = (this.pages[this.page] ?? []).join(" ").length;
+
+    const chars = this.page >= this.pages.length ? 180 : (this.pages[this.page] ?? []).join(" ").length;
     this.hideTimer = setTimeout(() => {
-      if (SAID.has(this.state) && this.page + 1 < this.pages.length) { this.page++; this.show(); this.hideLater(ms); }
+      if (SAID.has(this.state) && this.page + 1 < this.pageCount()) { this.page++; this.show(); this.hideLater(ms); }
       else this.hide();
     }, ms ?? Math.min(25_000, 5000 + chars * 70));
   }
@@ -1247,15 +1307,34 @@ class Juno {
   }
 
   /** The panel on the lenses: its state, the voice, the page on show. */
+  /** The pages of this answer: its words, then what it drew. */
+  private pageCount(): number {
+    return this.pages.length + this.drawnPages;
+  }
+
   private show(): void {
     for (const f of this.changed) { try { f(); } catch (e) { console.error(e); } }
-    // Listening, thinking over the card: the panel (the card shows the answer before).
-    if (this.state === "listening" || this.state === "sending" || this.state === "thinking") this.cardFresh = false;
-    // The card on show, with this answer: it draws it all, no panel over it.
-    const code = this.card && this.cardFresh ? 0 : STATE_CODE[this.state];
-    // Listening, thinking: what it heard (the last two lines of it); an answer: its page.
-    // Listening: all it heard so far, the panel growing with it (the last four lines).
-    const heard = code >= 1 && code <= 2 && this.heardSoFar ? wrap(`«${this.heardSoFar}»`, WIDTH, FONT).slice(-LINES) : [];
+    const code = STATE_CODE[this.state];
+    // A page of the drawing (a table, a chart, a recipe): the panel draws it, as tall as it needs,
+    // over whatever is on show — both lenses, the Dashboard still under it.
+    const drawing = code >= 3 && this.visual && this.page >= this.pages.length;
+    if (drawing && this.visual) {
+      const { ops, height } = drawPanel(this.visual, this.page - this.pages.length, this.pages.length ? [] : this.caption);
+      const msg = new Uint8Array(6 + ops.length);
+      msg.set([L2.JUNO_DRAW, code, Math.round(this.voice * 255), this.page, this.pageCount(), height]);
+      msg.set(ops, 6);
+      this.panelGone = false;
+      for (const g of this.target()) g.send(msg);
+      // Said again every 2 s as the header alone: the glasses keep what they drew (a table is not
+      // sent over and over).
+      this.lastPanel = msg.slice(0, 6);
+      this.keepPanel();
+      return;
+    }
+    // Listening: all it heard so far, the panel growing with it. Thinking: the answer as the model
+    // writes it, once it has begun; until then, what it heard.
+    const heard = code === 2 && this.draft.length ? this.draft
+      : code >= 1 && code <= 2 && this.heardSoFar ? wrap(`«${this.heardSoFar}»`, WIDTH, FONT).slice(-LINES) : [];
     const lines = code >= 3 ? (this.pages[this.page] ?? []) : heard;
     // A line marked \u0001 is drawn dimmer (what was said, above its translation).
     const parts: number[] = [];
@@ -1266,20 +1345,23 @@ class Juno {
     });
     const text = Uint8Array.from(parts);
     const msg = new Uint8Array(5 + text.length);
-    msg.set([L2.JUNO, code, Math.round(this.voice * 255), this.page, code >= 3 ? this.pages.length : 0]);
+    msg.set([L2.JUNO, code, Math.round(this.voice * 255), this.page, code >= 3 ? this.pageCount() : 0]);
     msg.set(text, 5);
     if (code === 0 && this.panelGone) return; // already gone: not again at every change
     this.panelGone = code === 0;
     for (const g of this.target()) g.send(msg);
-    // While the panel is up: said again every 2 s, so the glasses know the app is there (gone
-    // quiet, the app closed or crashed: they take the panel away themselves, after 7 s).
     this.lastPanel = msg;
-    if (code && !this.keepAlive) {
-      this.keepAlive = setInterval(() => {
-        if (!this.lastPanel || this.lastPanel[1] === 0) { clearInterval(this.keepAlive!); this.keepAlive = null; return; }
-        for (const g of this.target()) g.send(this.lastPanel);
-      }, 2000);
-    }
+    this.keepPanel();
+  }
+
+  /** While the panel is up: said again every 2 s, so the glasses know the app is there (gone
+   * quiet, the app closed or crashed: they take the panel away themselves, after 7 s). */
+  private keepPanel(): void {
+    if (this.panelGone || this.keepAlive) return;
+    this.keepAlive = setInterval(() => {
+      if (!this.lastPanel || this.lastPanel[1] === 0) { clearInterval(this.keepAlive!); this.keepAlive = null; return; }
+      for (const g of this.target()) g.send(this.lastPanel);
+    }, 2000);
   }
 }
 
