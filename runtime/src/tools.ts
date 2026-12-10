@@ -6,11 +6,39 @@ import { findNotes, loadNotes, noteNamed, saveNotes } from "./notes.ts";
 import { setIntent } from "./intent.ts";
 import { minutes, timer } from "./timer.ts";
 import { findSymbol } from "./company.ts";
-import { navigation } from "./nav.ts";
+import { navigation, sameName } from "./nav.ts";
+import { askFirst } from "./skills.ts";
 import { platform } from "./platform.ts";
 import { findCity } from "./places.ts";
 
 const UA = { "User-Agent": "Mozilla/5.0 (glyphOS assistant)" };
+
+/** The user's language, for the sentences the tools hand back (they are the answer). */
+const me = (): string => config().ai.me || "it";
+const MODE_WORD: Record<string, Record<string, string>> = {
+  car: { it: "in auto", en: "by car", es: "en coche", fr: "en voiture", de: "mit dem Auto", pt: "de carro" },
+  bike: { it: "in bici", en: "by bike", es: "en bici", fr: "à vélo", de: "mit dem Fahrrad", pt: "de bicicleta" },
+  foot: { it: "a piedi", en: "on foot", es: "a pie", fr: "à pied", de: "zu Fuß", pt: "a pé" },
+  transit: { it: "con i mezzi", en: "by public transport", es: "en transporte público", fr: "en transports", de: "mit den Öffentlichen", pt: "em transportes públicos" },
+};
+const MAPS_ASK: Record<string, string> = {
+  it: "Apro le mappe sul telefono per {p}, {m}?",
+  en: "Shall I open Maps on the phone, the way to {p}, {m}?",
+  es: "¿Abro los mapas en el teléfono para ir a {p}, {m}?",
+  fr: "J'ouvre les cartes sur le téléphone pour aller à {p}, {m} ?",
+  de: "Soll ich auf dem Telefon die Karten nach {p} öffnen, {m}?",
+  pt: "Abro os mapas no telefone para {p}, {m}?",
+};
+const MAPS_OPEN: Record<string, string> = {
+  it: "Ho aperto le mappe per {p}, {m}, signore.",
+  en: "Maps is open, the way to {p}, {m}, sir.",
+  es: "He abierto los mapas para ir a {p}, {m}, señor.",
+  fr: "J'ai ouvert les cartes pour {p}, {m}, monsieur.",
+  de: "Die Karten nach {p} sind offen, {m}, Sir.",
+  pt: "Abri os mapas para {p}, {m}, senhor.",
+};
+const say = (t: Record<string, string>, v: Record<string, string>): string =>
+  Object.entries(v).reduce((x, [k, a]) => x.replace(`{${k}}`, a), t[me()] ?? t.en);
 
 export function textOf(html: string): string {
   return html
@@ -126,14 +154,10 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     },
     ...(open && apps.length ? [{
       name: "open_app",
-      description: `Open an app on the glasses after your answer, ONLY when the user asks in so many words to ` +
-        `open it or to be taken to it. NEVER after doing something for them: reading a note, writing one, adding a ` +
-        `stock, setting the weather's town — answer and leave them where they are. Apps, with the name the ` +
-        `user calls them: ${apps.map(a => label(a) !== a ? `${a} ("${label(a)}")` : a).join(", ")}. ` +
-        `For Weather, view "days" (the next days) or "hours" (today). ` +
-        `"on": the one thing in the app the user asked for, in their own words — a company or its ticker ` +
-        `for Stocks ("NVDA", "Nvidia"), a note's title for Notes, a source for News. Opening an app on ` +
-        `something never changes the Dashboard: that is dashboard_widget, and only when the user asks for it.`,
+      description: `Open an app on the glasses, ONLY when the user asks to open it. Never after doing something ` +
+        `for them (reading a note, adding a stock): answer and leave them where they are. Apps: ` +
+        `${apps.map(a => label(a) !== a ? `${a} ("${label(a)}")` : a).join(", ")}. Weather view: "days" or "hours". ` +
+        `"on": the one thing to open it on — a company for Stocks, a note's title, a news source.`,
       parameters: {
         type: "object",
         properties: {
@@ -217,7 +241,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     },
     {
       name: "read_note",
-      description: "One note's text, by its title (or what it is about). This is how you read a note to the user: say its text in your answer and do not open any app.",
+      description: "One note's text, by its title or subject. To read a note to the user: say its text, open no app.",
       parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
       run: async a => {
         const n = noteNamed(await loadNotes(), String(a.title));
@@ -261,7 +285,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     },
     ...(open && apps.includes("Notes") ? [{
       name: "open_note",
-      description: "Put a note on the glasses in the Notes app, ONLY when the user asks to open or show it there. To read one out to them, use read_note and say its text: that leaves them where they are.",
+      description: "Put a note on the glasses (the Notes app), ONLY when asked to open or show it there. To read one out, use read_note.",
       parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
       run: async (a: Record<string, any>) => {
         const n = noteNamed(await loadNotes(), String(a.title));
@@ -273,7 +297,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     } satisfies Tool] : []),
     {
       name: "find_place",
-      description: "Places near the user matching a name, before navigating: use it for a shop, a bar, a restaurant or anything the user may have said imprecisely, and read the list back so they can pick one. Returns them nearest first.",
+      description: "Places near the user by name (a shop, a bar, a restaurant, a name maybe misheard), nearest first: read them back so the user picks one, then navigate.",
       parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
       run: async a => {
         const found = await navigation.near(String(a.name));
@@ -283,31 +307,58 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     },
     {
       name: "navigate_to",
-      description: "Start navigation on the glasses to a place (an address, a shop, a city). `mode`: ask the user if they have not said. For a place that may be one of several near them, call find_place first and have them pick.",
+      description: "Navigate on the glasses to a place. Ask the user the mode if unsaid; for a place that could be one of several, find_place first.",
       parameters: {
         type: "object",
         properties: { place: { type: "string" }, mode: { type: "string", enum: ["car", "bike", "foot"] } },
         required: ["place"],
       },
       run: async a => {
-        const r = await navigation.go(String(a.place), (a.mode as "car" | "bike" | "foot") ?? "car");
+        const asked = String(a.place ?? "").trim();
+        const mode = (a.mode as "car" | "bike" | "foot") ?? "car";
+        if (!asked) return "No place named.";
+        // The place is found here, by name, before anything starts: "Azama" became "Milano" and the
+        // user was told the route was ready while nothing of the sort had happened.
+        const found = await navigation.near(asked);
+        const same = found.filter(f => sameName(f.name, asked));
+        if (!same.length) {
+          if (!found.length) return `Nothing called "${asked}" near the user. Ask them where it is (the town, the street), or whether you heard the name right.`;
+          return `Near the user there is no "${asked}". The nearest places found: ${found.slice(0, 3).map(f => `${f.name} (${f.km} km)`).join(", ")}. Read these back and ask which one they meant, or where it is. Do not navigate to any of them yet.`;
+        }
+        if (same.length > 1 && same[1].km < same[0].km + 1.5) {
+          return `More than one "${asked}" near the user: ${same.slice(0, 3).map(f => `${f.name}, ${f.detail || "?"} (${f.km} km)`).join("; ")}. Read them back and ask which one, then navigate.`;
+        }
+        const r = await navigation.go(same[0], mode);
+        // The Navigator up on the lenses with it: without this the route ran with nothing to see,
+        // and the user was told it was going while the panel just sat there.
+        if (navigation.state.active) open?.("Navigator");
         return r;
       },
     },
     ...(p.openDirections ? [{
       name: "directions_on_phone",
-      description: "Open the way to a place in the phone's Maps app, which the user then follows on the phone. Use it when they ask for Maps, or for public transport (trains, buses, the metro): the glasses' own navigation cannot do those, Maps can.",
+      description: "The way to a place in the phone's Maps. Use it for Maps, and for public transport (trains, buses, metro), which the glasses cannot route.",
       parameters: {
         type: "object",
         properties: { place: { type: "string" }, mode: { type: "string", enum: ["car", "bike", "foot", "transit"] } },
         required: ["place"],
       },
       run: async (a: Record<string, any>) => {
-        const found = await navigation.near(String(a.place));
-        if (!found.length) return `Nothing called "${a.place}" near the user. Ask them where it is.`;
-        const best = found[0];
-        const ok = await p.openDirections!({ lat: best.at[1], lon: best.at[0], name: best.name, mode: String(a.mode ?? "car") });
-        return ok ? `Maps is open on the phone, the way to ${best.name}.` : "Maps did not open on the phone.";
+        const asked = String(a.place ?? "").trim();
+        if (!asked) return "No place named.";
+        const found = await navigation.near(asked);
+        const same = found.filter(f => sameName(f.name, asked));
+        if (!same.length) return `Nothing called "${asked}" near the user. Ask them where it is; do not open the phone's Maps on a guess.`;
+        const best = same[0];
+        const mode = String(a.mode ?? "car");
+        const words = { p: best.name, m: MODE_WORD[mode]?.[me()] ?? MODE_WORD[mode]?.en ?? "" };
+        // The phone's Maps is off the glasses: the user's own yes opens it, never the model's word.
+        // It opened the way to a theatre, by public transport, to a question about the weather.
+        askFirst("maps", async () => {
+          const ok = await p.openDirections!({ lat: best.at[1], lon: best.at[0], name: best.name, mode });
+          return { answer: ok ? say(MAPS_OPEN, words) : "Maps did not open on the phone." };
+        });
+        return `NOT DONE YET. Nothing on the phone is opened without the user's yes. Ask them, word for word, and say nothing else: "${say(MAPS_ASK, words)}"`;
       },
     } as Tool] : []),
   ];

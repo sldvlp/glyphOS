@@ -35,7 +35,9 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "copyText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "onScreen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openPhoneApp", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "openDirections", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "openDirections", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopChat", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "onWifi", returnType: CAPPluginReturnPromise)
     ]
 
     /// Text to the clipboard, natively: the web page's clipboard refuses once the tap is a few
@@ -188,6 +190,19 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// On Wi-Fi now: the app asks before the gigabytes of setting up, which never go over the
+    /// phone's own data.
+    @objc func onWifi(_ call: CAPPluginCall) {
+        call.resolve(["value": Self.onWifi()])
+    }
+
+    /// Drop what the model is writing: the user asked something else, and the answer nobody wants
+    /// must not hold the phone (a question could wait minutes behind the one before it).
+    @objc func stopChat(_ call: CAPPluginCall) {
+        LocalLLM.stop()
+        call.resolve()
+    }
+
     /// The way to a place, in the phone's Maps: the glasses show the turns, but Maps knows the
     /// trains and the buses, which glyphOS's own routing does not.
     @objc func openDirections(_ call: CAPPluginCall) {
@@ -256,6 +271,7 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let maxTokens = call.getInt("maxTokens") ?? 400
+        let fallback = call.getString("fallback")
         // Metal while the app is on screen (fast); the CPU otherwise — the phone in a pocket, or the
         // user on another app — where Metal is refused. The app is told which, so it can ask the
         // smaller model there (the larger one on the processor alone takes minutes).
@@ -263,6 +279,18 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         let gpu = Thread.isMainThread ? active() : DispatchQueue.main.sync(execute: active)
         let size = messages.reduce(0) { $0 + $1.1.count }
         Task.detached(priority: .userInitiated) {
+            // The one it asked for only when the memory is there for it: otherwise the smaller
+            // model, which answers, where the larger one would have the app closed mid-answer.
+            var model = model
+            let roomForIt = await LocalLLM.shared.fits(model)
+            if !roomForIt, let other = fallback, other != model.id {
+                let small = LocalLLM.Model.named(other)
+                let roomForSmall = await LocalLLM.shared.fits(small)
+                if LocalLLM.isDownloaded(small), roomForSmall {
+                    CrashNote.step("model: too little memory for the larger one: the smaller one asked")
+                    model = small
+                }
+            }
             CrashNote.step("model: \(size) characters asked")
             defer { CrashNote.step("model done") }
             // Going on if the app leaves the screen (iOS gives it some time; the Bluetooth background
@@ -274,6 +302,8 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 let text = try await LocalLLM.shared.generate(model: model, messages: messages, maxTokens: maxTokens, gpu: gpu,
                                                               piece: { [weak self] t in self?.notifyListeners("chatPiece", data: ["text": t]) })
                 call.resolve(["text": text, "by": "local"])
+            } catch LocalLLMError.stopped {
+                call.resolve(["text": "", "by": "local", "stopped": true])
             } catch {
                 let onScreen = await MainActor.run { UIApplication.shared.applicationState == .active }
                 if gpu && !onScreen {

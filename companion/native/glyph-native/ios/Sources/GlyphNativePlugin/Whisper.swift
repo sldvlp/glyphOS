@@ -79,14 +79,16 @@ actor LocalWhisper {
         // Going on with the app in the background too (iOS gives it some time: enough, usually).
         let bg = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "whisper") }
         await LocalLLM.shared.release() // not both models in memory at once (iOS closed the app)
-        do { try await load(gpu: await Self.onScreen()) } catch { Self.flags.failed = error.localizedDescription }
-        await MainActor.run { UIApplication.shared.endBackgroundTask(bg) }
-        // The Neural Engine made ready behind it (minutes, once). A minute later: the user can
-        // talk in the meantime, and it is not started while they are talking.
-        Task {
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
-            await self.readyNeuralEngine()
+        // The Neural Engine made ready first of all, when it never has been: it takes minutes and
+        // nothing else can run beside it, so it is done now, plainly, with the app saying so and
+        // hearing nothing until it is done — rather than waiting for a quiet moment that never
+        // came (it was put off a minute and skipped whenever the user was already talking, so on
+        // a fresh install it never ran at all, and Whisper stayed on the GPU fighting the model).
+        if !Self.aneReady { await readyNeuralEngine() }
+        if pipe == nil {
+            do { try await load(gpu: await Self.onScreen()) } catch { Self.flags.failed = error.localizedDescription }
         }
+        await MainActor.run { UIApplication.shared.endBackgroundTask(bg) }
     }
 
     // ── the Neural Engine ────────────────────────────────────────────────────────
@@ -110,6 +112,9 @@ actor LocalWhisper {
         let tries = UserDefaults.standard.integer(forKey: Self.aneTriesKey)
         // Not while it is listening, and never with the phone's model also holding memory: one
         // Whisper in memory at a time (two of them and iOS closes the app).
+        // Not while it is listening. The phone's model away first, so the memory it holds is not
+        // what stops this (it was: 1.5 GB free with the larger model loaded never happened).
+        await LocalLLM.shared.release()
         guard tries < 2, !busy, os_proc_available_memory() > 1_500_000_000 else { return }
         UserDefaults.standard.set(tries + 1, forKey: Self.aneTriesKey)
         // The one in memory away first, and the app says it is getting ready while this runs: it

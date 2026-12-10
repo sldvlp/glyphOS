@@ -8,12 +8,13 @@ import llama
 import os
 
 enum LocalLLMError: LocalizedError {
-    case load(String), decode, tokenize
+    case load(String), decode, tokenize, stopped
     var errorDescription: String? {
         switch self {
         case .load(let why): return "could not load the model (\(why))"
         case .decode: return "the model stopped"
         case .tokenize: return "the text could not be read"
+        case .stopped: return "dropped: something else was asked"
         }
     }
 }
@@ -60,6 +61,17 @@ actor LocalLLM {
     /// end of the last prompt, in memory. The next round of the same question (the tool's result
     /// after the model's call) goes on from it, instead of reading the whole question again.
     private var mark: (tokens: [llama_token], state: [UInt8])?
+    /// Bumped to drop whatever is being generated: the user asked something else, and the old
+    /// answer must stop at once instead of holding the phone for minutes (it was taking 160 s
+    /// while the new question waited behind it).
+    private static let stopped = Stopper()
+    final class Stopper: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        var now: Int { lock.lock(); defer { lock.unlock() }; return n }
+        func bump() { lock.lock(); n += 1; lock.unlock() }
+    }
+    nonisolated static func stop() { stopped.bump() }
 
     // ── the file ────────────────────────────────────────────────────────────────
 
@@ -246,6 +258,12 @@ actor LocalLLM {
 
     var isLoaded: Bool { model != nil }
 
+    /// Set once if an 8-bit talk memory ever failed to read: from then on, 16 bits only.
+    static var eightBitRefused: Bool {
+        get { UserDefaults.standard.bool(forKey: "glyph.junoKv8Refused") }
+        set { UserDefaults.standard.set(newValue, forKey: "glyph.junoKv8Refused") }
+    }
+
     /// The last model asked for: loaded again ahead of time (preload) once Whisper is done with the GPU.
     private(set) var lastModel: Model?
 
@@ -322,30 +340,61 @@ actor LocalLLM {
         os_proc_available_memory() > bytes + 700_000_000
     }
 
+    /// Room for this model: its file, and the talk's memory and the working room beside it. Asked
+    /// for when it will not fit, iOS closes the app in the middle of the answer — it did, with the
+    /// larger model and Whisper both in memory.
+    func fits(_ m: Model) -> Bool {
+        if m.id == loadedId { return true } // already in memory: nothing more to find
+        let attrs = try? FileManager.default.attributesOfItem(atPath: LocalLLM.path(m).path)
+        let file = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        return file > 0 ? LocalLLM.room(for: file + 500_000_000) : true
+    }
+
     /// `piece`: the answer so far, every few tokens (shown on the lenses as it is written).
     func generate(model m: Model, messages: [(String, String)], maxTokens: Int, gpu: Bool,
                   piece onPiece: ((String) -> Void)? = nil) throws -> String {
+        let mine = LocalLLM.stopped.now
+        func dropped() -> Bool { LocalLLM.stopped.now != mine }
         lastModel = m
         let model = try load(m, gpu: gpu)
         let vocab = llama_model_get_vocab(model)
         if ctx == nil {
-            var cparams = llama_context_default_params()
-            cparams.n_ctx = 8192 // Juno's instructions, its tools (all of them now) and the talk
-            cparams.n_batch = 512
-            let threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount - 1)))
-            cparams.n_threads = threads
-            cparams.n_threads_batch = threads
             // Not swa_full (Gemma's window layers in full: ~300 MB more, with Whisper too the app
             // ran out of memory and closed): for Gemma the start is read again when it cannot be cut.
-            // The talk's memory in 16 bits. (It was tried in 8: half the memory, but llama.cpp only
-            // reads a quantized one back with flash attention, and where that is not on — the CPU,
-            // which is all a phone in a pocket has — every answer died with "the model stopped".)
-            cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO
-            cparams.type_k = GGML_TYPE_F16
-            cparams.type_v = GGML_TYPE_F16
-            guard let made = llama_init_from_model(model, cparams) else { throw LocalLLMError.load("context") }
-            ctx = made
-            kvTag = "f16"
+            func build(_ fa: llama_flash_attn_type, _ kv: ggml_type) -> OpaquePointer? {
+                var cparams = llama_context_default_params()
+                // Room for Juno's instructions, its tools and the talk, and not a token more: every
+                // one of these is memory held for the whole answer, and at 8192 the larger model's
+                // talk alone was over a gigabyte — which is what iOS was closing the app for.
+                cparams.n_ctx = 6144
+                cparams.n_batch = 1024 // the question read in five goes instead of nine
+                cparams.n_ubatch = 512 // what it works on at once: left alone, it sets the memory
+                // The two quick cores read and write. The four small ones are worse than no help
+                // at all here: the work waits on memory, not on arithmetic, and five threads on
+                // this chip were slower than three.
+                let cores = ProcessInfo.processInfo.activeProcessorCount
+                cparams.n_threads = Int32(max(2, min(3, cores / 2)))
+                cparams.n_threads_batch = Int32(max(2, min(4, cores - 2)))
+                cparams.flash_attn_type = fa
+                cparams.type_k = kv
+                cparams.type_v = kv
+                return llama_init_from_model(model, cparams)
+            }
+            // Flash attention on the GPU: attention in one pass, and the talk's memory in 8 bits
+            // instead of 16 — half of it, so the larger model fits beside Whisper. llama.cpp only
+            // reads a quantized memory back with flash attention, and there is none on the CPU (the
+            // phone in a pocket), so there it stays 16 bits. If the chip will not have it, or it
+            // ever fails, the 16-bit way again, for good: no answer dies twice for this.
+            var made: OpaquePointer? = nil
+            var tag = "f16"
+            if gpu, !LocalLLM.eightBitRefused {
+                made = build(LLAMA_FLASH_ATTN_TYPE_ENABLED, GGML_TYPE_Q8_0)
+                if made != nil { tag = "q8" }
+            }
+            if made == nil { made = build(LLAMA_FLASH_ATTN_TYPE_AUTO, GGML_TYPE_F16) }
+            guard let built = made else { throw LocalLLMError.load("context") }
+            ctx = built
+            kvTag = tag
             ctxTokens = []
             mark = nil
             // The instructions' file from before 0.8.3 (one name for both ways): of no use now.
@@ -356,9 +405,10 @@ actor LocalLLM {
         guard let ctx else { throw LocalLLMError.load("context") }
 
         guard var tokens = LocalLLM.tokenize(vocab, LocalLLM.format(model, messages)) else { throw LocalLLMError.tokenize }
-        // At most 7600 tokens: the start kept (Juno's instructions and tools, without which it is
-        // lost), then the newest; what is between (the oldest talk) dropped.
-        if tokens.count > 7600 { tokens = Array(tokens.prefix(4600)) + Array(tokens.suffix(3000)) }
+        // At most 5500 tokens, which leaves the answer its room inside the 6144: the start kept
+        // (Juno's instructions and tools, without which it is lost), then the newest; what is
+        // between (the oldest talk) dropped.
+        if tokens.count > 5500 { tokens = Array(tokens.prefix(4600)) + Array(tokens.suffix(900)) }
 
         // The part that is the same at every question (the instructions, the tools: the same all
         // day): read once, kept on file, and loaded from it (a fraction of a second) when the model
@@ -400,8 +450,9 @@ actor LocalLLM {
         var at = keep
         do {
             while at < tokens.count {
+                if dropped() { throw LocalLLMError.stopped }
                 let end = at < saveAt ? saveAt : tokens.count
-                let count = min(512, end - at)
+                let count = min(1024, end - at)
                 let rc = tokens.withUnsafeMutableBufferPointer { p -> Int32 in
                     llama_decode(ctx, llama_batch_get_one(p.baseAddress! + at, Int32(count)))
                 }
@@ -415,6 +466,14 @@ actor LocalLLM {
             llama_memory_clear(mem, true)
             ctxTokens = []
             mark = nil
+            // Reading failed on an 8-bit talk memory: that way is put aside and never tried again,
+            // and the context goes, so the next question builds a plain 16-bit one and answers.
+            if case LocalLLMError.decode = error, kvTag == "q8" {
+                LocalLLM.eightBitRefused = true
+                llama_free(ctx)
+                self.ctx = nil
+                ctxTokens = []
+            }
             throw error
         }
 
@@ -442,6 +501,9 @@ actor LocalLLM {
         var piece = [CChar](repeating: 0, count: 256)
         var n = 0
         for _ in 0..<maxTokens {
+            if dropped() {
+                break // asked something else: what is written so far, and the phone is free again
+            }
             var token = llama_sampler_sample(sampler, ctx, -1)
             if llama_vocab_is_eog(vocab, token) { break }
             let k = llama_token_to_piece(vocab, token, &piece, Int32(piece.count), 0, false)

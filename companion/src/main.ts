@@ -417,7 +417,7 @@ function closeAll(): void {
   $("#settings").hidden = true;
 }
 
-function splash(): void {
+function splash(ready: Promise<unknown>): void {
   $("#splash-ver").innerHTML = `glyphOS <b>${__APP_VERSION__}</b>`;
   const el = $("#splash");
   // The end: the splash fades out while the app fades in (no folding away).
@@ -426,12 +426,23 @@ function splash(): void {
   const still = (e: Event) => e.preventDefault();
   el.addEventListener("touchmove", still, { passive: false });
   document.addEventListener("touchmove", still, { passive: false });
-  setTimeout(() => { el.classList.add("gone"); document.body.classList.remove("booting"); document.removeEventListener("touchmove", still); }, 3300);
-  setTimeout(() => el.remove(), 4000);
+  // It stays up until everything the app needs is here: the user is let in to something that
+  // works, not to an app that cannot hear or answer for the next twenty minutes.
+  void (async () => {
+    await new Promise(r => setTimeout(r, 3300));
+    await ready;
+    el.classList.add("gone");
+    document.body.classList.remove("booting");
+    document.removeEventListener("touchmove", still);
+    setTimeout(() => el.remove(), 700);
+  })();
 }
 
 async function setup(): Promise<void> {
-  splash();
+  // Resolved once the phone has all it needs (or the user asked to go in regardless).
+  let letIn: () => void = () => {};
+  const ready = new Promise<void>(r => { letIn = r; });
+  splash(ready);
   $("#open-settings").onclick = () => { $("#settings").hidden = false; render(); };
   for (const b of document.querySelectorAll<HTMLElement>("[data-close]")) b.onclick = closeAll;
   $("#sheet").onclick = e => { if (e.target === $("#sheet")) closeAll(); };
@@ -1160,14 +1171,24 @@ async function setup(): Promise<void> {
   });
   // Juno's memory: the last 30 days, searchable (words, tags); a tag tapped searches it.
   // The last thing Juno heard, as the glasses sent it: to hear whether the sound itself is cut.
+  // One at a time: tapped again it starts over, where before each tap played another copy on top
+  // of the ones already going.
+  let playing: HTMLAudioElement | null = null;
+  let playingUrl = "";
+  const stopPlaying = () => {
+    if (playing) { playing.pause(); playing.src = ""; playing = null; }
+    if (playingUrl) { URL.revokeObjectURL(playingUrl); playingUrl = ""; }
+  };
   $("#juno-play").onclick = () => {
     const pcm = juno.lastPcm;
     const info = $("#juno-audio");
+    stopPlaying();
     if (!pcm) { info.textContent = t("Nothing heard yet."); return; }
-    const url = URL.createObjectURL(new Blob([wav(pcm)], { type: "audio/wav" }));
-    const a = new Audio(url);
-    a.onended = () => URL.revokeObjectURL(url);
-    void a.play();
+    playingUrl = URL.createObjectURL(new Blob([wav(pcm)], { type: "audio/wav" }));
+    const a = new Audio(playingUrl);
+    playing = a;
+    a.onended = () => { if (playing === a) stopPlaying(); };
+    void a.play().catch(() => stopPlaying());
     audioInfo();
   };
   // What the last listening brought, kept up to date by itself (not only when played).
@@ -1501,6 +1522,7 @@ async function setup(): Promise<void> {
   v("chat-key").value = ai.chat.key ?? "";
   v("expert-key").value = ai.expert?.key ?? "";
   ($("#expert-off") as HTMLInputElement).checked = ai.expert?.offScreen !== false;
+  ($("#expert-always") as HTMLInputElement).checked = ai.expert?.always === true;
   v("chat-url").value = ai.chat.url ?? "";
   v("chat-model").value = ai.chat.model ?? "";
   v("speech-provider").value = ai.speech.provider;
@@ -1704,36 +1726,101 @@ async function setup(): Promise<void> {
    * in the background, in order, one at a time. The user is not asked and does not wait for it;
    * the settings still let them change or delete any of it.
    */
+  // What the splash shows while it works. `frac` −1: no bar (a wait with no measure).
+  // The bar alone, no words: it says there is something to wait for, and that is all it needs to
+  // say. No way past it either — until this is done there is nothing to use.
+  const box = $("#setup"), stepBar = $("#setup-fill");
+  let barAt = 0;
+  let showing = false;
+  // Not shown at all for a wait too short to notice: on a phone with everything already there,
+  // the splash is the splash and nothing else appears under it.
+  const showStep = (frac = -1) => {
+    barAt = frac;
+    if (!showing) { showing = true; setTimeout(() => { if (showing) box.hidden = false; }, 1200); }
+    stepBar.style.width = frac >= 0 ? `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%` : "0%";
+  };
+  const doneStep = () => { showing = false; box.hidden = true; };
+  const withPercent = (frac: number) => {
+    if (!showing || barAt < 0) return;
+    stepBar.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`;
+  };
+  void GlyphNative.addListener("whisperProgress", p => withPercent(p.fraction)).catch(() => {});
+  void GlyphNative.addListener("modelProgress", p => withPercent(p.fraction)).catch(() => {});
+
   const setUpItself = async () => {
-    if (config().ai.speech.provider !== "device" && config().ai.chat.provider !== "device") return;
+    if (config().ai.speech.provider !== "device" && config().ai.chat.provider !== "device") { letIn(); return; }
     for (let round = 0; ; round++) {
       // Not while the user is downloading one themselves, and not over and over: once an hour is
       // plenty for a download iOS is holding back until Wi-Fi.
       if (round) await new Promise(r => setTimeout(r, 3600_000));
       try {
         const w = await GlyphNative.whisperStatus().catch(() => null);
-        if (!w) return; // not this phone (no Whisper here)
-        if (!w.downloaded && !w.downloading && config().ai.speech.provider === "device") {
+        if (!w) { letIn(); return; } // not this phone (no Whisper here)
+        const wantSpeech = config().ai.speech.provider === "device";
+        const wantChat = config().ai.chat.provider === "device" && (config().ai.chat.model || "auto") === "auto";
+        const toGet = (wantSpeech && !w.downloaded ? 1 : 0)
+          + (wantChat ? (await Promise.all([AUTO_BIG, AUTO_SMALL].map(m => GlyphNative.available({ model: m }).catch(() => null))))
+              .filter(a => a && !a.local).length : 0);
+        // Nothing to fetch: in at once, and the chip's own wait is below.
+        if (toGet && !(await GlyphNative.onWifi().then(r => r.value).catch(() => true))) {
+          // Not over the phone's own data: this is gigabytes. The bar waits, empty, until Wi-Fi.
+          showStep();
+        }
+        if (!w.downloaded && !w.downloading && wantSpeech) {
           log("setting up: downloading Whisper (Wi-Fi only)");
-          await GlyphNative.whisperDownload({ wifiOnly: true });
+          showStep(0);
+          // Its sign on the lenses while it comes in: on a fresh install this is minutes, and
+          // nothing said so (the countdown only starts once it is downloaded and loading).
+          juno.working(true);
+          try { await GlyphNative.whisperDownload({ wifiOnly: true }); } finally { juno.working(false); }
           log("setting up: Whisper ready");
           whisperState();
         }
-        if (config().ai.chat.provider === "device" && (config().ai.chat.model || "auto") === "auto") {
-          for (const m of [AUTO_BIG, AUTO_SMALL]) {
+        if (wantChat) {
+          // The small one first: with it the app answers, and the larger one comes behind it.
+          for (const m of [AUTO_SMALL, AUTO_BIG]) {
             const a = await GlyphNative.available({ model: m }).catch(() => null);
             if (a && !a.local) {
               log(`setting up: downloading ${shortModel(m)} (Wi-Fi only)`);
-              await GlyphNative.downloadModel({ model: m, wifiOnly: true });
+              showStep(0);
+              juno.working(true);
+              try { await GlyphNative.downloadModel({ model: m, wifiOnly: true }); } finally { juno.working(false); }
               log(`setting up: ${shortModel(m)} ready`);
               modelState();
             }
           }
         }
+        // The one-off compiling of Whisper for this phone's chip: minutes, and the phone can hear
+        // nothing while it runs, so it is waited out here rather than in the user's way later.
+        if (wantSpeech) {
+          for (let i = 0; i < 600; i++) {
+            const st = await GlyphNative.whisperStatus().catch(() => null);
+            if (!st || st.stage !== "ane") break;
+            showStep(Math.min(0.97, i / ((st.expected || 240) / 2)));
+            await new Promise(r => setTimeout(r, 2000));
+          }
+        }
+        // Downloaded is not ready: Whisper still has to be loaded before it can hear a word, and
+        // until it is, holding the bar does nothing. The bar runs on to there, so what opens is an
+        // app that works with the glasses rather than one that cannot listen yet.
+        if (wantSpeech) {
+          for (let i = 0; i < 300; i++) {
+            const st = await GlyphNative.whisperStatus().catch(() => null);
+            if (!st || !st.downloaded || st.ready) break;
+            showStep(Math.min(0.97, (st.seconds || i * 1.5) / (st.expected || 45)));
+            await new Promise(r => setTimeout(r, 1500));
+          }
+        }
+        doneStep();
+        letIn();
+        box.hidden = true;
         return; // all of it here
       } catch (e) {
-        // No Wi-Fi yet, or it was cut off: again later (iOS keeps what it downloaded).
+        // No Wi-Fi yet, or it was cut off: again later (iOS keeps what it downloaded). The app is
+        // not held back for it: in, with what there is, and the rest arrives behind it.
         log(`setting up: ${(e as Error).message}`);
+        doneStep();
+        letIn();
       }
     }
   };
@@ -1782,7 +1869,8 @@ async function setup(): Promise<void> {
         speak: false,
         me: $<HTMLSelectElement>("#me").value,
         expert: v("expert-key").value.trim()
-          ? { key: v("expert-key").value.trim(), offScreen: ($("#expert-off") as HTMLInputElement).checked }
+          ? { key: v("expert-key").value.trim(), offScreen: ($("#expert-off") as HTMLInputElement).checked,
+              always: ($("#expert-always") as HTMLInputElement).checked }
           : undefined,
       },
     });
@@ -1838,6 +1926,9 @@ async function setup(): Promise<void> {
 
   // Back from the background: the time, and the state, again.
   Cap.addListener("appStateChange", s => {
+    // Left with a question in flight on the phone's own model: dropped, not left stuck on THINKING
+    // with nothing else possible (and the memory it held, given back).
+    if (!s.isActive) juno.leftScreen();
     mirror(s.isActive); // only while someone looks at it: it costs Bluetooth
     if (s.isActive && pair.ready) {
       glasses.tick();

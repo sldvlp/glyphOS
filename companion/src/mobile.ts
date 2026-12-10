@@ -134,6 +134,7 @@ export function useMobilePlatform(): void {
       synth.speak(u);
     }),
     deviceOnScreen: native.chat ? async () => GlyphNative.onScreen().then(r => r.onScreen).catch(() => true) : undefined,
+    deviceStopChat: native.chat ? async () => { await GlyphNative.stopChat().catch(() => {}); } : undefined,
     openPhoneApp: async name => GlyphNative.openPhoneApp({ name }).then(r => r.opened).catch(() => false),
     openDirections: async to => GlyphNative.openDirections(to as any).then(r => r.opened).catch(() => false),
     deviceChat: native.chat ? async (messages, piece, effort) => {
@@ -158,12 +159,14 @@ export function useMobilePlatform(): void {
         // data. Off screen, shorter: every token is on the processor.
         const maxTokens = !screen ? 260 : effort === "quick" ? 200 : 520;
         try {
-          return (await GlyphNative.chat({ messages, system, prompt, model, maxTokens })).text;
+          // `fallback`: the smaller model, for the phone to use instead if the memory will not hold
+          // the larger one — an answer from the small one beats the app being closed mid-answer.
+          return (await GlyphNative.chat({ messages, system, prompt, model, fallback: AUTO_SMALL, maxTokens })).text;
         } catch (e) {
           // The small one not downloaded yet: the larger answers.
           if (chosen !== "auto" || model !== AUTO_SMALL) throw e;
           lastModel = { id: AUTO_BIG, at: Date.now() };
-          return (await GlyphNative.chat({ messages, system, prompt, model: AUTO_BIG, maxTokens: 520 })).text;
+          return (await GlyphNative.chat({ messages, system, prompt, model: AUTO_BIG, fallback: AUTO_SMALL, maxTokens: 520 })).text;
         }
       } finally {
         chatPiece = null;

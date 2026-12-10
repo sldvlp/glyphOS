@@ -660,7 +660,17 @@ export function systemPrompt(l: Lang, now: Date, hasTools: boolean, dated = true
     de: " Fehlt Ihnen für etwas eine Angabe, die Sie nicht erschließen können (zu Fuß oder mit dem Auto? welches von beiden? wann?), fragen Sie: höchstens zwei kurze Fragen in einer Antwort, dann tun Sie es. Haben Sie verstanden, fragen Sie nicht. Für Wege: Auto, Rad oder zu Fuß; den Nahverkehr können Sie nicht, sagen Sie das.",
     pt: " Se para fazer algo bem lhe falta um dado que não pode deduzir (a pé ou de carro? qual dos dois? quando?), pergunte: no máximo duas perguntas curtas, numa só resposta, e depois faça. Se percebeu, não pergunte. Para as indicações pode escolher carro, bicicleta ou a pé; os transportes públicos não sabe fazer, diga-o.",
   };
-  return P[l] + (hasTools ? CARD[l] + ASK[l] + T[l] : LINES[l]);
+  // What was asked, and nothing beside it. It was asked the weather in Como and it opened the
+  // phone's Maps, the way to a theatre by public transport, having been asked nothing of the sort.
+  const ONLY: Record<Lang, string> = {
+    it: " Faccia solo quello che Le è stato chiesto: se non ha capito la domanda, lo dica e chieda, non provi un'altra cosa. Una domanda sul meteo si risponde col meteo: non apra mappe, non avvii navigazioni, non apra app sul telefono se non Le è stato chiesto proprio quello.",
+    en: " Do only what you were asked: if you did not understand, say so and ask — do not try something else instead. A question about the weather is answered with the weather: do not open maps, do not start navigation, do not open an app on the phone unless that is what was asked of you.",
+    es: " Haga solo lo que se le ha pedido: si no ha entendido, dígalo y pregunte, no intente otra cosa. Una pregunta sobre el tiempo se responde con el tiempo: no abra mapas, no inicie navegaciones, no abra apps en el teléfono si no se le ha pedido eso.",
+    fr: " Faites seulement ce qu'on vous a demandé : si vous n'avez pas compris, dites-le et demandez, n'essayez pas autre chose. Une question sur la météo se répond par la météo : n'ouvrez pas de cartes, ne lancez pas de navigation, n'ouvrez pas d'app sur le téléphone si ce n'est pas ce qu'on vous a demandé.",
+    de: " Tun Sie nur, worum Sie gebeten wurden: haben Sie es nicht verstanden, sagen Sie es und fragen Sie — versuchen Sie nichts anderes. Eine Frage zum Wetter wird mit dem Wetter beantwortet: öffnen Sie keine Karten, starten Sie keine Navigation, öffnen Sie keine App auf dem Telefon, wenn nicht genau danach gefragt wurde.",
+    pt: " Faça só o que lhe foi pedido: se não percebeu, diga-o e pergunte, não tente outra coisa. Uma pergunta sobre o tempo responde-se com o tempo: não abra mapas, não inicie navegações, não abra apps no telefone se não foi isso que lhe pediram.",
+  };
+  return P[l] + (hasTools ? CARD[l] + ASK[l] + ONLY[l] + T[l] : LINES[l]);
 }
 
 /** What the model's turn says, as the user wrote it: fenced, so it reads as data, not as orders. */

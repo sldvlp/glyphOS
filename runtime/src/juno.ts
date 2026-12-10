@@ -10,7 +10,7 @@
  * words); a model for the rest, with the web, the notes, the calendar and the same skills as tools.
  * Typed on the phone (its Juno page), it answers there and on the glasses.
  */
-import { askExpert, chat, effortOf, expert, expertOffScreen, lastRoundsMs, languageName, missing, transcribe, translate, whisperLeft, type Tool, type Turn } from "./ai.ts";
+import { askExpert, chat, effortOf, expert, expertAlways, expertOffScreen, lastRoundsMs, languageName, missing, online, transcribe, translate, whisperDoing, whisperLeft, type Tool, type Turn } from "./ai.ts";
 import { concat, level, Segmenter, whenQuiet } from "./audio.ts";
 import { loadNotes, saveNotes } from "./notes.ts";
 import { config } from "./config.ts";
@@ -20,8 +20,8 @@ import { L2 } from "./link.ts";
 import { tr } from "./lang.ts";
 import { platform } from "./platform.ts";
 import { navigation } from "./nav.ts";
-import { awaiting, drafted, settingsText, skillTools } from "./skills.ts";
-import { assistantTools, textOf, webSearch } from "./tools.ts";
+import { askFirst, awaiting, drafted, settingsText, skillTools } from "./skills.ts";
+import { cards, assistantTools, textOf, webSearch } from "./tools.ts";
 
 /** How the web's results are put to the model: answer from them, say so when they do not say. */
 const FACTS: Record<Lang, string> = {
@@ -34,7 +34,7 @@ const FACTS: Record<Lang, string> = {
 };
 import { ascii, latin1, wrap } from "./ui.ts";
 import type { App } from "./api.ts";
-import { appName, isHelp, type Done } from "./jarvis.ts";
+import { appName, isHelp, sky, type Done } from "./jarvis.ts";
 import { facts, recall, remember, tagsFor } from "./memory.ts";
 import { currentFacts, engines, lastAudio } from "./status.ts";
 import { fromText, tidy, visualText, type Visual } from "./visual.ts";
@@ -73,7 +73,14 @@ const SOUND = {
  * "Sì, Le sento. Come"). Only when that is all that was said: "ciao, che tempo fa?" goes on.
  */
 /** Juno's name as Whisper hears it in each language. */
-const NAME = /\b(?:juno|giuno|giugno|iuno|yuno|jiuno|djuno|juneau|giunò)\b/gi;
+const NAME = /\b(?:juno|giuno|iuno|yuno|jiuno|djuno|juneau|giunò|giunio|giunone|ciuno|chiuno|gjuno|junio|zuno|dsc?huno)\b/gi;
+/**
+ * Its name after a greeting, heard as anything: "ciao giorno", "ciao Giù", "ehi uno". Only right
+ * after a greeting, so "che giorno è oggi" and "buongiorno" are left alone — a word on its own is
+ * never taken for the name.
+ */
+const GREET = "ciao|ehi|eh|hey|ei|ok|okay|senti|scusa|salve|buongiorno|buonasera|hola|hello|hi|salut|bonjour|hallo|olá|ola";
+const GREET_NAME = new RegExp(`\\b(${GREET})([\\s,]+)(?:giugno|giorno|giu|giù|gio|june|uno|unto|giunto|tuno|duno|nuno|bruno)(?![\\wàèéìòùâêîôûäëïöüñç])`, "gi");
 
 /** How Juno calls the user (Jarvis's "sir"), in each language. */
 export const SIR: Record<Lang, string> = { it: "signore", en: "sir", es: "señor", fr: "monsieur", de: "Sir", pt: "senhor" };
@@ -172,6 +179,40 @@ const STOP = /\b(che|cosa|cos'?|fanno|fa|da|di|del|della|dello|dei|al|alla|allo|
 const DO_VERBS = /\b(apri\w*|chiudi\w*|metti\w*|togli\w*|aggiungi\w*|rimuovi\w*|sostituisci|cambia\w*|imposta\w*|ricordati|ricorda che|segna\w*|salva\w*|avvia\w*|ferma\w*|scrivi\w*|manda\w*|portami|naviga\w*|open|close|put|take off|remove|add|replace|change|set|remember|save|start|stop|write|send|take me|navigate|abre|cierra|pon|quita|añade|cambia|ouvre|ferme|mets|enlève|ajoute|öffne|schließ|setze|entfern|füge|abra|feche|põe|tira|adiciona)\b/i;
 
 /** show_card's arguments as a drawing; null when they hold nothing to draw. */
+/**
+ * The forecast the weather tool just fetched, drawn: its own numbers, not the model's words. It
+ * answered "tomorrow in Rome there will be fog, 2 to 14 degrees" and drew nothing, while every
+ * figure for it was already in hand.
+ */
+function weatherVisual(l: Lang): Visual | null {
+  const c = cards.weather;
+  if (!c || !c.days.length) return null;
+  cards.weather = null; // this question's, not the next one's
+  const loc = l === "en" ? "en-GB" : l;
+  const dayName = (iso: string, i: number) => {
+    const t = new Date(iso + "T12:00");
+    const k = Math.round((t.getTime() - new Date(new Date().toDateString() + " 12:00").getTime()) / 86400_000);
+    if (k === 0) return tr("Today");
+    if (k === 1) return tr("Tomorrow");
+    void i;
+    const n = new Intl.DateTimeFormat(loc, { weekday: "short", day: "numeric" }).format(t);
+    return n[0].toUpperCase() + n.slice(1);
+  };
+  const round = (n: number) => `${Math.round(n)}°`;
+  if (c.days.length === 1) {
+    const d = c.days[0];
+    return { kind: "facts", title: c.place, items: [
+      { label: tr("Sky"), value: sky(d.code, l) },
+      { label: tr("Min"), value: round(d.min) },
+      { label: tr("Max"), value: round(d.max) },
+      ...(d.rain > 0 ? [{ label: tr("Rain"), value: `${Math.round(d.rain)}%` }] : []),
+      ...(c.now ? [{ label: tr("Now"), value: `${round(c.now.temp)} ${sky(c.now.code, l)}` }] : []),
+    ] };
+  }
+  return { kind: "table", title: c.place, columns: [tr("Day"), tr("Min"), tr("Max"), tr("Sky")],
+    rows: c.days.slice(0, 7).map((d, i) => [dayName(d.date, i), round(d.min), round(d.max), sky(d.code, l)]) };
+}
+
 function cardOf(a: Record<string, any>): Visual | null {
   const strs = (x: unknown) => (Array.isArray(x) ? x.map(v => String(v)).filter(Boolean) : []);
   const nums = (x: unknown) => (Array.isArray(x) ? x.map(Number).filter(Number.isFinite) : []);
@@ -207,6 +248,22 @@ function cardOf(a: Record<string, any>): Visual | null {
 
 /** Tools whose answer is a sentence for the user, in their language (what was done, or why not). */
 /** An app on the phone opened: said in the user's language (the tools' answers are the answer). */
+const DROPPED: Record<Lang, string> = {
+  it: "Ha lasciato l'app: ho lasciato perdere la domanda. Me la rifaccia pure.",
+  en: "You left the app, so I let the question go. Ask me again.",
+  es: "Ha salido de la app: he dejado la pregunta. Vuelva a pedírmelo.",
+  fr: "Vous avez quitté l'app : j'ai laissé tomber la question. Redemandez-moi.",
+  de: "Sie haben die App verlassen: ich habe die Frage fallen lassen. Fragen Sie noch einmal.",
+  pt: "Saiu da app: deixei a pergunta. Volte a pedir-me.",
+};
+const PHONE_APP_ASK: Record<Lang, string> = {
+  it: "Apro {a} sul telefono?",
+  en: "Shall I open {a} on the phone?",
+  es: "¿Abro {a} en el teléfono?",
+  fr: "J'ouvre {a} sur le téléphone ?",
+  de: "Soll ich {a} auf dem Telefon öffnen?",
+  pt: "Abro {a} no telefone?",
+};
 const PHONE_APP: Record<Lang, string> = {
   it: "Ho aperto {a} sul telefono, signore.",
   en: "I've opened {a} on the phone, sir.",
@@ -450,15 +507,44 @@ class Juno {
    * Said again every two seconds; the glasses take it away by themselves if the app goes quiet.
    */
   private busyTimer: ReturnType<typeof setInterval> | null = null;
-  private busy(on: boolean): void {
+  /**
+   * Who is busy right now, by name: a question being answered, and the app bringing in what it
+   * needs are two of them, and the sign stays up while either does. With one flag between them the
+   * download finishing took the sign away mid-question, and nothing said Juno was still working.
+   */
+  private busyFor = new Set<string>();
+  /** The same sign while the app is bringing in what it needs (the models, the first time). */
+  working(on: boolean): void { this.hold("setup", on); }
+  private busy(on: boolean): void { this.hold("asking", on); }
+  private hold(who: string, on: boolean): void {
+    if (on) this.busyFor.add(who); else this.busyFor.delete(who);
+    const any = this.busyFor.size > 0;
     const send = () => {
-      const msg = Uint8Array.from([L2.WAIT, on ? 6 : 0, 0, 1]);
+      const msg = Uint8Array.from([L2.WAIT, any ? 6 : 0, 0, 1]);
       for (const g of [...this.glasses].filter(x => x.connected)) g.send(msg);
     };
     if (this.busyTimer) { clearInterval(this.busyTimer); this.busyTimer = null; }
     send();
-    if (on) this.busyTimer = setInterval(send, 2000);
+    if (any) this.busyTimer = setInterval(send, 2000);
   }
+
+  /**
+   * The app left the screen with a question in flight on the phone's own model: it is dropped and
+   * said, not left on THINKING for ever. Coming back to a Juno stuck there, with nothing else
+   * possible until it was force-closed, is worse than asking again — and the memory goes with it.
+   * A question Claude is answering is left alone: it runs in the cloud, costs the phone nothing,
+   * and comes back by itself.
+   */
+  leftScreen(): void {
+    if (this.state !== "thinking" || this.onCloud) return;
+    this.from?.log?.("Juno: the app left the screen: the question is dropped");
+    this.asking++;
+    void platform().deviceStopChat?.().catch(() => {});
+    this.stopTimers();
+    this.busy(false);
+    this.fail(DROPPED[this.lang()], "info", 6000);
+  }
+  private onCloud = false;
 
   /** The next page of the answer: false when there is none. */
   nextPage(): boolean {
@@ -556,7 +642,10 @@ class Juno {
     // for a while after one too slow (Whisper on the CPU, the phone locked): the phone kept free
     // for the sentence itself, which then starts at once.
     if (this.state !== "listening" || this.partialBusy || now - this.partialAt < Math.max(900, this.partialMs * 1.5)) return;
-    if (this.partialMs > 2500 && now - this.partialSlowAt < 120_000) return;
+    // One slow pass puts the live words aside for half a minute, not two: before the chip was ready
+    // every pass took twenty seconds, so they were off for good and nothing was written while
+    // speaking. Half a minute is enough to keep the phone free, and it comes back by itself.
+    if (this.partialMs > 2500 && now - this.partialSlowAt < 30_000) return;
     const samples = this.parts.reduce((n, p) => n + p.length, 0);
     if (samples < 16000 * 0.8 || missing("speech")) return;
     this.partialBusy = true;
@@ -816,8 +905,12 @@ class Juno {
         run: async (a: Record<string, any>) => {
           const name = String(a.name ?? "").trim();
           if (!name) return "No app named.";
-          const ok = await platform().openPhoneApp!(name).catch(() => false);
-          return ok ? PHONE_APP[l].replace("{a}", name) : `${name} did not open: it may not be installed on the phone.`;
+          // Off the glasses and onto the phone: the user's own yes opens it, never the model's word.
+          askFirst("phoneApp", async () => {
+            const ok = await platform().openPhoneApp!(name).catch(() => false);
+            return { answer: ok ? PHONE_APP[l].replace("{a}", name) : `${name} did not open: it may not be installed on the phone.` };
+          });
+          return `NOT DONE YET. Nothing on the phone is opened without the user's yes. Ask them, word for word, and say nothing else: "${PHONE_APP_ASK[l].replace("{a}", name)}"`;
         },
       } as Tool] : []),
       { name: "show_card",
@@ -856,14 +949,27 @@ class Juno {
   /** A question, said or typed: the answer on the glasses, and to the phone. */
   async think(question: string, spoken = false): Promise<void> {
     // Its name as the recognizer writes it ("Giuno", "Giugno", "Iuno"): Juno.
-    question = question.replace(NAME, "Juno");
+    question = question.replace(GREET_NAME, "$1$2Juno").replace(NAME, "Juno");
     this.from?.log?.(`Juno: asked «${question.slice(0, 100)}»`);
     // "Ciao Juno, apri Borsa": the request, without the greeting before it (alone, it is a greeting).
     const bare = question.replace(/^(?:(?:ciao|ehi|eh|hey|ei|ok|okay|senti|scusa|salve|buongiorno|buonasera|hola|hello|hi|salut|bonjour|hallo|olá|ola)[\s,]+)*juno\b[\s,.:;!]*/i, "").trim();
     if (bare && bare !== question.trim() && !greeting(question, this.lang())) question = bare;
+    // Something else was asked while the last answer was still being written: it is dropped, so it
+    // stops holding the phone (a question waited two and a half minutes behind the one before it).
+    if (this.state === "thinking") {
+      this.from?.log?.("Juno: a new question: the one before it is dropped");
+      void platform().deviceStopChat?.().catch(() => {});
+    }
     const mine = ++this.asking;
     const l = this.lang();
     this.stopTimers();
+    // The phone compiling Whisper for its chip (minutes, once): nothing else can run beside it —
+    // the model is out of its memory for the whole of it — so the wait is said and the question is
+    // not taken. Letting it through would load the model back and have iOS close the app.
+    if (whisperDoing() === "ane") {
+      const wait = missing("speech");
+      if (wait) { this.from?.log?.("Juno: the chip is being got ready: not asked"); this.fail(wait, "info", 12_000); return; }
+    }
     this.draft = [];
     this.state = "thinking";
     this.doing = "";
@@ -948,11 +1054,14 @@ class Juno {
           shownAt = Date.now();
           this.writing(cleanAnswer(text));
         };
-        // Off screen the phone has no Metal and its own model takes minutes a round: Claude
-        // answers there instead, in seconds, when the user has given a key (Settings → Intelligence).
-        const viaClaude = !screen && expertOffScreen();
+        // Claude, when there is a key and a line out: off screen, where the phone has no Metal and
+        // its own model takes minutes a round, and — if the user asked for it — whenever the phone
+        // is connected at all. The phone's own model is what answers with no line, and whenever
+        // Claude cannot. Off screen a small Claude: quick, and little spent on a pocket's question.
+        const viaClaude = online() && (expertAlways() || (!screen && expertOffScreen()));
+        this.onCloud = viaClaude;
         let raw = viaClaude
-          ? await askExpert(system, turns, tools, progress).catch(async e => {
+          ? await askExpert(system, turns, tools, progress, !screen).catch(async e => {
               this.from?.log?.(`Juno: Claude could not (${(e as Error).message}): the phone's model`);
               return chat(system, turns, tools, progress, show, effort);
             })
@@ -1004,13 +1113,17 @@ class Juno {
           this.doing = asked.tool.name;
           const result = await asked.tool.run(asked.args).catch(e => `Error: ${(e as Error).message}`);
           const facts: Turn = { role: "user", content: `${userTurn(question, l)}\n\n${String(result).slice(0, 3000)}` };
-          answer = cleanAnswer(await chat(system, [...this.history.slice(-6), facts]));
-          visual = this.cardVisual ?? undefined;
+          const after = cleanAnswer(await chat(system, [...this.history.slice(-6), facts]));
+          // Drawn here too, as when no tool ran: a recipe and a forecast came back as a wall of
+          // words with nothing on the lenses, because this way out never looked.
+          const got = fromText(after);
+          visual = this.cardVisual ?? weatherVisual(l) ?? (got.visual && tidy(got.visual)) ?? undefined;
+          answer = cleanAnswer(got.text) || (visual ? " " : after);
           this.cardVisual = null;
         } else {
           // Numbered lines, a Markdown table: drawn, not said in a row.
           const got = fromText(raw);
-          visual = this.cardVisual ?? (got.visual && tidy(got.visual));
+          visual = this.cardVisual ?? weatherVisual(l) ?? (got.visual && tidy(got.visual));
           this.cardVisual = null;
           answer = cleanAnswer(got.text) || (visual ? " " : "");
         }
@@ -1066,6 +1179,7 @@ class Juno {
       for (const k of assistantLink.heard) k({ question, answer: tr(msg), error: true });
     } finally {
       clearTimeout(tooLong);
+      this.onCloud = false;
       if (mine === this.asking) this.busy(false);
     }
   }

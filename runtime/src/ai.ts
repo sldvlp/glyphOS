@@ -274,17 +274,30 @@ async function openai(c: AiConfig["chat"], system: string, turns: Turn[], tools:
 }
 
 /** Claude with the user's expert key (config ai.expert), whatever answers otherwise; null: no key. */
-export function expert(): AiConfig["chat"] | null {
+export function expert(light = false): AiConfig["chat"] | null {
   const e = ai().expert;
-  return e?.key ? { provider: "anthropic", key: e.key, model: e.model || "claude-sonnet-5-5" } : null;
+  if (!e?.key) return null;
+  // Off screen, a small model: quick, and it costs little for the pocket's questions.
+  const model = light ? (e.light || "claude-haiku-5-5") : (e.model || "claude-sonnet-5-5");
+  return { provider: "anthropic", key: e.key, model };
 }
 /** Claude answers everything while the app is off screen, where the phone's own model crawls. */
 export function expertOffScreen(): boolean {
   const e = ai().expert;
   return !!e?.key && e.offScreen !== false;
 }
-export async function askExpert(system: string, turns: Turn[], tools: Tool[] = [], progress?: (s: string) => void): Promise<string> {
-  const c = expert();
+/** Claude answers whenever the phone has a line out; the phone's own model only when it has none. */
+export function expertAlways(): boolean {
+  const e = ai().expert;
+  return !!e?.key && e.always === true;
+}
+/** A line out, as the phone sees it: no line, and nothing in the cloud is tried. */
+export function online(): boolean {
+  const n = (globalThis as { navigator?: { onLine?: boolean } }).navigator;
+  return n?.onLine !== false;
+}
+export async function askExpert(system: string, turns: Turn[], tools: Tool[] = [], progress?: (s: string) => void, light = false): Promise<string> {
+  const c = expert(light);
   if (!c) throw new Error("No Claude key in the settings");
   return claude(c, system, turns, tools, progress);
 }

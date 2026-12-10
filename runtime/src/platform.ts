@@ -31,6 +31,8 @@ export interface Platform {
   deviceChat?(messages: { role: "system" | "user" | "assistant"; content: string }[], piece?: (text: string) => void, effort?: "quick" | "deep"): Promise<string>;
   /** The app on screen: off it the phone has no Metal, so answers go the short way round. */
   deviceOnScreen?(): Promise<boolean>;
+  /** Drop what the phone's model is writing: the user asked something else. */
+  deviceStopChat?(): Promise<void>;
   /** Another app on the phone, by name ("WhatsApp"): opened if it is there. */
   openPhoneApp?(name: string): Promise<boolean>;
   /** The way to a place in the phone's Maps: "car", "foot", "bike" or "transit". */

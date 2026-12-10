@@ -1,6 +1,6 @@
 {
   "name": "glyphos-runtime",
-  "version": "0.8.9",
+  "version": "0.9.5",
   "private": true,
   "description": "glyphOS host runtime: runs the apps (one tab each) and draws them on the glasses.",
   "type": "module",

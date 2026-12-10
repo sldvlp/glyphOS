@@ -1228,9 +1228,7 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		int64_t end = left ? now + (int64_t)left * 1000 : 0;
 		if (len >= 4 && m[3] == 1) {
 			/* Juno is doing something: its sign alone, alive, while the phone keeps saying so. */
-			if ((end == 0) != (s->busy_until == 0)) {
-				s->badge_drawn = -2;
-			}
+			/* Kept for the host's sake; nothing on the lenses hangs on it (the panel says it). */
 			s->busy_until = end;
 			return true;
 		}
@@ -1755,10 +1753,11 @@ static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 	/* The timer's countdown, or (with no timer) Juno getting ready on the phone: the same place,
 	 * the top right, each with its own sign. */
 	bool waiting = !s->badge_end && !s->badge_left && s->wait_end > now;
-	bool busy = !s->badge_end && !s->badge_left && !waiting && s->busy_until > now;
-	if (!s->badge_end && !s->badge_left && !waiting && !busy) {
+	/* Juno working is said by its own panel, which is up the whole time it is: the top row is left
+	 * alone. Drawn here it was a sign too small to read that took the battery's place beside it. */
+	const bool busy = false;
+	if (!s->badge_end && !s->badge_left && !waiting) {
 		s->wait_end = 0;
-		s->busy_until = 0;
 		if (s->badge_drawn != -1 && s->badge_drawn != 0) {
 			s->badge_drawn = -1;
 			return false; /* the next frame clears it */
@@ -1781,11 +1780,10 @@ static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 	t[n] = 0;
 	/* Top right (by the battery), the sign and the time, over a black box; done: it blinks. */
 	/* Doing something, with no time beside it: a little further in, clear of the right edge. */
-	const int cw = 12, iw = 18, x0 = W - 26 - n * cw - (busy ? 10 : 0), y0 = 6;
+	const int cw = 12, iw = 18, x0 = W - 26 - n * cw, y0 = 6;
 	/* Down past the top row's own text (the battery, the clock): none of it left showing under this. */
 	for (int y = y0 - 5; y < y0 + 28; y++) {
-		/* Doing something: wide enough to take the battery with it, so no half of it is left showing. */
-		for (int x = x0 - iw - (busy ? 30 : 8); x < x0 + n * cw + (busy ? 18 : 8); x++) {
+		for (int x = x0 - iw - 8; x < x0 + n * cw + 8; x++) {
 			badge_px(fb, x, y, 0);
 		}
 	}
@@ -2005,7 +2003,7 @@ bool gsys_overlay_moving(const struct gsys *s)
 {
 	/* Juno's sign while it is getting ready on the phone moves too (its bars breathe). */
 	return s->v.on && (s->juno == 1 || s->juno == 2 || s->juno == 4 || s->juno >= 7 || s->juno_morphing ||
-			   s->wait_end || s->busy_until);
+			   s->wait_end);
 }
 
 static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)

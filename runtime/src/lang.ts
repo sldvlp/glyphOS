@@ -131,6 +131,10 @@ Translating|Traduco|Traduciendo|Traduction|Ubersetze|A traduzir
 Loading the article|Carico l'articolo|Cargando el articulo|Chargement de l'article|Lade den Artikel|A carregar o artigo
 close|chiudi|cerrar|fermer|schliessen|fechar
 Steps|Passaggi|Pasos|Etapes|Schritte|Passos
+Today|Oggi|Hoy|Aujourd'hui|Heute|Hoje
+Tomorrow|Domani|Manana|Demain|Morgen|Amanha
+Sky|Cielo|Cielo|Ciel|Himmel|Ceu
+Day|Giorno|Dia|Jour|Tag|Dia
 Ingredients|Ingredienti|Ingredientes|Ingredients|Zutaten|Ingredientes
 back|indietro|atras|retour|zuruck|voltar
 home|home|inicio|accueil|Start|inicio

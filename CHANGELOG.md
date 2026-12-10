@@ -1,5 +1,96 @@
 # Changelog
 
+## 0.9.5 (2026-12-10)
+
+- The top row is left alone while Juno works. Its own panel is up the whole time it is working and
+  already shows the sign, large and clear; drawn in the top row as well it was a sign too small to
+  read, in the battery's place, with the battery left in pieces beside it. Whisper's countdown
+  still draws there as before (measured: the corner is pixel for pixel untouched now, and the
+  countdown still appears).
+- Leaving the app with a question in flight on the phone's own model drops it, with a line saying
+  so, instead of leaving Juno on THINKING for ever with nothing else possible until the app was
+  force-closed — and the memory it held goes back. A question Claude is answering is left to run.
+- Claude whenever the phone has a connection, if the switch is on (Settings → Intelligence): the
+  phone's own model then only answers with no line out, or when Claude cannot. Off screen it asks a
+  small Claude (Haiku), which is quick and costs little for a pocket's question.
+- The splash: the bar alone, no words and no way past it — there is nothing to use until it is
+  done. And no bar at all for a wait too short to notice.
+
+## 0.9.4 (2026-12-10)
+
+- **It draws again.** A tool having done the work meant the drawing was never even looked for: a
+  carbonara and tomorrow in Rome came back as a line of words with empty lenses, because that way
+  out only ran when no tool had. It runs in both now.
+- The forecast is drawn from the figures the weather tool already fetched, not from the model's
+  words: one day as sky, min, max, rain and now; several as a table of days. In the user's
+  language, day names included.
+- Its name, heard any which way. Right after a greeting, "ciao giorno", "ciao Giù", "ehi uno",
+  "Ciao Giugno" are all Juno — and only right after a greeting, so "che giorno è oggi",
+  "buongiorno" and "giugno è il mese più caldo" are left exactly as they are.
+- The words appear while you speak again: one slow pass used to put them aside for two minutes, and
+  before the chip was ready every pass was twenty seconds, so they never came back at all. Half a
+  minute now, and it heals itself.
+- The splash stays until the app can really be used: it goes on past the downloads, waits out the
+  one-off compiling for the chip, and then waits for Whisper to be loaded — downloaded is not ready,
+  and until it is, holding the bar does nothing.
+
+## 0.9.3 (2026-12-10)
+
+- **Nothing on the phone is opened without a yes.** Asked the weather in Como, it opened the phone's
+  Maps, the way to a theatre, by public transport. Both of the things that reach off the glasses —
+  the phone's Maps and the phone's apps — are now armed and left there: Juno asks, word for word,
+  and only the user's own yes carries it out. Juno is also told plainly to do what was asked and
+  nothing beside it: not understanding is said, not answered with something else.
+- Navigation navigates. It said "here are the directions, sir, to Milano by car" and nothing
+  happened: the place was found anywhere nearby rather than by the name asked for ("Azama" became
+  "Milano"), and the Navigator was never put on the lenses. Now the name has to answer to the one
+  asked for, two places of that name are read back to pick from, none means asking where it is —
+  and when the route starts the Navigator comes up with it.
+- The busy sign stayed up through a question again: a download ending took it away mid-question,
+  because the question and the setting up shared one flag between them. They are counted now.
+- Hearing the last audio again plays it once: each tap used to start another copy over the ones
+  already going.
+- Setting up happens before the app, not behind it: the splash stays, says what it is downloading
+  with a bar, waits out the one-off compiling for the phone's chip, and only then lets the user in.
+  No Wi-Fi, or anything failing, and there is a way through to the app with the rest arriving behind
+  it — never shut out.
+
+## 0.9.2 (2026-12-10)
+
+- Xcode: the memory check read the loaded model's name from outside the actor that owns it. It is
+  now the actor's own, asked for where the answer is already waiting on it.
+
+## 0.9.1 (2026-12-10)
+
+Everything that could be made quicker on the phone, and guarded so nothing breaks.
+
+- The talk's memory in 8 bits with flash attention on the GPU: half of what it was, and attention
+  in one pass. If the chip will not have it, or it ever fails once, 16 bits again for good — no
+  answer dies twice for this.
+- Room for 6144 tokens instead of 8192: at 8192 the larger model's talk alone was over a gigabyte
+  of memory held for the whole answer, which is what iOS was closing the app for. The question is
+  still cut to keep Juno's instructions and the newest words.
+- Three threads, not five: the four small cores are worse than no help here (the work waits on
+  memory, not on arithmetic), and the question is read in five goes instead of nine.
+- The larger model is only asked for when the memory is there for it; otherwise the smaller one
+  answers, where before the app was closed mid-answer.
+- Whisper is made ready for the phone's chip at once, as its own phase, instead of a minute later
+  and only if nothing else was happening — which on a fresh install meant never, so it stayed on
+  the GPU fighting the model for it. While it compiles, Juno says how long is left and does not
+  take a question: nothing can run beside it, and letting one through closed the app.
+
+## 0.9.0 (2026-12-10)
+
+- Asking something else while Juno is still writing now drops the old answer instead of leaving it
+  to hold the phone. The log showed one answer taking 160 s while the next question waited behind
+  it, and the app being closed by iOS in the middle of one. The phone's model is stopped where it
+  stands, both while it reads the question and while it writes.
+- Less for it to read: the tools it is given shrank from 8.4 to 7.5 KB (the first question of all
+  reads every character of them, and on the processor that is seconds a kilobyte).
+- Juno's sign on the lenses while the app brings in what it needs the first time: on a fresh
+  install that is minutes of downloading, and nothing said so (the countdown only started once
+  Whisper was downloaded and loading).
+
 ## 0.8.9 (2026-12-10)
 
 - The answer no longer appears, vanishes and appears again (four times for one question, per the

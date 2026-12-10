@@ -28,6 +28,13 @@ export const drafted: { link: SkillDone["link"] | null } = { link: null };
  */
 export const confirm: { ask: string; run: () => Promise<SkillDone>; at: number } | { ask: null; run: null; at: number } = { ask: null, run: null, at: 0 };
 export function awaiting(): boolean { return !!confirm.run && Date.now() - confirm.at < 120_000; }
+/** Nothing that leaves the glasses is done on the model's word alone: armed here, and only the
+ *  user's own yes runs it (jarvis.ts takes the yes or the no before the model sees the words).
+ *  It opened the phone's Maps for a theatre, by public transport, to a question about the weather. */
+export function askFirst(what: string, run: () => Promise<SkillDone>): void {
+  Object.assign(confirm, { ask: what, at: Date.now(), run });
+}
+
 export async function confirmed(yes: boolean, l: Lang): Promise<SkillDone> {
   const run = confirm.run;
   Object.assign(confirm, { ask: null, run: null, at: 0 });
@@ -453,10 +460,9 @@ export function skillTools(l: Lang): Tool[] {
     { name: "news_about", description: "The latest headlines about a topic.", parameters: { type: "object", properties: { topic: { type: "string" } }, required: ["topic"] },
       run: a => run(() => newsOn(String(a.topic), l))() },
     { name: "dashboard_widget",
-      description: "Change the glasses' Dashboard (its boxes; the layout is in your context). add: a widget in a free box; " +
-        "remove: take it off; replace: `widget` in the place of `instead_of` (same box, same size: use it whenever the user " +
-        "wants one off and another on, \"togli X e metti Y\", in ONE call). For a stock chart, " +
-        "widget \"chart\" and `company`. Check the layout first: say so if what is asked is already there or not there.",
+      description: "Change the glasses' Dashboard (the layout is in your context). add: in a free box; remove; " +
+        "replace: `widget` in the place of `instead_of` (one call for \"togli X e metti Y\"). A stock chart: " +
+        "widget \"chart\" with `company`.",
       parameters: { type: "object", properties: {
         action: { type: "string", enum: ["add", "remove", "replace"] },
         widget: { type: "string", enum: kinds },

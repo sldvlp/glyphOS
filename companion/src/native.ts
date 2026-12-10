@@ -4,16 +4,20 @@ import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
 export interface GlyphNativePlugin {
   available(o?: { model?: string }): Promise<{ chat: boolean; speech: boolean; notifications: boolean; apple?: boolean; local?: boolean; localModel?: string; localSize?: string }>;
-  chat(o: { messages?: { role: string; content: string }[]; system: string; prompt: string; model?: string; local?: boolean; maxTokens?: number }): Promise<{ text: string }>;
+  chat(o: { messages?: { role: string; content: string }[]; system: string; prompt: string; model?: string; fallback?: string; local?: boolean; maxTokens?: number }): Promise<{ text: string; stopped?: boolean }>;
   /** Whisper on the phone (glyphOS's own recognizer, the only one). */
   transcribe(o: { wav: string; language: string }): Promise<{ text: string; language?: string; error?: string; by?: string }>;
   /** Whisper on the phone (WhisperKit): glyphOS's own recognizer, every language. */
-  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; expected?: number; model: string; size: string; ane?: boolean; aneUsed?: boolean; memFree?: number }>;
+  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; expected?: number; model: string; size: string; ane?: boolean; aneUsed?: boolean; stage?: string; memFree?: number }>;
+  /** On Wi-Fi now: the gigabytes of setting up do not go over the phone's own data. */
+  onWifi(): Promise<{ value: boolean }>;
   /** A file to the share sheet (AirDrop, Files, Messages). data: base64. */
   shareFile(o: { data: string; name: string }): Promise<void>;
   copyText(o: { text: string }): Promise<{ length: number }>;
   /** The app on screen right now: off it the phone has no Metal, so the smaller model answers. */
   onScreen(): Promise<{ onScreen: boolean }>;
+  /** Drop what the model is writing: something else was asked. */
+  stopChat(): Promise<void>;
   /** Another app on the phone, by name ("WhatsApp"): opened if it is there. */
   openPhoneApp(o: { name: string }): Promise<{ opened: boolean }>;
   /** The way to a place in the phone's Maps (which knows trains and buses). */

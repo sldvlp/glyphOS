@@ -103,7 +103,12 @@ export interface AiConfig {
    */
   /** Claude, for what the phone's model cannot do. `offScreen`: and for everything while the app is
    *  not on screen, where the phone has no Metal and its own model takes minutes (default: yes). */
-  expert?: { key: string; model?: string; offScreen?: boolean };
+  /**
+   * Claude: `offScreen` for everything while the app is off screen, `always` whenever the phone
+   * has a connection (the phone's own model then only answers with no line out). `light`: the
+   * model used off screen, where a small one is quick and costs little.
+   */
+  expert?: { key: string; model?: string; offScreen?: boolean; always?: boolean; light?: string };
 }
 
 export const DEFAULT_CONFIG: Required<Config> = {

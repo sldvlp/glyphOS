@@ -23,6 +23,10 @@
       </svg>
     </div>
     <div class="ver" id="splash-ver"></div>
+    <!-- The setting up, before the app is let through: what it is doing, and how far. -->
+    <div class="setup" id="setup" hidden>
+      <div class="setup-bar"><i id="setup-fill"></i></div>
+    </div>
   </div>
 </div>
 
@@ -368,6 +372,7 @@
         </select></label>
         <label>Claude, for the hardest requests (optional)<input id="expert-key" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
         <label class="switch"><input id="expert-off" type="checkbox"><span></span>And for everything while the app is off screen (the phone's own model takes minutes there)</label>
+        <label class="switch"><input id="expert-always" type="checkbox"><span></span>And for everything whenever the phone has a connection (the phone's own model answers when it has none)</label>
         <p class="dim">With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.</p>
         <div class="row"><button id="ai-save" class="primary">Save</button><span id="ai-saved" class="dim"></span></div>
         <p class="dim">Keys stay on this phone.</p>

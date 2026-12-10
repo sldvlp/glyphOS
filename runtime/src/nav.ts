@@ -379,6 +379,13 @@ const FAR_KM = 120;
 const PLACE_KINDS = /^(city|town|village|hamlet|municipality|state|region|county|country|district|locality|suburb)$/i;
 
 /** The words of a name, without accents or little words: for telling "Roma" from "Azumada". */
+/** The two names answer to one another: a word of one is a word of the other ("Azama Sushi" is
+ *  the "Azama" asked for; "Milano" is not). */
+export function sameName(a: string, b: string): boolean {
+  const x = words(a), y = words(b);
+  return x.length > 0 && y.length > 0 && x.some(w => y.some(v => v === w || (v.length > 4 && w.length > 4 && (v.startsWith(w) || w.startsWith(v)))));
+}
+
 function words(t: string): string[] {
   return t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .split(/[^a-z0-9]+/).filter(w => w.length > 2 && !/^(the|via|viale|corso|piazza|street|road|rue|calle|strasse|de|la|le|il|lo|di|da|del|della|al|alla|a|in|su|per|and|or)$/.test(w));
