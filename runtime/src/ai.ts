@@ -23,12 +23,65 @@ const BASE: Partial<Record<AiConfig["chat"]["provider"], string>> = {
 
 const ai = () => config().ai;
 
+/**
+ * The phone's own answering model (Gemma 3, …): downloaded or not, as the app last saw it
+ * (setDeviceModel). Not downloaded, Juno says so at once, everywhere, instead of failing.
+ */
+let deviceModel: { ready: boolean; name?: string } | null = null;
+export function setDeviceModel(m: { ready: boolean; name?: string }): void { deviceModel = m; }
+
+/**
+ * Whisper on the phone (glyphOS's own recognizer, the only one): not downloaded, downloaded and
+ * being loaded (a minute or two the very first time), or ready; null until known.
+ */
+let whisperOnPhone: "none" | "preparing" | "ready" | null = null;
+let preparingSince = 0;
+export function setWhisper(state: "none" | "preparing" | "ready", seconds = 0): void {
+  whisperOnPhone = state;
+  preparingSince = state === "preparing" ? Date.now() - seconds * 1000 : 0;
+}
+export const hasWhisper = (): boolean => whisperOnPhone === "ready" || whisperOnPhone === "preparing";
+
 /** What the settings lack, said for a person; null when it can run. */
 export function missing(kind: "chat" | "speech"): string | null {
   const c = kind === "chat" ? ai().chat : ai().speech;
   if (c.provider === "device") {
     const has = kind === "chat" ? platform().deviceChat : platform().deviceTranscribe;
-    return has ? null : "This device has no model of its own: pick another in the settings";
+    if (!has) return "This device has no model of its own: pick another in the settings";
+    if (kind === "speech" && whisperOnPhone === "preparing") {
+      const said: Record<string, string> = {
+        it: "Whisper si sta preparando sul telefono (da {s}; solo la prima volta): le dico io quando è pronto",
+        es: "Whisper se está preparando en el teléfono (desde hace {s}; solo la primera vez): le aviso cuando esté listo",
+        fr: "Whisper se prépare sur le téléphone (depuis {s} ; la première fois seulement) : je vous dis quand il est prêt",
+        de: "Whisper wird auf dem Telefon vorbereitet (seit {s}; nur beim ersten Mal): ich sage Bescheid, wenn es bereit ist",
+        pt: "O Whisper está a preparar-se no telefone (há {s}; só da primeira vez): eu aviso quando estiver pronto",
+      };
+      const secs = Math.max(0, Math.round((Date.now() - preparingSince) / 1000));
+      const s = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
+      return (said[ai().me || "it"] ?? "Whisper is getting ready on the phone (for {s}; the first time only): I'll tell you when it's ready").replace("{s}", s);
+    }
+    if (kind === "speech" && whisperOnPhone === "none") {
+      const said: Record<string, string> = {
+        it: "Whisper non è ancora scaricato sul telefono: lo scarichi in Impostazioni → Intelligenza → Chi ascolta",
+        es: "Whisper aún no está descargado en el teléfono: descárguelo en Ajustes → Inteligencia → Quién escucha",
+        fr: "Whisper n'est pas encore téléchargé sur le téléphone : téléchargez-le dans Réglages → Intelligence → Qui écoute",
+        de: "Whisper ist noch nicht auf dem Telefon: in Einstellungen → Intelligenz → Wer zuhört laden",
+        pt: "O Whisper ainda não foi descarregado no telefone: descarregue-o em Ajustes → Inteligência → Quem ouve",
+      };
+      return said[ai().me || "it"] ?? "Whisper is not downloaded yet on the phone: download it in Settings → Intelligence → Who listens";
+    }
+    if (kind === "chat" && deviceModel && !deviceModel.ready) {
+      const n = deviceModel.name ? ` (${deviceModel.name})` : "";
+      const said: Record<string, string> = {
+        it: `Il modello per rispondere${n} non è ancora scaricato sul telefono: lo scarichi in Impostazioni → Intelligenza`,
+        es: `El modelo para responder${n} aún no está descargado en el teléfono: descárguelo en Ajustes → Inteligencia`,
+        fr: `Le modèle de réponse${n} n'est pas encore téléchargé sur le téléphone : téléchargez-le dans Réglages → Intelligence`,
+        de: `Das Antwortmodell${n} ist noch nicht auf dem Telefon: in Einstellungen → Intelligenz herunterladen`,
+        pt: `O modelo de resposta${n} ainda não foi descarregado no telefone: descarregue-o em Ajustes → Inteligência`,
+      };
+      return said[ai().me || "it"] ?? `The answering model${n} is not downloaded yet on the phone: download it in Settings → Intelligence`;
+    }
+    return null;
   }
   if (c.provider === "local") return c.url ? null : "Set the address of your server in the settings";
   const real = c.key && !c.key.includes("...");
@@ -43,15 +96,16 @@ export interface Transcript { text: string; language?: string; error?: string }
 /** The language an app hears (Translate, Transcribe): the one set for it, or undefined for any. */
 export function hearing(app: "translate" | "transcribe"): string | undefined {
   const l = config().ai.hearFor?.[app];
+  // Unset or "auto": whichever language is spoken (every one glyphOS speaks, the user's first).
   return l && l !== "auto" ? l : undefined;
 }
 
-export async function transcribe(pcm: Int16Array, language?: string): Promise<Transcript> {
+export async function transcribe(pcm: Int16Array, language?: string, quick = false): Promise<Transcript> {
   const s = ai().speech;
   if (s.provider === "device") {
     const lang = language ?? s.language ?? "auto";
-    const r = await platform().deviceTranscribe!(wav(pcm), lang);
-    return { text: r.text.trim(), language: r.language || (lang === "auto" ? undefined : lang.slice(0, 2)), error: r.error };
+    const r = await platform().deviceTranscribe!(wav(pcm), lang, quick);
+    return { text: r.text.trim(), language: r.language || (lang === "auto" || lang.startsWith("any:") ? undefined : lang.slice(0, 2)), error: r.error };
   }
   const base = s.provider === "local" ? s.url!.replace(/\/$/, "") : "https://api.openai.com/v1";
   const model = s.model || (s.provider === "local" ? "Systran/faster-whisper-small" : "gpt-transcribe");
@@ -61,7 +115,7 @@ export async function transcribe(pcm: Int16Array, language?: string): Promise<Tr
   // Whisper models say which language they heard; the newer ones only the text.
   const verbose = /whisper/i.test(model);
   form.append("response_format", verbose ? "verbose_json" : "json");
-  if (language) form.append("language", language);
+  if (language && !language.startsWith("any:") && language !== "auto") form.append("language", language);
   const r = await reach(`${base}/audio/transcriptions`, {
     method: "POST",
     headers: s.key ? { Authorization: `Bearer ${s.key}` } : {},

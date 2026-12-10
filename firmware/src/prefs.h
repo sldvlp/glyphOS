@@ -14,5 +14,9 @@ struct prefs {
 
 void prefs_load(struct prefs *p);
 int prefs_save(const struct prefs *p);
+/* The glyphOS that ran last (MAJOR 4 bits, MINOR 6, PATCH 6; 0 none), read by prefs_load: a new
+ * one says it was installed. */
+uint16_t prefs_version(void);
+int prefs_set_version(uint16_t packed);
 
 #endif

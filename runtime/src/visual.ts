@@ -68,11 +68,17 @@ const fmt = (n: number) => (Math.abs(n) >= 1000 ? n.toFixed(0) : Math.abs(n) >= 
 
 // ── on the lenses ────────────────────────────────────────────────────────────
 
+/**
+ * How many rows a page holds, so that nothing reaches the hints at the bottom (y 176): one less
+ * when a title takes the top.
+ */
+const perPage = (v: Visual): number => (v.kind === "list" ? 3 : v.kind === "table" ? 4 : 5) - (v.title && v.kind !== "list" ? 1 : 0);
+
 /** How many pages it takes on the lenses (a long list, a long table). */
 export function visualPages(v: Visual, ui: UI): number {
-  if (v.kind === "list") return Math.max(1, Math.ceil(listLines(v, ui).length / 3));
-  if (v.kind === "table") return Math.max(1, Math.ceil(v.rows.length / 4));
-  if (v.kind === "bars") return Math.max(1, Math.ceil(v.items.length / 5));
+  if (v.kind === "list") return Math.max(1, Math.ceil(listLines(v, ui).length / perPage(v)));
+  if (v.kind === "table") return Math.max(1, Math.ceil(v.rows.length / perPage(v)));
+  if (v.kind === "bars") return Math.max(1, Math.ceil(v.items.length / perPage(v)));
   return 1;
 }
 
@@ -87,12 +93,12 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 62): v
   let y = top;
   if (v.title) { s.text(v.title.toUpperCase(), 40, y - 18, { font: "small", level: 8 }); }
   if (v.kind === "list") {
-    listLines(v, ui).slice(p * 3, p * 3 + 3).forEach((l, i) => {
+    listLines(v, ui).slice(p * perPage(v), (p + 1) * perPage(v)).forEach((l, i) => {
       if (l.n) s.text(l.n, 52, y + i * 27, { right: true, level: 8 });
       s.text(l.text, 64, y + i * 27, { level: 15 });
     });
   } else if (v.kind === "table") {
-    const rows = v.rows.slice(p * 4, p * 4 + 4);
+    const rows = v.rows.slice(p * perPage(v), (p + 1) * perPage(v));
     const cols = v.columns.length;
     // Each column as wide as its widest cell (small font), the rest shared.
     const w = v.columns.map((c, k) => Math.max(ui.measure(c.toUpperCase(), "small"), ...rows.map(r => ui.measure(r[k] ?? "", "small"))));
@@ -104,7 +110,7 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 62): v
     s.box(40, y + 15, 560, 1, { fill: 3 });
     rows.forEach((r, i) => r.forEach((c, k) => { if (k < cols) s.text(c, xs[k], y + 21 + i * 20, { font: "small", level: k ? 12 : 15 }); }));
   } else if (v.kind === "bars") {
-    const items = v.items.slice(p * 5, p * 5 + 5);
+    const items = v.items.slice(p * perPage(v), (p + 1) * perPage(v));
     const max = Math.max(...v.items.map(x => Math.abs(x.value)), 1e-9);
     const lw = Math.min(170, Math.max(...items.map(x => ui.measure(x.label, "small"))) + 12);
     items.forEach((it, i) => {

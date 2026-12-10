@@ -138,6 +138,42 @@ void radio_link_send(const uint8_t *data, uint16_t len)
 	k_work_reschedule(&resend_work, K_MSEC(15));
 }
 
+int radio_link_try(const uint8_t *data, uint16_t len)
+{
+	if (!tx_subscribed) {
+		return -ENOTCONN;
+	}
+	k_mutex_lock(&pending_lock, K_FOREVER);
+	bool queued = p_len > 0;
+	k_mutex_unlock(&pending_lock);
+	if (queued) {
+		return -EAGAIN; /* a message that must arrive goes first */
+	}
+	int err = bt_gatt_notify(NULL, &link_svc.attrs[4], data, len);
+	return err == 0 ? 0 : (err == -ENOTCONN ? -ENOTCONN : -EAGAIN);
+}
+
+void radio_fast(bool on)
+{
+	if (!last_writer) {
+		return;
+	}
+	/* Apple's rules: 15 ms both, or max at least min + 15 ms; timeout 2-6 s. */
+	const struct bt_le_conn_param fast = BT_LE_CONN_PARAM_INIT(12, 12, 0, 400);
+	const struct bt_le_conn_param usual = BT_LE_CONN_PARAM_INIT(24, 36, 0, 400);
+	int err = bt_conn_le_param_update(last_writer, on ? &fast : &usual);
+	LOG_INF("connection interval %s (%d)", on ? "15 ms" : "30-45 ms", err);
+}
+
+uint16_t radio_interval(void)
+{
+	struct bt_conn_info info;
+	if (!last_writer || bt_conn_get_info(last_writer, &info)) {
+		return 0;
+	}
+	return info.le.interval;
+}
+
 bool radio_connected(void)
 {
 	return atomic_get(&connections) > 0;

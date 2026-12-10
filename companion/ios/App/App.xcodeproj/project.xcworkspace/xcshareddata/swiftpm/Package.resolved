@@ -2,12 +2,30 @@
   "originHash" : "918c5c2c88d6ce4935a0120410459697455b37d8c7e0878c1cba0b54d86aefc0",
   "pins" : [
     {
+      "identity" : "argmax-oss-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/argmaxinc/argmax-oss-swift.git",
+      "state" : {
+        "revision" : "1bbc57cb7fe6410248a685b1c5a3c6d56adc2ed4",
+        "version" : "1.1.1"
+      }
+    },
+    {
       "identity" : "capacitor",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ionic-team/capacitor.git",
       "state" : {
         "revision" : "79d2543eb893de218e1625a248625957a8dee7ea",
         "version" : "9.1.1"
+      }
+    },
+    {
+      "identity" : "swift-argument-parser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-argument-parser.git",
+      "state" : {
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
       }
     }
   ],

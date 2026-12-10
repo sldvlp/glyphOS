@@ -18,6 +18,9 @@ const pages = () => 1 + Math.ceil((data?.days.length ?? 0) / 4);
 let elsewhere: { place: string; latitude: number; longitude: number } | null = null;
 const where = () => elsewhere ?? config().weather;
 
+/** The hours' bars grow on the first draw after opening only. */
+let grow = false;
+
 function draw(ui: UI) {
   const place = where().place;
   const s = page_(ui).header("Weather", data ? `${page + 1} / ${pages()}` : "");
@@ -55,7 +58,9 @@ function draw(ui: UI) {
     s.text("NEXT 12 HOURS", 290, 74, { font: "small", level: 5 });
     data.hours.forEach((h, i) => {
       const x = 290 + i * 25, height = Math.round(8 + ((h.temp - lo) / (hi - lo)) * 40);
-      s.box(x, ui.move(150, 150 - height, 500, { delay: i * 35, curve: "outCubic" }), 12, height, { fill: h.rain >= 50 ? 6 : 12, radius: 2 });
+      // The bars grow once, when the app opens; after that they are just there (lighter, faster).
+      const y = grow ? ui.move(150, 150 - height, 400, { delay: i * 20, curve: "outCubic" }) : 150 - height;
+      s.box(x, y, 12, height, { fill: h.rain >= 50 ? 6 : 12, radius: 2 });
       if (i % 3 === 0) s.text(String(h.hour).padStart(2, "0"), x - 1, 153, { font: "small", level: 5 });
     });
   } else {
@@ -65,8 +70,9 @@ function draw(ui: UI) {
       dayColumn(s, ui, d, x, 145);
     });
   }
-  s.hints(["tap", page + 1 < pages() ? "next" : "now"], ["double", "now"]);
+  s.hints(["tap", page + 1 < pages() ? "next" : "now"], ["double", page ? "previous" : "now"]);
   ui.show(s);
+  if (data && page === 0) grow = false;
 }
 
 async function refresh(ui: UI) {
@@ -93,7 +99,10 @@ export default {
     const asked = intent?.place && typeof intent.latitude === "number" ? { place: String(intent.place), latitude: Number(intent.latitude), longitude: Number(intent.longitude) } : null;
     const moved = JSON.stringify(asked) !== JSON.stringify(elsewhere);
     elsewhere = asked;
-    if (!data || moved || Date.now() - data.at > 10 * 60_000) { data = null; await refresh(ui); }
+    // At once with what it has (the same city): the forecast is brought up to date behind it.
+    grow = true;
+    if (!data || moved) { data = null; draw(ui); await refresh(ui); }
+    else if (Date.now() - data.at > 10 * 60_000) void refresh(ui);
     if (intent?.view === "days") page = 1;
     else if (intent?.view === "hours") page = 0;
     if (typeof intent?.date === "string" && data) {
@@ -105,12 +114,12 @@ export default {
   },
   async input(gesture, ui) {
     if (gesture === "tap") {
+      // At once, no slide: the slide sent both pages and took 0.3 s more (a tap felt a second late).
       page = (page + 1) % pages();
-      turn = page ? 1 : -1;
       draw(ui);
     } else if (gesture === "double") {
-      if (page) turn = -1;
-      page = 0;
+      // Back a page (from the first: stays on now).
+      if (page) page--;
       draw(ui);
     }
   },

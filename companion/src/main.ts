@@ -6,7 +6,10 @@
 import { App as Cap } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { config, onConfig } from "../../runtime/src/config.ts";
-import { setStatusSource } from "../../runtime/src/status.ts";
+import { setStatusSource, type ArmTech } from "../../runtime/src/status.ts";
+import { setDeviceModel, setWhisper } from "../../runtime/src/ai.ts";
+/** "google/gemma-3-1b-it-GGUF/…q4_k_m.gguf" -> "gemma-3-1b-it". */
+const shortModel = (m: string) => (m.split("/")[1] ?? m).replace(/-GGUF$/i, "");
 import { visualHtml } from "../../runtime/src/visual.ts";
 import { onMemory, recall } from "../../runtime/src/memory.ts";
 import { platform } from "../../runtime/src/platform.ts";
@@ -18,13 +21,16 @@ import { NavMap } from "./navmap.ts";
 import { timer } from "../../runtime/src/timer.ts";
 import { findNotes, parseNotes, writeNotes } from "../../runtime/src/notes.ts";
 import { assistantLink, setIntent } from "../../runtime/src/intent.ts";
+import { juno } from "../../runtime/src/juno.ts";
+import { wav } from "../../runtime/src/audio.ts";
+import { lastAudio } from "../../runtime/src/status.ts";
 import { headlines, KNOWN_FEEDS, newsFeeds, sourceOf, type Feed } from "../../runtime/src/news.ts";
 import { money, pct, quote, shortName } from "../../runtime/src/stocks.ts";
 import { weatherWords } from "../../runtime/src/dashboard.ts";
 import type { CustomWidget, DashPlace } from "../../runtime/src/config.ts";
 import { Pair, type Arm } from "./ble.ts";
 import { cities, geocode, keepRunning, placeAt, loadSettings, mobileApps, probeNative, readText, saveSettings, useMobilePlatform, writeText } from "./mobile.ts";
-import { GlyphNative } from "./native.ts";
+import { GlyphNative, toBase64 } from "./native.ts";
 import { Lens } from "./lens.ts";
 import { setLanguage, t } from "./i18n.ts";
 import { Preferences } from "@capacitor/preferences";
@@ -120,13 +126,26 @@ setInterval(() => glasses.tick(), 60_000);
 
 // ── the glasses' state ────────────────────────────────────────────────────────
 
-interface Info { version: string; battery: number; panel: number; on: boolean; tab: number; up: number; safe: boolean; touch: number; touches: number }
+interface Info { version: string; battery: number; panel: number; on: boolean; tab: number; up: number; safe: boolean; touch: number; touches: number; tech?: ArmTech }
 const info: Partial<Record<"L" | "R", Info>> = {};
 
 function parseDiag(m: Uint8Array): Info {
   const v = new DataView(m.buffer, m.byteOffset, m.byteLength);
-  const version = new TextDecoder().decode(m.subarray(35));
+  // The version, then (0.44 on) a 0 and the technical numbers.
+  const end = m.indexOf(0, 35);
+  const version = new TextDecoder().decode(m.subarray(35, end < 0 ? m.length : end));
+  const x = end >= 0 && m.length >= end + 11 ? end + 1 : -1;
+  const s8 = (i: number) => (m[i] << 24) >> 24;
+  const tech: ArmTech = {
+    displayErr: s8(2), panelId: v.getUint16(3, true), imuErr: s8(6), headUp: !!m[8], screenOn: !!m[9],
+    uptimeS: v.getUint32(12, true), frames: v.getUint32(16, true), touches: v.getUint16(20, true),
+    gestures: v.getUint16(22, true), heapFreeKb: v.getUint16(24, true), linkMessages: v.getUint16(27, true),
+    touchChip: v.getUint32(31, true),
+    ...(x > 0 ? { frameMs: v.getUint16(x, true) / 100, synced: !!m[x + 2], rttMs: m[x + 3], intervalMs: v.getUint16(x + 4, true) * 1.25,
+      micLost: v.getUint16(x + 6, true), micOn: !!m[x + 8], phoneLink: !!m[x + 9] } : {}),
+  };
   return {
+    tech,
     version: version.replace(" SAFE MODE", ""),
     safe: version.includes("SAFE MODE"),
     panel: v.getUint16(3, true),
@@ -146,7 +165,7 @@ setStatusSource(async () => {
     const i = info[side];
     const connected = !!pair.arms[side]?.connected;
     return i && connected
-      ? { connected, version: i.version, battery: i.battery === 255 ? undefined : i.battery, touchErr: i.touch, panelOk: i.panel === 0x4010, safe: i.safe }
+      ? { connected, version: i.version, battery: i.battery === 255 ? undefined : i.battery, touchErr: i.touch, panelOk: i.panel === 0x4010, safe: i.safe, tech: i.tech }
       : { connected };
   };
   return { connected: pair.ready, arms: { L: arm("L"), R: arm("R") }, app: __APP_VERSION__, os: __OS_VERSION__ };
@@ -227,9 +246,10 @@ function render(): void {
     return `<div class="batt ${on ? "on" : searching ? "searching" : ""}">${side}${battery(pct)}${pct == null ? (on ? "" : "–") : pct + "%"}</div>`;
   }).join("");
   const r = info.R ?? info.L;
-  $("#versions").textContent = `OS ${r?.version ?? __OS_VERSION__} · App ${__APP_VERSION__}`;
+  // One version: the glasses' only when it is not this app's (an update to do).
+  $("#versions").textContent = r?.version && r.version !== __APP_VERSION__ ? `glyphOS ${__APP_VERSION__} · ${t("glasses")} ${r.version}` : `glyphOS ${__APP_VERSION__}`;
   $("#status-line").textContent = pair.ready
-    ? `Connected${r?.safe ? " · safe mode" : ""}${pair.arms.L?.connected ? "" : " · right only"}`
+    ? `${t("Connected")}${r?.safe ? ` · ${t("safe mode")}` : ""}${pair.arms.L?.connected ? "" : ` · ${t("right only")}`}`
     : searching ? "Looking for the glasses…" : "Glasses not connected";
   $("#connect").textContent = pair.ready ? "Disconnect" : searching ? "Looking…" : "Connect";
   $<HTMLButtonElement>("#connect").className = `${pair.ready ? "ghost" : "primary"} wide`;
@@ -247,8 +267,7 @@ function render(): void {
   // Settings: what the glasses are.
   const row = (k: string, v: string) => `<dt>${k}</dt><dd>${v}</dd>`;
   $("#about").innerHTML = `<dl class="kv">${[
-    row("App", __APP_VERSION__),
-    row("glyphOS (this app's)", __OS_VERSION__),
+    row("glyphOS", __APP_VERSION__),
     ...(["L", "R"] as const).flatMap(side => {
       const i = info[side];
       const name = side === "L" ? "Left temple" : "Right temple";
@@ -288,7 +307,7 @@ function openSheet(name: string, tab: number): void {
 function openOnGlasses(name: string, tab: number): void {
   if (!pair.ready) return toast("Connect the glasses first");
   pair.send(Uint8Array.of(L2.SELECT, tab));
-  toast(`${name} on the lenses`);
+  toast(`${t(name)} ${t("on the lenses")}`);
   setTimeout(render, 300);
 }
 
@@ -298,7 +317,7 @@ function closeAll(): void {
 }
 
 function splash(): void {
-  $("#splash-ver").innerHTML = `OS <b>${__OS_VERSION__}</b> &nbsp;·&nbsp; App <b>${__APP_VERSION__}</b>`;
+  $("#splash-ver").innerHTML = `glyphOS <b>${__APP_VERSION__}</b>`;
   const el = $("#splash");
   // The end: the splash fades out while the app fades in (no folding away).
   document.body.classList.add("booting");
@@ -335,7 +354,7 @@ async function setup(): Promise<void> {
           at = Number(r.at) + r.t.length;
           if (!r.t.length || at >= Number(r.total)) break;
         }
-        out.textContent = text || "(empty)";
+        out.textContent = text || t("(empty)");
         $("#arm-log-copy").hidden = false;
         out.scrollTop = out.scrollHeight;
       } catch (e) {
@@ -384,7 +403,7 @@ async function setup(): Promise<void> {
       } else {
         step = -1;
         const span = m[3] | (m[4] << 8);
-        cal.textContent = `Saved: the Dashboard opens ${span}° up from looking ahead.`;
+        cal.textContent = `${t("Saved: the Dashboard opens")} ${span}° ${t("up from looking ahead.")}`;
         calButton.textContent = "Again";
       }
     } catch (e) {
@@ -547,6 +566,10 @@ async function setup(): Promise<void> {
   } });
 
   const shapes = $("#shapes"), slots = $("#slots"), stripEl = $("#strip"), tray = $("#tray");
+  // Its label in the app's language (drawn by CSS from the attribute; set again on a change).
+  const stripLabel = () => { stripEl.dataset.label = t("Bottom strip · scrolls"); };
+  stripLabel();
+  window.addEventListener("glyph-language", stripLabel);
   function layoutEditor(): void {
     const now = places();
     const key = (b: Box | DashPlace) => Array.isArray(b) ? b.join() : [b.x, b.y, b.w, b.h].join();
@@ -812,7 +835,7 @@ async function setup(): Promise<void> {
         await saveDash({ phoneCalendar: true, calendars: [] });
         await show();
       } catch (e) {
-        toast(`Calendar: ${(e as Error).message}`);
+        toast(`${t("Calendar")}: ${(e as Error).message}`);
       }
     };
     if (config().phoneCalendar) show().catch(() => {});
@@ -971,7 +994,7 @@ async function setup(): Promise<void> {
   // ── the assistant, typed ──
   const chatEl = $("#chat");
   // Which app answers: the version built (an old app left on the phone answered like the old one).
-  $("#ask-build").textContent = `glyphOS app ${__APP_VERSION__}`;
+  $("#ask-build").textContent = `glyphOS ${__APP_VERSION__}`;
   const bubble = (cls: string, text: string) => {
     const el = document.createElement("div");
     el.className = cls;
@@ -997,6 +1020,33 @@ async function setup(): Promise<void> {
     }
   });
   // Juno's memory: the last 30 days, searchable (words, tags); a tag tapped searches it.
+  // The last thing Juno heard, as the glasses sent it: to hear whether the sound itself is cut.
+  $("#juno-play").onclick = () => {
+    const pcm = juno.lastPcm;
+    const info = $("#juno-audio");
+    if (!pcm) { info.textContent = t("Nothing heard yet."); return; }
+    const url = URL.createObjectURL(new Blob([wav(pcm)], { type: "audio/wav" }));
+    const a = new Audio(url);
+    a.onended = () => URL.revokeObjectURL(url);
+    void a.play();
+    audioInfo();
+  };
+  // What the last listening brought, kept up to date by itself (not only when played).
+  let shownAt = 0;
+  const audioInfo = () => {
+    const pcm = juno.lastPcm;
+    shownAt = lastAudio.at;
+    $("#juno-audio").textContent = pcm ? `${(pcm.length / 16000).toLocaleString(undefined, { maximumFractionDigits: 1 })} s` + (lastAudio.at ? ` · ${t("lost on the way")}: ${lastAudio.lostPct}%` : "") : "";
+  };
+  setInterval(() => { if (lastAudio.at !== shownAt) audioInfo(); }, 1000);
+  // The same audio as a file, to send (AirDrop, Messages): to hear it elsewhere, or to look into it.
+  $("#juno-share").onclick = async () => {
+    const pcm = juno.lastPcm;
+    if (!pcm) { $("#juno-audio").textContent = t("Nothing heard yet."); return; }
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+    try { await GlyphNative.shareFile({ data: toBase64(wav(pcm)), name: `juno-${stamp}.wav` }); }
+    catch (e) { toast((e as Error).message); }
+  };
   const memList = $("#mem-list"), memQ = $<HTMLInputElement>("#mem-q");
   const escM = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const drawMemory = async () => {
@@ -1308,9 +1358,11 @@ async function setup(): Promise<void> {
       $("#model-state").textContent = "Not on this device.";
       return;
     }
+    // Juno says it at once when the model it answers with is not on the phone.
+    if (config().ai.chat.provider === "device") setDeviceModel({ ready: !!(a.local || a.apple), name: shortModel(resolved) });
     $("#model-state").textContent = a.local
-      ? `Downloaded: it answers on this phone, with no network.${a.apple ? " (Apple Intelligence answers first.)" : ""}`
-      : `Not downloaded yet${a.localSize && a.localSize !== "?" ? ` (${a.localSize})` : ""}: it runs on the phone itself; download it once, on Wi-Fi.`;
+      ? `${t("Downloaded: it answers on this phone, with no network.")}${a.apple ? ` ${t("(Apple Intelligence answers first.)")}` : ""}`
+      : `${t("Not downloaded yet")}${a.localSize && a.localSize !== "?" ? ` (${a.localSize})` : ""}: ${t("it runs on the phone itself; download it once, on Wi-Fi.")}`;
     $("#model-dl").textContent = a.local ? "Delete" : "Download";
     ($("#model-dl") as HTMLButtonElement).dataset.state = a.local ? "delete" : "download";
   };
@@ -1319,7 +1371,7 @@ async function setup(): Promise<void> {
   GlyphNative.addListener("modelProgress", p => {
     $("#model-bar").hidden = false;
     ($("#model-bar").firstElementChild as HTMLElement).style.width = `${Math.round(p.fraction * 100)}%`;
-    $("#model-state").textContent = `Downloading… ${Math.round(p.fraction * 100)}%`;
+    $("#model-state").textContent = `${t("Downloading…")} ${Math.round(p.fraction * 100)}%`;
   }).catch(() => {});
   $("#model-dl").onclick = async () => {
     const b = $("#model-dl") as HTMLButtonElement;
@@ -1347,6 +1399,59 @@ async function setup(): Promise<void> {
     modelState();
   };
   modelState();
+
+  // Whisper on the phone: glyphOS's own speech recognition (every language, offline), downloaded once.
+  let hasWhisperReady: boolean | null = null;
+  const whisperState = async () => {
+    const w = await GlyphNative.whisperStatus().catch(() => null);
+    const box = $("#whisper-state").closest(".for-device") as HTMLElement;
+    if (!w) { box.hidden = true; setWhisper("none"); return; }
+    const was = hasWhisperReady;
+    setWhisper(!w.downloaded ? "none" : w.ready ? "ready" : "preparing", w.seconds ?? 0);
+    hasWhisperReady = !!w.ready;
+    // Ready after waiting: Juno says so, on the glasses.
+    if (w.ready && was === false) {
+      const ready: Record<string, string> = { it: "Whisper è pronto: tenga premuto e mi parli.", en: "Whisper is ready: hold the bar and talk to me.", es: "Whisper está listo: mantenga pulsado y hábleme.", fr: "Whisper est prêt : maintenez la barre et parlez-moi.", de: "Whisper ist bereit: halten Sie die Leiste und sprechen Sie.", pt: "O Whisper está pronto: mantenha premido e fale comigo." };
+      juno.notice(ready[config().ai.me || "it"] ?? ready.en);
+      toast(t("Whisper ready: it listens now"));
+    }
+    // Being loaded (the first time: a minute or two): asked again until it is ready.
+    if (w.downloaded && !w.ready && !w.error) setTimeout(whisperState, 3000);
+    $("#whisper-state").textContent = w.downloaded
+      ? w.ready ? t("Whisper is on this phone: it hears every language, with no network.")
+        : w.error ? `Whisper: ${w.error}`
+        : `${t("Whisper is getting ready on this phone (the first time only, a couple of minutes)…")} ${w.seconds ?? 0} s`
+      : `${t("glyphOS's own speech recognition: Whisper large-v3-turbo")} (${w.size}). ${t("Download it once, on Wi-Fi: until then Juno, Transcribe and Translate cannot hear.")}`;
+    $("#whisper-dl").textContent = t(w.downloaded ? "Delete" : w.downloading ? "Downloading…" : "Download");
+    ($("#whisper-dl") as HTMLButtonElement).disabled = w.downloading;
+    ($("#whisper-dl") as HTMLButtonElement).dataset.state = w.downloaded ? "delete" : "download";
+  };
+  GlyphNative.addListener("whisperProgress", p => {
+    $("#whisper-bar").hidden = false;
+    ($("#whisper-bar").firstElementChild as HTMLElement).style.width = `${Math.round(p.fraction * 100)}%`;
+    $("#whisper-state").textContent = `${t("Downloading…")} ${Math.round(p.fraction * 100)}%`;
+  }).catch(() => {});
+  $("#whisper-dl").onclick = async () => {
+    const b = $("#whisper-dl") as HTMLButtonElement;
+    b.disabled = true;
+    try {
+      if (b.dataset.state === "delete") await GlyphNative.whisperDelete();
+      else {
+        $("#whisper-state").textContent = t("Downloading…");
+        await GlyphNative.whisperDownload();
+        // Downloaded: the phone listens with it from now on.
+        await saveSettings({ ai: { ...config().ai, speech: { ...config().ai.speech, provider: "device" } } });
+        v("speech-provider").value = "device";
+      }
+      toast(t(b.dataset.state === "delete" ? "Whisper deleted" : "Whisper ready: it listens now"));
+    } catch (e) {
+      toast((e as Error).message);
+    }
+    b.disabled = false;
+    $("#whisper-bar").hidden = true;
+    whisperState();
+  };
+  whisperState();
 
   const fields = () => {
     for (const [sel, card] of [["chat-provider", 0], ["speech-provider", 1]] as const) {

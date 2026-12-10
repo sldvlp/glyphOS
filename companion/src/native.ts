@@ -5,7 +5,15 @@ import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 export interface GlyphNativePlugin {
   available(o?: { model?: string }): Promise<{ chat: boolean; speech: boolean; notifications: boolean; apple?: boolean; local?: boolean; localModel?: string; localSize?: string }>;
   chat(o: { messages?: { role: string; content: string }[]; system: string; prompt: string; model?: string; local?: boolean }): Promise<{ text: string }>;
-  transcribe(o: { wav: string; language: string }): Promise<{ text: string; language?: string; error?: string }>;
+  /** Whisper on the phone (glyphOS's own recognizer, the only one). */
+  transcribe(o: { wav: string; language: string }): Promise<{ text: string; language?: string; error?: string; by?: string }>;
+  /** Whisper on the phone (WhisperKit): glyphOS's own recognizer, every language. */
+  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; model: string; size: string }>;
+  /** A file to the share sheet (AirDrop, Files, Messages). data: base64. */
+  shareFile(o: { data: string; name: string }): Promise<void>;
+  whisperDownload(): Promise<{ done: boolean }>;
+  whisperDelete(): Promise<void>;
+  addListener(event: "whisperProgress", fn: (p: { fraction: number }) => void): Promise<PluginListenerHandle>;
   downloadModel(o: { model?: string }): Promise<{ done: boolean }>;
   deleteModel(o: { model?: string }): Promise<void>;
   notificationAccess(): Promise<{ granted: boolean; supported: boolean }>;

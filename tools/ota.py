@@ -185,7 +185,7 @@ async def cmd_list(args):
     arms = await scan(args.scan, args.arm)
     if not arms:
         say(f"{RED}no glasses found.{OFF} Take them out of the case, close to the computer,")
-        say("and close the Even app (an arm talks to one phone or computer at a time).")
+        say("and close the glyphOS app on the phone (an arm busy with the phone may not show up).")
         return 1
     for arm in sorted(arms):
         address, name, rssi = arms[arm]
@@ -416,10 +416,13 @@ async def cmd_flash(args):
     for b in build:
         say(f"    image {b.index}  {b.name}  {b.version}  {b.hash.hex()[:16]}")
     arms = await scan(args.scan, args.arm)
+    if not arms:
+        arms = await scan(args.scan * 2, args.arm)  # once more, longer: an arm busy with the phone
     order = [a for a in ("L", "R", "?") if a in arms]
     if not order:
-        say(f"{RED}no glasses found.{OFF} On Even's firmware: the glasses in the charging case, lid open,")
-        say("Even app closed. On glyphOS: out of the case is fine.")
+        say(f"{RED}no glasses found.{OFF} The glasses run glyphOS: out of the case, near the Mac.")
+        say("If the glyphOS app is open on the phone, close it (swipe it away) or turn the phone's")
+        say("Bluetooth off for a moment, then try again: an arm busy with the phone may not show up.")
         return 1
     missing = [a for a in ("L", "R") if args.arm in ("both", a) and a not in arms]
     if missing:

@@ -9,9 +9,9 @@ cpSync(`${here}static`, `${here}www`, { recursive: true });
 cpSync(`${here}node_modules/leaflet/dist/leaflet.css`, `${here}www/leaflet.css`);
 cpSync(`${here}node_modules/maplibre-gl/dist/maplibre-gl.css`, `${here}www/maplibre-gl.css`);
 
-// The splash and the settings show both versions: glyphOS (shell/version.h) and this app.
+// One version for glyphOS, the firmware and this app (shell/version.h; scripts/version.sh sets it).
 const osVersion = /GLYPHOS_VERSION "([^"]+)"/.exec(readFileSync(`${here}../shell/version.h`, "utf8"))?.[1] ?? "?";
-const appVersion = JSON.parse(readFileSync(`${here}package.json`, "utf8")).version;
+const appVersion = osVersion;
 
 const options = {
   define: { __OS_VERSION__: JSON.stringify(osVersion), __APP_VERSION__: JSON.stringify(appVersion) },

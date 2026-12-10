@@ -169,10 +169,12 @@
           <div class="chat" id="chat"></div>
           <p class="dim build" id="ask-build"></p>
           <form class="row ask" id="ask-form"><input id="ask-text" placeholder="Ask anything…" autocomplete="off" enterkeyhint="send"><button class="primary" id="ask-go">Send</button></form>
+          <p class="dim">Juno listens with the glasses' microphone (the right arm), never the phone's: the phone only turns the sound into words. Here you can hear what reached the phone the last time.</p>
+          <div class="row"><button id="juno-play">Play the last audio</button><button id="juno-share" class="ghost">Share</button><span class="dim" id="juno-audio"></span></div>
         </div>
         <div class="card">
           <h2>Memory</h2>
-          <p class="dim">What you asked Juno and what it answered, with its lists and charts: kept 30 days, then gone by itself.</p>
+          <p class="dim">What you asked Juno and what it answered, with its lists and charts, and what you asked it to remember: kept, so the more you use it, the more it knows.</p>
           <input id="mem-q" placeholder="Search: a word, a tag…" autocomplete="off" autocorrect="off">
           <div id="mem-list" class="mem-list"></div>
         </div>
@@ -339,6 +341,11 @@
         <label class="for-key">API key (empty: ChatGPT's)<input id="speech-key" type="password" autocomplete="off"></label>
         <label class="for-url">Server address<input id="speech-url" placeholder="http://gabrieles-macbook-air3.local:8178/v1" inputmode="url"></label>
         <label class="for-model">Model (empty: the default)<input id="speech-model"></label>
+        <div class="for-device">
+          <p class="dim" id="whisper-state"></p>
+          <div class="bar" id="whisper-bar" hidden><div></div></div>
+          <div class="row"><button id="whisper-dl" class="ghost">Download</button></div>
+        </div>
         <p class="dim">The language is found by itself.</p>
       </div>
       <div class="card">

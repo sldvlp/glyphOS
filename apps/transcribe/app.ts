@@ -4,7 +4,7 @@
 // The text is cut at each pause and sent to the speech service of the settings.
 import type { App, UI } from "../../runtime/src/api.ts";
 import { missing, transcribe, hearing } from "../../runtime/src/ai.ts";
-import { Segmenter, whenQuiet } from "../../runtime/src/audio.ts";
+import { Segmenter, concat, whenQuiet } from "../../runtime/src/audio.ts";
 
 const WIDTH = 560, LINES = 4;
 let on = false;
@@ -16,21 +16,34 @@ let heardAt = 0;
 let trailing = false;
 let silentTimer: ReturnType<typeof setTimeout> | undefined;
 
-const segmenter = new Segmenter(async speech => {
-  busy++;
-  if (view) draw(view);
-  try {
-    const t = await transcribe(speech, hearing("transcribe"));
-    if (t.text) {
-      for (const l of (view?.wrap(t.text, WIDTH) ?? [t.text])) lines.push({ text: l, lang: t.language });
-      lines = lines.slice(-40);
+/*
+ * One piece at a time (the phone recognizes one at a time: pieces sent all together queued up
+ * and it stopped). Pieces that came meanwhile go together, as one: it never falls behind.
+ */
+const waiting: Int16Array[] = [];
+async function pump(): Promise<void> {
+  if (busy) return;
+  while (waiting.length) {
+    const speech = concat(waiting.splice(0));
+    busy = 1;
+    if (view) draw(view);
+    try {
+      const t = await transcribe(speech, hearing("transcribe"));
+      if (t.text) {
+        for (const l of (view?.wrap(t.text, WIDTH) ?? [t.text])) lines.push({ text: l, lang: t.language });
+        lines = lines.slice(-40);
+      }
+      error = "";
+    } catch (e) {
+      error = (e as Error).message;
     }
-    error = "";
-  } catch (e) {
-    error = (e as Error).message;
+    busy = 0;
+    if (view) draw(view);
   }
-  busy--;
-  if (view) draw(view);
+}
+const segmenter = new Segmenter(async speech => {
+  waiting.push(speech);
+  void pump();
 }, 450, 4000); // short pieces: the words come sooner
 
 function draw(ui: UI): void {

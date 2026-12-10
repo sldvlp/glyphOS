@@ -794,11 +794,19 @@ static void juno_listen(struct gsys *s, bool on, bool left)
 	if (on) {
 		s->hold_left = left; /* the bar that holds: its letting go ends it */
 	}
-	if (s->port.listen) {
-		s->port.listen(s->port.user, on);
-	}
+	/*
+	 * The microphone on at once; let go, it stays on for the host to close (L2_MIC 0) once the last
+	 * words are in: turned off here, the end of the sentence was lost (and, hands free, the host
+	 * turning it on again lost the start). Not for ever: 30 s at most (gsys_frame).
+	 */
+	s->juno_mic_open = !on;
+	s->juno_mic_at = 0;
+	/* The host first (6: a new listening), then the sound: its first pieces are Juno's. */
 	if (s->port.right) {
 		send2(s, L2_INPUT, on ? 6 : 7);
+	}
+	if (s->port.listen && on) {
+		s->port.listen(s->port.user, true);
 	}
 }
 
@@ -844,7 +852,10 @@ static void turn_page(struct gsys *s, int dir, int64_t now)
 	if (s->home && s->showing == s->home) {
 		use_shell(s);
 		int total = SHELL_PAGES; /* the Dashboard and Status: the apps open by Juno, or the phone */
-		if (shell_turn(((s->v.page + dir) % total + total) % total, dir)) {
+		int to = ((s->v.page + dir) % total + total) % total;
+		/* The page slides the way the marks under it move: to a later page from the right, to an
+		 * earlier one from the left (round from the last to the first: back, from the left). */
+		if (shell_turn(to, to > s->v.page ? 1 : -1)) {
 			present(s, s->home, now);
 		}
 		s->v.page = (uint8_t)shell_page();
@@ -1294,7 +1305,8 @@ static void follow(struct gsys *s, const struct gsys_view *v, int64_t now)
 		shell_set_choice(v->page == 1 ? v->highlight : 0);
 		if (v->page != s->v.page) {
 			int total = SHELL_PAGES + APP_PAGES;
-			int dir = (v->page - s->v.page + total) % total == 1 ? 1 : -1;
+			int dir = v->page > s->v.page ? 1 : -1; /* as the leader: the way the marks move */
+			(void)total;
 			if (shell_turn(v->page, dir)) {
 				present(s, s->home, now);
 			}
@@ -1364,6 +1376,17 @@ static void fade(uint8_t *fb, float level, int dy)
 bool gsys_frame(struct gsys *s, int64_t now, uint8_t *fb, bool *moving)
 {
 	*moving = false;
+	/* Juno let go and the host never closed the microphone (gone, or an old app): closed here. */
+	if (s->juno_mic_open) {
+		if (!s->juno_mic_at) {
+			s->juno_mic_at = now;
+		} else if (now - s->juno_mic_at > 30000) {
+			s->juno_mic_open = false;
+			if (s->port.listen) {
+				s->port.listen(s->port.user, false);
+			}
+		}
+	}
 	dash_refresh(s, now);
 	/* The follower: an app frame the leader shows and we have, not on show (a message that came
 	 * in a different order): on show now. */
@@ -1560,7 +1583,7 @@ static int juno_height(const struct gsys *s)
 	if (!s->juno) {
 		return 0;
 	}
-	if (s->juno == 1 || s->juno == 2) {
+	if ((s->juno == 1 || s->juno == 2) && !s->juno_n) {
 		return 52;
 	}
 	return 34 + (s->juno_n ? s->juno_n : 1) * 28;
@@ -1646,10 +1669,13 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 		snprintf(p, sizeof p, "%u/%u", s->juno_page + 1, s->juno_pages);
 		ov_text(fb, &glyphos_font_small, p, JUNO_X1 - 16 - gx_text_width(&glyphos_font_small, p), y0 + 7, 7, JUNO_X1);
 	}
+	bool words = s->juno_n > 0; /* listening, thinking: what it heard so far, under the label */
 	if (s->juno == 1) {
-		/* The voice: bars swinging, taller in the middle and as the voice is louder. */
-		const int bars = 31, gap = 8, cx = (JUNO_X0 + JUNO_X1) / 2 + 60, cy = y0 + 28;
-		int loud = 3 + s->juno_level * 16 / 255;
+		/* The voice: bars swinging, taller in the middle and as the voice is louder (small, in the
+		 * label's row, when the words heard take the room below). */
+		const int bars = words ? 17 : 31, gap = words ? 6 : 8;
+		const int cx = words ? JUNO_X1 - 70 : (JUNO_X0 + JUNO_X1) / 2 + 60, cy = words ? y0 + 15 : y0 + 28;
+		int loud = (words ? 2 : 3) + s->juno_level * (words ? 6 : 16) / 255;
 		for (int i = 0; i < bars; i++) {
 			int k = i - bars / 2;
 			int reach = loud * (bars / 2 + 1 - (k < 0 ? -k : k)) / (bars / 2 + 1);
@@ -1665,7 +1691,7 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 		/* Thinking: three dots, one after the other brighter. */
 		for (int i = 0; i < 3; i++) {
 			uint8_t lv = (step / 4) % 3 == i ? 15 : 5;
-			int bx = (JUNO_X0 + JUNO_X1) / 2 + 40 + i * 16, by = y0 + 30;
+			int bx = words ? JUNO_X1 - 70 + i * 16 : (JUNO_X0 + JUNO_X1) / 2 + 40 + i * 16, by = words ? y0 + 15 : y0 + 30;
 			for (int y = -3; y <= 3; y++) {
 				for (int xx = -3; xx <= 3; xx++) {
 					if (xx * xx + y * y <= 9) {
@@ -1674,10 +1700,11 @@ static bool juno_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 				}
 			}
 		}
-	} else {
+	}
+	if (s->juno >= 3 || words) {
 		for (int i = 0; i < s->juno_n; i++) {
-			ov_text(fb, &glyphos_font_text, s->juno_lines[i], JUNO_X0 + 16, y0 + 28 + i * 28, s->juno == 4 ? 11 : 15,
-				JUNO_X1 - 8);
+			uint8_t lv = s->juno == 4 ? 11 : s->juno <= 2 ? 10 : 15; /* heard: a little dimmer than an answer */
+			ov_text(fb, &glyphos_font_text, s->juno_lines[i], JUNO_X0 + 16, y0 + 28 + i * 28, lv, JUNO_X1 - 8);
 		}
 	}
 	return true;

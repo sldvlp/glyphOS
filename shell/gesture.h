@@ -16,7 +16,7 @@
 #include <stdint.h>
 
 #define GESTURE_LONG_MS 550
-#define GESTURE_DOUBLE_MS 300
+#define GESTURE_DOUBLE_MS 250 /* a tap is told this long after it: shorter, quicker */
 #define GESTURE_HOME_MS 2000 /* held this long: back to the Dashboard, from anywhere */
 
 /* RELEASE: the finger left the bar after a long press (hold to talk ends). */

@@ -39,7 +39,8 @@ export interface Platform {
    * Speech to text on this device. `language`: BCP 47 ("it-IT"), or "auto" (the device tries the
    * likely ones and keeps the surest); the answer says which.
    */
-  deviceTranscribe?(wav: Uint8Array, language: string): Promise<{ text: string; language?: string; error?: string }>;
+  /** quick: one try (what it heard so far, while listening), not every way the phone has. */
+  deviceTranscribe?(wav: Uint8Array, language: string, quick?: boolean): Promise<{ text: string; language?: string; error?: string }>;
   /** Opens an address outside the app (a mail drafted: mailto:, a page). */
   openUrl?(url: string): void;
 }

@@ -29,13 +29,14 @@ K_MEM_SLAB_DEFINE_STATIC(blocks, BLOCK_BYTES, 8, 4);
 #define PIECE (2 + 4 + SAMPLES / 2)
 struct piece {
 	uint8_t len;
+	bool live; /* recorded while Juno (or an app) listened: always sent, even after it stopped */
 	uint8_t data[PIECE];
 };
 K_MSGQ_DEFINE(pieces, sizeof(struct piece), 64, 4);
-static uint32_t dropped;
+static uint32_t dropped, waited;
 
 static const struct device *const dmic = DEVICE_DT_GET(DT_NODELABEL(pdm0));
-static atomic_t want;
+static atomic_t want, primed;
 static bool running, ready;
 static K_SEM_DEFINE(wake, 0, 1);
 
@@ -120,12 +121,17 @@ static void run(void *a, void *b, void *c)
 	uint8_t seq = 0;
 	struct adpcm st = {0};
 	int misses = 0;
+	bool fast = false; /* the phone's connection asked quicker (radio_fast), from this thread only */
 	for (;;) {
-		if (!atomic_get(&want)) {
+		if (atomic_get(&want) != fast) {
+			fast = !fast;
+			radio_fast(fast);
+		}
+		if (!atomic_get(&want) && !atomic_get(&primed)) {
 			if (running) {
 				stop_pdm();
 				running = false;
-				LOG_INF("microphone off (%u pieces dropped)", dropped);
+				LOG_INF("microphone off (%u pieces dropped, %u waits)", dropped, waited);
 			}
 			k_sem_take(&wake, K_FOREVER);
 			continue;
@@ -140,13 +146,14 @@ static void run(void *a, void *b, void *c)
 			running = true;
 			misses = 0;
 			dropped = 0;
+			waited = 0;
 			st = (struct adpcm){0};
 			LOG_INF("microphone on");
 		}
 		void *buf;
 		size_t size;
 		if (dmic_read(dmic, 0, &buf, &size, 100)) {
-			if (++misses >= 2 && atomic_get(&want)) {
+			if (++misses >= 2 && (atomic_get(&want) || atomic_get(&primed))) {
 				/* The driver stopped (it had no block): start it again. */
 				LOG_WRN("microphone stalled, restarting");
 				stop_pdm();
@@ -168,6 +175,7 @@ static void run(void *a, void *b, void *c)
 		}
 		k_mem_slab_free(&blocks, buf);
 		p.len = (uint8_t)(out - p.data);
+		p.live = atomic_get(&want);
 		while (k_msgq_put(&pieces, &p, K_NO_WAIT)) {
 			struct piece old;
 			k_msgq_get(&pieces, &old, K_NO_WAIT);
@@ -176,12 +184,41 @@ static void run(void *a, void *b, void *c)
 	}
 }
 
+/*
+ * Each piece waits for Bluetooth to have room (it used to be thrown away when the radio's
+ * buffers were busy: words went missing, "ciao juno come va" arrived as "ciao"). Meanwhile the
+ * capture goes on into the queue above (1.3 s of it); only if Bluetooth stalls longer than
+ * that do pieces go, the oldest first, counted.
+ */
 static void send_run(void *a, void *b, void *c)
 {
 	struct piece p;
 	for (;;) {
 		k_msgq_get(&pieces, &p, K_FOREVER);
-		radio_link_send(p.data, p.len);
+		/*
+		 * Recorded ahead (a finger on the bar): kept until Juno listens, or thrown away. Recorded
+		 * while listening: sent even once the microphone was closed (the end of the sentence,
+		 * still waiting for Bluetooth, used to be thrown away: "…a Como" lost).
+		 */
+		if (!p.live) {
+			while (!atomic_get(&want) && atomic_get(&primed)) {
+				k_msleep(5);
+			}
+			if (!atomic_get(&want)) {
+				continue;
+			}
+		}
+		for (int tries = 0;; tries++) {
+			int err = radio_link_try(p.data, p.len);
+			if (err != -EAGAIN || tries >= 250) { /* sent, no one listening, or 1 s stuck */
+				if (err == -EAGAIN) {
+					dropped++;
+				}
+				break;
+			}
+			waited++;
+			k_msleep(4);
+		}
 	}
 }
 
@@ -210,6 +247,20 @@ void mic_listen(bool on)
 	}
 	atomic_set(&want, on);
 	k_sem_give(&wake);
+}
+
+void mic_prime(bool on)
+{
+	if (!ready) {
+		return;
+	}
+	atomic_set(&primed, on); /* a tap: what it recorded goes (send_run) */
+	k_sem_give(&wake);
+}
+
+uint32_t mic_dropped(void)
+{
+	return dropped;
 }
 
 bool mic_on(void)

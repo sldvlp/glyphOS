@@ -21,7 +21,7 @@ glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the appli
 | **Juno** | glyphOS's own assistant, **over everything**: hold the right bar anywhere (the Dashboard, a page, an app) and speak; let go and it answers in a panel along the bottom of the lenses, then goes. It runs glyphOS: opens apps, the weather, timers, notes and mails, the way somewhere, the stocks it follows, the news feeds, the Dashboard's widgets, the weather's city, a company's numbers and who it is; a model for the rest, with the web. See [Juno](#juno). |
 | **The touch bars** | See [Using it](#using-it). Taps move between the two pages and are the apps' own; the long press is never an app's: right bar Juno; left bar Juno on the Dashboard, back in an app. |
 | **Both lenses, as one** | The right arm leads: every change (a page, an app's frame, the brightness) is started a moment ahead, the left arm told over the arms' radio link, and both show it at the same instant; neither shows a new picture before the other can. Juno's panel is drawn by both arms from the same message. |
-| **The apps that come with it** | **Navigator** (turn by turn, a head-up map that zooms with the speed, saved places: "portami a casa"), **Weather**, **News** (your feeds, translated, the article to read), **Stocks** (the list, five days drawn, the company: day and year range, volume, sector, who it is), **Notes**, **Notifications** (the iPhone's, through ANCS), **Timer**, **Translate**, **Transcribe**; on a Mac also **Music** and **Mac**. |
+| **The apps that come with it** | **Navigator** (turn by turn, a head-up map that zooms with the speed, saved places: "portami a casa"), **Weather**, **News** (your feeds, translated, the article to read), **Stocks** (the list, five days drawn, the company: day and year range, volume, sector, who it is), **Notes**, **Notifications** (the iPhone's, through ANCS), **Translate**, **Transcribe**; on a Mac also **Music** and **Mac**. |
 | **The phone app** | glyphOS's companion (iPhone, Android): pairs with both arms, runs the apps and Juno, lays out the Dashboard (drag and drop, your own widgets), each app's settings on its own page, Juno's page to write to it, the language for everything. |
 | **In your language** | English, Italian, Spanish, French, German, Portuguese: the glasses' own screens, the apps, Juno, the app on the phone. |
 | **The time** | From the iPhone itself (Current Time Service), even before the app is opened. |
@@ -55,7 +55,7 @@ Juno is not an app among the others: it is part of glyphOS, on the glasses over 
 | "apri il meteo", "vai alla home", "trascrivi", "traduci" | opens the app, the Dashboard |
 | "aprimi il meteo di Roma per sabato" | the Weather app on that city and that day |
 | "che tempo fa domani a Roma", "imposta il meteo su Torino" | the forecast; the weather's city for the Dashboard |
-| "metti un timer di 10 minuti", "quanto manca?" | the timer, counting at the top of every screen |
+| "metti un timer di 10 minuti", "quanto manca?", "ferma il timer" | Juno keeps the time (there is no Timer app): it counts at the top of every screen, and when it rings Juno says so on the lenses |
 | "prendi nota che…", "leggimi la nota sulla spesa" | writes and reads your notes |
 | "scrivi una mail a Marco che arrivo tardi" | drafts it (with a model, if there is one); Mail opens on the phone to check and send |
 | "portami a casa", "naviga verso il Duomo a piedi" | the Navigator, from your saved places or a search |
@@ -63,13 +63,17 @@ Juno is not an app among the others: it is part of glyphOS, on the glasses over 
 | "quanto vale Nvidia", "parlami dell'azienda Ferrari" | price, change, day and year range, and who the company is |
 | "aggiungi il Post alle notizie", "togli BBC dalle notizie", "notizie su Formula 1" | the News app's feeds (a paper, an address, or a topic); headlines on anything |
 | "metti il grafico di Nvidia nella home", "togli il calendario dalla home", "in basso metti la borsa e le notizie" | the Dashboard's widgets and its bottom strip |
-| "funziona tutto?", "ci sono problemi?" | checks the glasses and the app: each arm connected, its version against the app's, batteries, touch bars, displays, what listens and what answers; says what is wrong and how to fix it |
+| "funziona tutto?", "ci sono problemi?" | checks the glasses and the app: each arm connected, its version against the app's (one version for both), batteries, touch bars, displays, what listens and what answers; says what is wrong and how to fix it |
 | "test", "mi sente?" | says it works, and asks what to test |
 | "cerca su internet …", anything else | the web, a model |
 
 **Answers drawn, not only said.** A list is an ordered list, never a row of commas; data comes as a table, bars, a line, rings with their values ([`runtime/src/visual.ts`](runtime/src/visual.ts)): on the glasses in the Juno app, on the phone in the chat.
 
-**Memory.** Every question and answer, with what it drew, the time and tags, kept 30 days and then forgotten by itself; searchable on the phone (words, tags) and by Juno ("cosa le avevo chiesto su Nvidia?").
+**Listening.** glyphOS hears with its own speech recognition: OpenAI's Whisper (large-v3-turbo, compressed by Argmax to 632 MB) running on the iPhone itself through WhisperKit, on the Neural Engine. Downloaded once (Settings → Intelligence → Who listens), then offline, in every language, the language found by itself; Juno listens in the language chosen in Settings and, with no words in it, in any. Apple's recognizer is not used at all: until Whisper is downloaded, Juno, Transcribe and Translate say so and do not listen.
+
+**Memory.** Every question and answer, with what it drew, the time and tags, kept (not forgotten: the more you use Juno, the more it knows), and what you ask it to remember ("ricordati che…"); searchable on the phone (words, tags) and by Juno ("cosa le avevo chiesto su Nvidia?", "cosa sai di me?"), and read by Juno before it answers.
+
+**Context.** Juno knows where it runs and what it runs: it is your agent in the glyphOS app, on your phone, running your G1; before a model answers it is told the versions of everything, each arm of the glasses as it is now (connected, version, battery, touch bar), the phone, what listens and what answers, the apps, the date and place, what you asked it to remember and what you asked before on the subject. A question about glyphOS itself (the microphone, the glasses, an update) is answered from that, never with advice found on the web for something else.
 
 **Extended by the apps.** Each app says what it adds to Juno (`juno` in [`runtime/src/api.ts`](runtime/src/api.ts): what it does, how to ask, its own commands); "cosa sai fare?" lists them all, and an app's own commands are asked before Juno's. A new app with `juno` extends Juno the moment it is loaded:
 
@@ -109,7 +113,7 @@ The code: [`runtime/src/juno.ts`](runtime/src/juno.ts) (listening, the panel, th
 | [`core/`](core) | The engine, plain C with no dependencies. `gx_expr` is the expression machine (typed i32/f32 stack, `time()`, easing curves, `lerp`); `gx_list` draws display lists (rounded rectangles, lines, images, copies, moving clips, nested lists, stereo depth) in the panel's 4-bit format; `gx_build` builds lists in C (`gx_anim()` is Glyph's `Tween`). |
 | [`shell/`](shell) | The system (`system.c`: the row of tabs, what each input does; the firmware and glyphsim run the same code), the splash, the pages, gestures, text in display lists, and glyphOS's fonts (Inter, generated by `tools/mkfont.py`). |
 | [`runtime/`](runtime) | The host: runs the apps on a computer (Node 22.6+, TypeScript) and draws them with Glyph CFW. Reloads an app when you save it. |
-| [`apps/`](apps) | The apps: one folder each, `app.ts` (Navigator, Weather, News, Stocks, Notes, Notifications, Timer, Translate, Transcribe; Music and Mac on a computer). See [`apps/README.md`](apps/README.md). |
+| [`apps/`](apps) | The apps: one folder each, `app.ts` (Navigator, Weather, News, Stocks, Notes, Notifications, Translate, Transcribe; `timer/` is no longer loaded: Juno keeps the time; Music and Mac on a computer). See [`apps/README.md`](apps/README.md). |
 | [`docs/hardware.md`](docs/hardware.md) | The G1's hardware: chips, buses, pins, register sequences, flash layout. |
 | [`sim/`](sim) | [`renode-turbo.patch`](sim/renode-turbo.patch) for the simulator (see [Simulator speed](#simulator-speed)). |
 | [`tools/`](tools) | `glyph_link.py` (link packets), `preview` and `shell_preview` (render on a computer, as the glasses would), `film.py` and `video.py` (GIFs and MP4s), `mkimage.py` and `mkfont.py` (art and fonts to 4-bit images). |
@@ -202,6 +206,15 @@ scripts/build.sh    # -> out/glyphos-<version>_dfu_application.zip
 ```
 
 The package holds the application image and the network core's Bluetooth controller (Nordic's `hci_ipc`), both signed for the G1's bootloader.
+
+### One version
+
+glyphOS has one version, `MAJOR.MINOR.PATCH`, for the glasses' firmware and the phone app together: they are released together and say the same number (the app's splash, its settings, Juno's report; the glasses' Status page and boot splash). It lives in `shell/version.h`; `scripts/version.sh` sets it everywhere it is written (the app's `package.json`, the iOS project's version and build number, Android's):
+
+```sh
+scripts/version.sh          # 0.5.0
+scripts/version.sh patch    # 0.5.1   (each part one digit: 0.5.9 -> 0.6.0; or minor, major, or a number)
+```
 
 ### Tests and previews (no glasses, no simulator)
 
@@ -314,6 +327,7 @@ glyphOS is at a good point: it is what my G1 runs, every day.
 - [JohnRThomas](https://github.com/JohnRThomas): the G1 simulator and the OTA tool; the hardware notes were checked against his work.
 - Awinic's AW9320x driver (GPL-2.0-or-later): the touch bar's configuration table.
 - [Inter](https://rsms.me/inter/) (SIL Open Font License 1.1): the splash and the shell's text.
+- [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) (Argmax, MIT) and OpenAI's [Whisper](https://github.com/openai/whisper) (MIT): the speech recognition on the phone.
 
 ## Licence
 

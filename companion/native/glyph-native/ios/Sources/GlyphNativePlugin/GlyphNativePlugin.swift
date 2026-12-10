@@ -2,11 +2,9 @@
 // glyphOS companion on iPhone: the AI on the phone itself, free and offline.
 //   - answers: Apple Intelligence where the iPhone has it, otherwise Qwen 2.5 run here by
 //     llama.cpp (LocalLLM.swift), downloaded once;
-//   - speech: the phone's own recognizer, on device; "auto" tries a few languages and keeps the
-//     one it is surest of.
+//   - speech: Whisper large-v3-turbo on the phone (Whisper.swift), glyphOS's own; not Apple's.
 import Foundation
 import Capacitor
-import Speech
 import AVFoundation
 import UIKit
 import MapKit
@@ -26,8 +24,62 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "deleteModel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "notificationAccess", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNotificationSettings", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "searchPlaces", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "searchPlaces", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "whisperStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "whisperDownload", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "whisperDelete", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareFile", returnType: CAPPluginReturnPromise)
     ]
+
+    /// A file the app made (the last audio Juno heard), to the share sheet: AirDrop, Files, Messages.
+    @objc func shareFile(_ call: CAPPluginCall) {
+        guard let b64 = call.getString("data"), let data = Data(base64Encoded: b64) else { call.reject("no data"); return }
+        let name = call.getString("name") ?? "glyphos-file"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do { try data.write(to: url) } catch { call.reject(error.localizedDescription); return }
+        DispatchQueue.main.async {
+            guard let vc = self.bridge?.viewController else { call.reject("no view"); return }
+            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = vc.view
+            vc.present(sheet, animated: true)
+            call.resolve()
+        }
+    }
+
+    // ── Whisper, glyphOS's own recognizer (Whisper.swift) ─────────────────────
+
+    @objc func whisperStatus(_ call: CAPPluginCall) {
+        let w = LocalWhisper.shared
+        // Downloaded but not in memory yet: prepared now, in the background (the app polls).
+        if w.isDownloaded, !w.isReady, !w.isPreparing, w.prepareError == nil { Task { await w.prepare() } }
+        var out: [String: Any] = ["downloaded": w.isDownloaded, "downloading": w.isDownloading, "ready": w.isReady,
+                                  "preparing": w.isDownloaded && !w.isReady && w.prepareError == nil,
+                                  "model": LocalWhisper.variant, "size": LocalWhisper.size]
+        if let e = w.prepareError { out["error"] = e }
+        out["seconds"] = w.preparingFor
+        call.resolve(out)
+    }
+
+    @objc func whisperDownload(_ call: CAPPluginCall) {
+        Task {
+            do {
+                try await LocalWhisper.shared.download { [weak self] fraction in
+                    self?.notifyListeners("whisperProgress", data: ["fraction": fraction])
+                }
+                call.resolve(["done": true]) // at once; then prepared in the background (whisperStatus)
+                Task { await LocalWhisper.shared.prepare() }
+            } catch {
+                call.reject("Whisper: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @objc func whisperDelete(_ call: CAPPluginCall) {
+        Task {
+            await LocalWhisper.shared.delete()
+            call.resolve()
+        }
+    }
 
     private func appleAvailable() -> Bool {
         #if canImport(FoundationModels)
@@ -46,7 +98,7 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
             "local": LocalLLM.isDownloaded(model),
             "localModel": model.id,
             "localSize": model.size,
-            "speech": SFSpeechRecognizer.authorizationStatus() != .denied,
+            "speech": true, // Whisper, downloaded from Settings (Whisper.swift)
             "notifications": false
         ])
     }
@@ -120,168 +172,32 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
 
     // ── speech ──────────────────────────────────────────────────────────────────
 
-    /// language: a locale ("it-IT"), or "auto:it-IT,en-US,..." to try each and keep the surest.
+    /// Speech to text: glyphOS's own recognizer, Whisper on the phone (Whisper.swift), and nothing
+    /// else (not Apple's). language: "it-IT" (that language first), or "auto…"/"quick:auto…" (any:
+    /// Whisper finds it). Not downloaded: says so (Settings → Intelligence → Who listens).
     @objc func transcribe(_ call: CAPPluginCall) {
         guard let b64 = call.getString("wav"), let data = Data(base64Encoded: b64) else {
             call.reject("no audio")
             return
         }
-        let language = call.getString("language") ?? "it-IT"
-        let candidates: [String]
-        if language.hasPrefix("auto") {
-            let list = language.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
-            candidates = list.split(separator: ",").map { String($0) }.filter { !$0.isEmpty }
-        } else {
-            candidates = [language]
+        guard LocalWhisper.shared.isDownloaded else {
+            call.resolve(["text": "", "language": "", "error": "Whisper is not downloaded: Settings, Intelligence, Who listens, Download"])
+            return
         }
-        SFSpeechRecognizer.requestAuthorization { status in
-            guard status == .authorized else {
-                call.reject("speech recognition is not allowed: Settings > glyphOS")
-                return
-            }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("glyphos-\(UUID().uuidString).wav")
-            do { try data.write(to: url) } catch {
-                call.reject("could not keep the audio")
-                return
-            }
-            Task {
-                // Every candidate language at once (not one after the other: the words come sooner).
-                // Several ("auto"): one quick try each (the phone's model, else Apple's servers), the
-                // surest kept, the first (the likeliest: the last heard, the user's own) a little
-                // favoured; if that one heard nothing, every way for it before giving up on it.
-                let list = candidates.isEmpty ? ["en-US"] : candidates
-                let quick = list.count > 1
-                var found: [(text: String, language: String, confidence: Float, index: Int)] = []
-                var why: [String] = []
-                await withTaskGroup(of: (String, String, Float, String, Int).self) { group in
-                    for (i, locale) in list.enumerated() {
-                        group.addTask {
-                            let (text, conf, failures) = quick
-                                ? await Self.recognizeQuick(url: url, locale: locale)
-                                : await Self.recognizeAny(url: url, locale: locale)
-                            return (text, locale, conf, failures, i)
-                        }
-                    }
-                    for await r in group {
-                        if r.0.isEmpty { if !r.3.isEmpty { why.append(r.3) }; continue }
-                        found.append((r.0, r.1, r.2, r.4))
-                    }
-                }
-                if quick, !found.contains(where: { $0.index == 0 }) {
-                    let (text, conf, failures) = await Self.recognizeAny(url: url, locale: list[0])
-                    if !text.isEmpty { found.append((text, list[0], conf, 0)) } else if !failures.isEmpty { why.append(failures) }
-                }
-                let best = found.max { ($0.confidence + ($0.index == 0 ? 0.08 : 0)) < ($1.confidence + ($1.index == 0 ? 0.08 : 0)) }
-                try? FileManager.default.removeItem(at: url)
-                var out: [String: Any] = ["text": best?.text ?? "", "language": best.map { String($0.language.prefix(2)) } ?? ""]
-                if best == nil, !why.isEmpty { out["error"] = why.joined(separator: "; ") }
-                call.resolve(out)
-            }
+        // What is shown while listening: only once Whisper is in memory (never making the sentence wait).
+        if (call.getString("language") ?? "").hasPrefix("quick:"), !LocalWhisper.shared.isReady {
+            call.resolve(["text": "", "language": ""])
+            return
         }
-    }
-
-    /// One language, one try: the phone's own model when it has the language, Apple's servers otherwise.
-    private static func recognizeQuick(url: URL, locale: String) async -> (String, Float, String) {
-        let onDevice = SFSpeechRecognizer(locale: Locale(identifier: locale))?.supportsOnDeviceRecognition ?? false
-        switch await recognize(url: url, locale: locale, onDevice: onDevice, plain: false) {
-        case .success(let r): return (r.text, r.confidence, "")
-        case .failure(let e): return ("", 0, e.text)
-        }
-    }
-
-    /// One language, every way the phone has, until one hears words: its on-device model; Apple's
-    /// servers; the same without the hints and punctuation (some languages refuse them); iOS 26's
-    /// SpeechTranscriber (its own models, downloaded once per language). What went wrong, if all
-    /// failed: so the glasses say why, not just "I heard nothing".
-    private static func recognizeAny(url: URL, locale: String) async -> (String, Float, String) {
-        var failures: [String] = []
-        for (onDevice, plain) in [(true, false), (false, false), (false, true)] {
-            switch await recognize(url: url, locale: locale, onDevice: onDevice, plain: plain) {
-            case .success(let r) where !r.text.isEmpty: return (r.text, r.confidence, "")
-            case .success: break
-            case .failure(let e): failures.append(e.text)
-            }
-        }
-        #if canImport(FoundationModels) // the iOS 26 SDK, which has SpeechTranscriber too
-        if #available(iOS 26.0, *) {
+        let asked = (call.getString("language") ?? "").replacingOccurrences(of: "quick:", with: "")
+        let code: String? = asked.isEmpty || asked.hasPrefix("auto") ? nil : String(asked.prefix(2)).lowercased()
+        let samples = LocalWhisper.samples(fromWav: data)
+        Task {
             do {
-                let text = try await transcribe26(url: url, locale: locale)
-                if !text.isEmpty { return (text, 0.5, "") }
+                let r = try await LocalWhisper.shared.transcribe(samples, language: code)
+                call.resolve(["text": r.text, "language": String(r.language.prefix(2)), "by": "whisper"])
             } catch {
-                failures.append("transcriber: \(error.localizedDescription)")
-            }
-        }
-        #endif
-        var seen = Set<String>()
-        return ("", 0, failures.filter { seen.insert($0).inserted }.joined(separator: ", "))
-    }
-
-    #if canImport(FoundationModels)
-    @available(iOS 26.0, *)
-    private static func transcribe26(url: URL, locale: String) async throws -> String {
-        guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: locale)) else {
-            throw Failure(text: "\(locale) not supported")
-        }
-        let transcriber = SpeechTranscriber(locale: supported, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
-        if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-            try await install.downloadAndInstall()
-        }
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let collect = Task { () throws -> String in
-            var text = ""
-            for try await r in transcriber.results where r.isFinal {
-                text += String(r.text.characters)
-            }
-            return text
-        }
-        let file = try AVAudioFile(forReading: url)
-        if let last = try await analyzer.analyzeSequence(from: file) {
-            try await analyzer.finalizeAndFinish(through: last)
-        } else {
-            await analyzer.cancelAndFinishNow()
-        }
-        return try await collect.value.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    #endif
-
-    struct Failure: Error { let text: String }
-
-    /// Words the assistant hears often: they tip the recognizer ("timer", not "mini timer").
-    private static let hints = ["timer", "minuti", "minuto", "secondi", "ore", "meteo", "che tempo fa", "domani", "dopodomani",
-                                "settimana", "promemoria", "calendario", "appuntamento", "naviga", "portami", "note", "glyphOS",
-                                "minutes", "weather", "reminder", "tomorrow"]
-
-    private static func recognize(url: URL, locale: String, onDevice: Bool, plain: Bool) async -> Result<(text: String, confidence: Float), Failure> {
-        let way = onDevice ? "on device" : "server"
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)) else {
-            return .failure(Failure(text: "\(locale): no recognizer"))
-        }
-        guard recognizer.isAvailable else { return .failure(Failure(text: "\(locale) \(way): not available")) }
-        if onDevice && !recognizer.supportsOnDeviceRecognition { return .failure(Failure(text: "\(locale): no on-device model")) }
-        let request = SFSpeechURLRecognitionRequest(url: url)
-        request.shouldReportPartialResults = false
-        request.requiresOnDeviceRecognition = onDevice
-        if !plain {
-            request.taskHint = .dictation
-            request.contextualStrings = hints
-            if #available(iOS 16, *) { request.addsPunctuation = true }
-        }
-        return await withCheckedContinuation { (cont: CheckedContinuation<Result<(text: String, confidence: Float), Failure>, Never>) in
-            var done = false
-            recognizer.recognitionTask(with: request) { result, error in
-                if done { return }
-                if let result = result, result.isFinal {
-                    done = true
-                    let segs = result.bestTranscription.segments
-                    let conf = segs.isEmpty ? 0 : segs.map { $0.confidence }.reduce(0, +) / Float(segs.count)
-                    cont.resume(returning: .success((result.bestTranscription.formattedString, conf)))
-                } else if let error = error {
-                    done = true
-                    let e = error as NSError
-                    // 1110: "no speech detected" (nothing said): not a failure, nothing heard.
-                    if e.code == 1110 { cont.resume(returning: .success(("", 0))); return }
-                    cont.resume(returning: .failure(Failure(text: "\(locale) \(way): \(e.localizedDescription) (\(e.code))")))
-                }
+                call.resolve(["text": "", "language": "", "error": "Whisper: \(error.localizedDescription)"])
             }
         }
     }

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Juno's memory: every question and its answer (and what it showed: a list, a table, a chart),
- * with the time and tags, kept on the phone for 30 days and then forgotten by itself. The phone's
- * Juno page shows it and searches it; Juno searches it too ("cosa le avevo chiesto su Nvidia?").
+ * with the time and tags, kept on the phone, not forgotten (the more it is used, the more it
+ * knows); and what the user asked it to remember ("ricordati che…"), its facts about the user.
+ * The phone's Juno page shows it and searches it; Juno searches it too ("cosa le avevo chiesto su
+ * Nvidia?") and reads it before answering (juno.ts: the context).
  */
 import { platform } from "./platform.ts";
 import type { Visual } from "./visual.ts";
@@ -15,11 +17,12 @@ export interface Remembered {
   tags: string[];
   visual?: Visual;
   link?: { label: string; url: string };
+  /** Something the user asked to remember (always in Juno's context). */
+  fact?: boolean;
 }
 
 const KEY = "juno.memory";
-const DAYS = 30;
-const MAX = 2000;
+const MAX = 20000; // the oldest exchanges go only past this many (facts stay)
 let items: Remembered[] | null = null;
 const listeners = new Set<() => void>();
 
@@ -36,11 +39,20 @@ async function load(): Promise<Remembered[]> {
   return purge();
 }
 
-/** What is older than 30 days: gone. */
+/** Past the limit, the oldest exchanges go (what the user asked to remember never does). */
 function purge(): Remembered[] {
-  const since = Date.now() - DAYS * 86400_000;
-  items = (items ?? []).filter(m => m.at >= since).slice(-MAX);
-  return items;
+  const all = items ?? [];
+  const over = all.length - MAX;
+  if (over > 0) {
+    let n = over;
+    items = all.filter(m => m.fact || n-- <= 0);
+  } else items = all;
+  return items!;
+}
+
+/** What the user asked Juno to remember, oldest first. */
+export async function facts(): Promise<Remembered[]> {
+  return (await load()).filter(m => m.fact);
 }
 
 async function save(): Promise<void> {

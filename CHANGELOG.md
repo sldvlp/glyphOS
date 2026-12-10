@@ -1,5 +1,224 @@
 # Changelog
 
+## 0.5.1 (2026-12-10)
+
+- Whisper is loaded on the phone's GPU: ready in seconds (on the Neural Engine its first load had
+  the model compiled for it first, which could last many minutes and never seemed to end). While
+  it loads Juno says for how long it has been, and when it is ready Juno says so on the glasses
+  ("Whisper è pronto: tenga premuto e mi parli"); Settings shows the seconds.
+- Juno keeps the time: the Timer app is gone. "Timer di 5 minuti", "quanto manca?", "ferma il
+  timer": the countdown at the top of every screen, and when it rings Juno says so on the lenses
+  ("Tempo scaduto (5 min)"), the badge blinking for 30 s. "Timer" with no length: Juno asks how
+  long. "Cosa sai fare?" lists it.
+
+## 0.5.0 (2026-12-10)
+
+- Versions: MAJOR.MINOR.PATCH, one digit each (0.4.9 → 0.5.0, 0.9.9 → 1.0.0); 0.4.10-0.4.16 were
+  a mistake, this is the version after 0.4.9. `scripts/version.sh patch` goes on from here.
+- Juno says at once, on the press, when it cannot hear: Whisper not downloaded (and where to
+  download it), or still being prepared on the phone (the first time, a minute or two).
+- Whisper's download no longer stops at 100%: it ends when the files are there, and Whisper is
+  prepared in the background (Settings says so, and when it is ready); the app prepares it at
+  start too. Juno waits for it up to 60 s; what is shown while listening only once it is ready.
+- The last syllable: the microphone closes 0.8 s after letting go (0.5).
+- The Juno page: the last audio's length and loss kept up to date by themselves, and Share: the
+  audio as a WAV file (AirDrop, Messages, Files), to send and look into.
+
+## 0.4.16 (2026-12-09)
+
+- Both splashes, the app's and the glasses', the same way round: first the glasses drawn along
+  their lines (each lens round as a pen would go, the bridge, the arms, a line of light in each
+  lens), then the wordmark under them, unfolding and lit; then the splash closes.
+
+## 0.4.15 (2026-12-09)
+
+- The glasses' boot splash is the phone app's: the wordmark unfolds and is lit, is drawn together
+  into its middle, and the glasses are drawn where it was (the left lens, the right one, the
+  bridge and the arms, a line of light in each lens), the version under them; then it folds away.
+
+## 0.4.14 (2026-12-09)
+
+- The mark and the splashes as they were before 0.4.11: the app's icon and launch screen, the
+  app's splash and header (the wordmark folding into the glasses), the glasses' boot splash (the
+  name, the light, the hairline, the version). The lens mark tried in 0.4.11-0.4.13 is gone.
+
+## 0.4.13 (2026-12-09)
+
+- The boot splash, again: the lens opens, lines are written in it (a cursor blinking); the name
+  comes out of the lens to its place, a light runs across it, the hairline and the version under
+  it; then the name goes back into the lens and the lens closes (3.2 s).
+
+## 0.4.12 (2026-12-09)
+
+- The boot splash goes left to right, one thing after another: the lens drawn in from its left,
+  the three lines written in it, the cursor, its arm, then the name written in from its left, the
+  light across it, the hairline and the version (2.3 s; then it folds away as before). In the
+  app's splash the arm comes after the lines too.
+
+## 0.4.11 (2026-12-09)
+
+- A new mark, everywhere: a lens and its arm, three lines written in it, a cursor (glyphOS: words
+  on the glasses). The app's icon and its launch screen, the app's splash (the wordmark folds into
+  the mark: the lens drawn, its arm, the lines written one after the other, the cursor blinking)
+  and its header; the glasses' boot splash (the mark left of the name: the lens opens from its
+  middle, the arm, the lines written, the cursor blinks, then the name as before); the README.
+  The sources: docs/media/logo.svg, mark.svg.
+
+## 0.4.10 (2026-12-09)
+
+- Apple's speech recognizer removed from the app: Whisper, on the phone, is the only one that
+  listens (Juno, Transcribe, Translate). Not downloaded yet, they say where to download it.
+
+## 0.4.9 (2026-12-09)
+
+- glyphOS's own speech recognition: Whisper large-v3-turbo (OpenAI's, compressed to 632 MB by
+  Argmax) on the iPhone itself, through WhisperKit (Swift package, Core ML, the Neural Engine).
+  Settings → Intelligence → Who listens: Download, once, on Wi-Fi; then Juno, Transcribe and
+  Translate hear with it, offline, in every language, the language found by itself (Juno: the one
+  chosen in Settings first, any if no words). Apple's speech recognizer is gone: not downloaded
+  yet, Juno, Transcribe and Translate say where to download Whisper, in your language, and the
+  microphone's help says it too.
+
+## 0.4.8 (2026-12-09)
+
+- Juno in every language the app offers (Settings → Language: Italian, English, Spanish, French,
+  German, Portuguese): it listens and recognizes in the one chosen (the phone's recognizer for that
+  language, its hints in that language only, so Italian words no longer pull French or German
+  speech toward them), and when it finds no words there it tries every language. It answers in the
+  chosen one, and all its own words are in it too: greetings and "can you hear me?", "go back
+  home", "remember that…", "what do you know about me?", the microphone's help, where listening
+  stopped, the glasses' report and its table.
+- The lenses write ß, æ, œ, ø and „…“ ¿ ¡ as the font can (ss, ae, oe, o, "…"): German no longer
+  loses letters ("Das weiß ich" was "Das wei ich").
+
+## 0.4.7 (2026-12-09)
+
+- Juno back to how it listened when it worked: your language only, every way the phone has (the
+  six languages tried at once for each sentence, and iOS 26's model run again on every answer,
+  left it with nothing). Transcribe and Translate keep every language. It never waits more than
+  20 s on the phone's recognizer, and it says where it stopped: no sound from the glasses, too
+  little sound, or sound with no words found (with the seconds received).
+- After an update, at the first start: "SOFTWARE UPDATE · GLYPHOS v0.4.7 · INSTALLED", in your
+  language, a full bar, for 3 s, once (the version that last ran is kept with the settings).
+- Weather: a tap changes the page at once (no slide, which sent both pages and took 0.3 s more);
+  every tap is told 50 ms sooner (a double tap is two taps within 250 ms, was 300).
+- Juno's answers in the Juno app: the whole message first, three lines a page, then the table or
+  the chart; a table or a list no longer runs into the hints at the bottom (a row less when it
+  has a title; the glasses' report has none: four rows a page, fifteen rows).
+- Translated, all of it: the weather in the Dashboard's strip and in your own weather widgets
+  ("Clear" → "Sereno", "LOW/HIGH" → "MIN/MAX"), the strip's own label in the app ("Bottom strip"),
+  the model's state, the notifications, the head-up setting, the languages' names, the models'
+  descriptions, the Juno page: in Italian, Spanish, French, German and Portuguese.
+- `scripts/ota.sh` no longer speaks of Even's firmware: no glasses found, it looks again, longer,
+  then says to close the glyphOS app on the phone (an arm busy with it may not show up).
+
+## 0.4.6 (2026-12-09)
+
+- Versions are small numbers now: MAJOR.MINOR.PATCH, each counting by one (0.45.0 was renamed
+  0.4.5; this is 0.4.6, the next fix 0.4.7: `scripts/version.sh patch`).
+- Juno heard nothing (0.4.5): the glasses asked the phone for a quicker Bluetooth connection from
+  the thread that handles the phone's messages, while the microphone's sound waited for the same
+  radio; it is asked again from the microphone's own thread, as in 0.43.
+- The phone's answering model (Gemma 3, …) not downloaded: Juno says so, in your language, with
+  where to download it (Settings → Intelligence), and "funziona tutto?" lists it; it no longer just
+  seems not to understand.
+
+## 0.4.5 (2026-12-09, was 0.45.0)
+
+- One version for everything: the glasses' firmware and the phone app are glyphOS 0.45.0 together
+  (no more "OS 0.44 · App 0.38"). It lives in `shell/version.h`; `scripts/version.sh` sets it
+  everywhere it is written (the app's and the runtime's package.json, the iOS project's version
+  and build number, Android's) and bumps it (`patch`, `minor`, `major`). The app shows one
+  number, and the glasses' too only when it differs (an update to do).
+- Every language glyphOS speaks, everywhere it listens: Juno tries Italian, English, French,
+  Spanish, German and Portuguese (yours first, then the last one heard), Transcribe and Translate
+  too (Automatic is the default again); the surest is kept, and now it also has to read as that
+  language (NaturalLanguage on the phone): Italian heard by the English recognizer comes out as
+  English-sounding nonsense, which no longer wins. Then iOS 26's model writes it again.
+- Checked: firmware build, the simulator's 27 home checks, paging (120 taps, no black frame),
+  the link tests, 8200 expressions and 600 scenes against the golden renderer, the type check,
+  and a Juno round trip with fake glasses (hold, sound, let go: the microphone closed once,
+  every word recognized in every language, the answer on the panel).
+
+## 0.44.0 + companion 0.38.0 (2026-12-09)
+
+- The end of what you say is no longer cut ("il meteo di lunedì a Como" → "…lunedì"): the sound
+  still waiting for Bluetooth when the microphone closed was thrown away. What was recorded while
+  listening is always sent now; the microphone closes 0.5 s after letting go, and Juno waits for
+  the last pieces (0.45 s of quiet, 3.5 s at most).
+- Juno understands Italian and English (your language and English; English and Italian if yours is
+  English): both are tried, the surer kept. Then the words again with iOS 26's own speech model
+  (SpeechTranscriber, on the phone, far better than the old recognizer), in the language found;
+  its model is fetched the first time a language is used.
+- "Tutto apposto?", "stato degli occhiali", "glasses info": a full report, in words and as a table
+  of both arms: version, battery, display and its ID, touch bar and touches, gestures, motion
+  sensor, frame time, frames, free memory, time on, messages, the phone's Bluetooth interval, the
+  lenses' sync and round trip, the microphone and the sound it lost, the screen, the touch chip;
+  and the app. The glasses send those numbers (DIAG, after the version).
+- Italian as a person writes it: no "Le," to start an answer, "la sento" (not "Le sento"), "gli
+  occhiali" (not "i glasses"); the model is told so too.
+
+## 0.43.0 + companion 0.37.0 (2026-12-09)
+
+- Juno's audio arrives whole: the right arm threw a piece of the microphone away (20 ms) every
+  time Bluetooth's buffers were busy, so the phone got speech full of holes and recognized a word
+  here and there ("ciao Juno come va" → "ciao"). Each piece now waits for room (up to 1 s; the
+  capture goes on meanwhile); while the microphone is on the glasses ask the phone for a 15 ms
+  connection interval. What is still lost becomes silence, so the words keep their timing.
+- The Juno page plays back the last audio as it reached the phone, with how much was lost on
+  the way; "il microfono non mi sente" says it too.
+- iPhone recognition: few words for that much audio (the phone's model stopping at the first
+  pause): Apple's servers are asked too, the longer kept. What is heard while listening is one
+  quick try, and the final recognition waits for it instead of running alongside.
+- "Torna alla home", "chiudi l'app": back to the Dashboard. Every app says "HOLD HOME" at the
+  bottom (the left bar held).
+- Weather opens at once with what it has (brought up to date behind), the bars grow only when it
+  opens; double tap goes back a page.
+- Juno answers sooner: it waits 0.3 s at most for the glasses' state, opens an app 0.7 s after
+  saying so (2.5).
+- The words said before the long press are kept: a finger on either bar starts the microphone
+  recording (nothing sent); held into Juno, that goes first, so "ciao Juno…" said while pressing
+  is no longer cut to "…mi senti". A tap throws it away. The host hears "listening" before the
+  first piece of sound.
+- Transcribe and Translate stopped after a sentence: Juno's 30 s safety turned off a microphone
+  they had turned on (it ends with any word from the phone now), and every piece was recognized
+  at once, which piled up on the phone. One at a time now, what came meanwhile together; a
+  recognition that never answers gives up after 12 s.
+- Transcribe hears your language unless you choose Automatic (English won too often); in
+  Automatic your language comes first, and a result with no confidence is not taken for unsure.
+- "Ciao Juno" no longer opens the Juno app: Juno is not an app it opens.
+- "Ciao Juno", "mi senti?", "ci sei?": answered at once, in good Italian ("Sì, la sento bene. Mi
+  dica pure."), not by the model. Cutting the question at the end of an answer took only its
+  last words ("Sì, Le sento. Come"): the whole question goes now. "La sento", not "Le sento".
+
+## 0.41.0 + companion 0.36.0 (2026-12-09)
+
+- Juno's microphone no longer cuts the start or the end of what you say. Holding the left bar,
+  the glasses turned the microphone off the moment you let go, and a release within 0.7 s of
+  "TI ASCOLTO" put Juno in hands-free mode with the microphone off: only the first word ("fammi")
+  arrived. Now the glasses leave the microphone on when you let go (off by themselves after 30 s
+  at most) and the phone turns it off 0.25 s after the last words; hands free only for a press
+  shorter than 0.3 s.
+- Juno knows where it runs: before a model answers it is told it is your agent in the glyphOS
+  app on your phone running your G1, the versions of the app and of glyphOS, each arm as it is
+  now (connected, version, battery, touch bar, display), the phone and its system, who listens
+  and who answers, the apps, the date and the place, what you asked it to remember and what you
+  asked before on the subject. Questions about glyphOS, the glasses, the microphone or the app
+  are not searched on the web (no more advice for Windows' privacy settings).
+- "Il microfono non mi sente", "come mai capisci male": a glyphOS answer, as a list of what to do.
+- "Ricordati che…" keeps a fact about you, in every answer from then on; "cosa sai di me?" lists them.
+- The memory is not forgotten after 30 days any more: the more you use Juno, the more it knows
+  (past 20,000 exchanges the oldest go; what you asked it to remember never does).
+
+## 0.40.0 + companion 0.35.0 (2026-12-09)
+
+- Juno writes what it hears while it listens: the audio so far recognized again every second,
+  in its panel (and in the Juno app); then what it heard stays on show while it thinks. Not
+  understood, it says what it heard ("Ho sentito «…», ma non ho capito: può ripetere?") instead of
+  always "Non ho capito bene", so a word misheard shows. Hands free, it waits 1.8 s of quiet (1.4).
+- The two pages slide the way the marks under them move: to Status from the right, back to the
+  Dashboard from the left (the second tap slid one way and the marks went the other).
+
 ## 0.39.0 + companion 0.34.0 (2026-12-09)
 
 - Two pages on the glasses, the Dashboard and Status: the apps open by Juno ("apri il meteo",

@@ -637,6 +637,12 @@ static void handle_touch(void)
 		} else {
 			LOG_INF("finger off the bar after %lld ms", now - down_at);
 		}
+		/* The microphone records from the touch (it may be Juno): mic.h, mic_prime. */
+		if (board_is_right()) {
+			mic_prime(e == TOUCH_DOWN);
+		} else {
+			lens_touch(e == TOUCH_DOWN);
+		}
 		gesture(gesture_touch(&bar, e == TOUCH_DOWN, now));
 	}
 }
@@ -826,6 +832,24 @@ size_t server_diag(uint8_t *d, size_t cap)
 	for (; *ver && n < cap; ver++) {
 		d[n++] = (uint8_t)*ver;
 	}
+	/* Since 0.44: after the version and a 0, the numbers for the phone's technical page: frame
+	 * time (10 us), lenses in sync, the other arm's round trip (ms), the phone's connection
+	 * interval (1.25 ms), sound pieces lost, microphone on, connections. */
+	if (n + 12 <= cap) {
+		d[n++] = 0;
+		put16(d + n, (uint16_t)(st.frame_us / 10));
+		n += 2;
+		d[n++] = lens_synced();
+		int rtt = lens_rtt();
+		d[n++] = (uint8_t)(rtt < 0 ? 0 : rtt > 255 ? 255 : rtt);
+		put16(d + n, radio_interval());
+		n += 2;
+		uint32_t lost = mic_dropped();
+		put16(d + n, (uint16_t)(lost > 65535 ? 65535 : lost));
+		n += 2;
+		d[n++] = mic_on();
+		d[n++] = radio_connected();
+	}
 	return n;
 }
 
@@ -884,6 +908,9 @@ static bool debug_message(const uint8_t *msg, uint32_t len)
 		radio_pair_writer();
 		return true;
 	case L2_MIC:
+		/* The host says: Juno's safety (gsys_frame's 30 s) no longer turns off a microphone that
+		 * an app (Transcribe, Translate) turned on after it. */
+		gs.juno_mic_open = false;
 		if (len >= 2 && board_is_right()) {
 			mic_listen(msg[1] != 0);
 		}
@@ -1057,6 +1084,49 @@ static void panel_rescue(void)
 	}
 }
 
+/*
+ * After the splash, the first start of a new glyphOS (an update just came in): "GLYPHOS v0.4.7",
+ * "INSTALLED", a full bar, for a moment; then kept, so it is said once.
+ */
+static void installed_screen(void)
+{
+	int ma = 0, mi = 0, pa = 0;
+	if (sscanf(GLYPHOS_VERSION, "%d.%d.%d", &ma, &mi, &pa) != 3) {
+		return;
+	}
+	uint16_t now = (uint16_t)((ma & 0xf) << 12 | (mi & 0x3f) << 6 | (pa & 0x3f));
+	if (prefs_version() == now) {
+		return;
+	}
+	prefs_set_version(now);
+	uint16_t id;
+	if (display_status(&id)) {
+		return;
+	}
+	memset(fb, 0, sizeof fb);
+	memset(sums, 0xff, sizeof sums);
+	char title[32];
+	snprintf(title, sizeof title, "GLYPHOS v%s", GLYPHOS_VERSION);
+	fb_text(tr("SOFTWARE UPDATE"), DISPLAY_W / 2, 24, 2, 7);
+	fb_text(title, DISPLAY_W / 2, 52, 4, 15);
+	const int x0 = 100, w = 440, y0 = 100;
+	for (int x = x0; x < x0 + w; x++) {
+		for (int y = y0; y < y0 + 8; y++) {
+			fb_px(x, y, 14);
+		}
+	}
+	fb_text(tr("INSTALLED"), DISPLAY_W / 2, 124, 3, 12);
+	push(k_cycle_get_32());
+	LOG_INF("glyphOS %s installed", GLYPHOS_VERSION);
+	for (int i = 0; i < 6; i++) {
+		k_msleep(500);
+		recovery_feed();
+	}
+	memset(fb, 0, sizeof fb);
+	memset(sums, 0xff, sizeof sums);
+	display_clear();
+}
+
 /* ── the thread ────────────────────────────────────────────────────────── */
 
 static void splash(void)
@@ -1121,6 +1191,7 @@ static void run(void *a, void *b, void *c)
 	}
 	prefs_load(&prefs); /* both arms: the language; the master: the brightness too */
 	shell_lang = prefs.lang;
+	installed_screen();
 	if (board_is_right()) {
 		headcal_load();
 		static const uint8_t levels[8] = {PREFS_BRIGHTNESS_AUTO, 3, 6, 12, 19, 26, 34, 42};
@@ -1139,6 +1210,7 @@ static void run(void *a, void *b, void *c)
 	}
 	lens_on_peer(on_peer);
 	lens_init(on_follow, on_slave_gesture);
+	lens_on_touch(mic_prime); /* the left bar touched: the right arm's microphone records */
 
 	for (;;) {
 		uint8_t ev;

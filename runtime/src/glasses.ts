@@ -7,7 +7,8 @@
 import type { App, Gesture } from "./api.ts";
 import { L2, hello, language, tabs, time, type Link } from "./link.ts";
 import { tr } from "./lang.ts";
-import { timer } from "./timer.ts";
+import { minutes, timer } from "./timer.ts";
+import { config } from "./config.ts";
 import { Session } from "./session.ts";
 import { makeUI } from "./ui.ts";
 import { AdpcmDecoder } from "./audio.ts";
@@ -63,9 +64,12 @@ export class Glasses {
     });
     timer.ringers.add(label => {
       this.host?.notify("Timer", `Time's up${label ? `: ${label}` : ""}`);
-      this.ringFrom = this.tab;
       this.badge();
-      this.open("Timer", true);
+      // Juno says it (there is no Timer app any more: Juno keeps the time), the badge blinking.
+      const l = (config().ai.me || "it") as "it";
+      const said: Record<string, string> = { it: "Tempo scaduto", en: "Time's up", es: "Se acabó el tiempo", fr: "Temps écoulé", de: "Die Zeit ist um", pt: "O tempo acabou" };
+      juno.notice(`${said[l] ?? said.en}${label ? `: ${label}` : ""} (${minutes(timer.state.total)}).`);
+      setTimeout(() => { if (timer.state.done) timer.reset(); }, 30_000);
       setTimeout(() => { if (timer.state.done) this.badge(true); }, 60_000);
     });
   }
@@ -164,6 +168,9 @@ export class Glasses {
   }
 
   /** Puts an app on show on the glasses, by its name. */
+  audioCount(): { received: number; lost: number } { return { received: this.adpcm.received, lost: this.adpcm.lost }; }
+  audioReset(): void { this.adpcm.reset(); }
+
   open(name: string, wake = false): void {
     if (/^(dashboard|home)$/i.test(name)) {
       if (this.connected) this.link.send(Uint8Array.from([L2.SELECT, 0, wake ? 1 : 0]));

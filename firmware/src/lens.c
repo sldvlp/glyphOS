@@ -42,6 +42,8 @@ LOG_MODULE_REGISTER(lens, LOG_LEVEL_INF);
 
 static struct lens_state now;
 static uint8_t counts[5]; /* slave: taps, double taps, long presses, releases, homes so far */
+static uint8_t touch_downs, touch_ups; /* slave: fingers on and off its bar so far */
+static void (*touch_cb)(bool down);
 static K_MUTEX_DEFINE(lock);
 static void (*follow_cb)(const struct lens_state *s);
 static void (*gestured_cb)(enum gesture g);
@@ -101,6 +103,8 @@ static void send(struct k_work *w)
 		p[7] = app_tab;
 		p[8] = app_count;
 		p[11] = own_battery;
+		p[12] = touch_downs;
+		p[13] = touch_ups;
 		p[43] = own_update;
 	}
 	bool unacked = board_is_right() && acked_no != state_no && resends < RESEND_MAX;
@@ -147,6 +151,11 @@ static void clock_sample(uint32_t master_ms)
 static int32_t offset(void)
 {
 	return offset_best[0] > offset_best[1] ? offset_best[0] : offset_best[1];
+}
+
+int lens_rtt(void)
+{
+	return rtt_ms;
 }
 
 bool lens_synced(void)
@@ -214,6 +223,13 @@ static void received(const uint8_t *p, size_t len)
 				gestured_cb(kinds[k]);
 			}
 		}
+		/* A finger on the slave's bar, or off: the latest of the two counts tells which. */
+		static uint8_t downs, ups;
+		if (have && touch_cb && (p[12] != downs || p[13] != ups)) {
+			touch_cb((uint8_t)(p[12] - p[13]) != 0); /* more on than off: on */
+		}
+		downs = p[12];
+		ups = p[13];
 		have = true;
 		memcpy(seen, now_counts, sizeof seen);
 		k_mutex_lock(&lock, K_FOREVER);
@@ -234,6 +250,23 @@ static void received(const uint8_t *p, size_t len)
 			peer_cb(peer_tab, peer_count);
 		}
 	}
+}
+
+void lens_touch(bool down)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	if (down) {
+		touch_downs++;
+	} else {
+		touch_ups++;
+	}
+	k_mutex_unlock(&lock);
+	k_work_reschedule(&repeat, K_NO_WAIT);
+}
+
+void lens_on_touch(void (*cb)(bool down))
+{
+	touch_cb = cb;
 }
 
 void lens_on_peer(void (*cb)(uint8_t tab, uint8_t count))

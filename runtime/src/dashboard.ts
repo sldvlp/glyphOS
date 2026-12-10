@@ -271,7 +271,7 @@ export class Dashboard {
       if (k === "stocks") for (const l of sec("stocks")) out.push(`${f(l, 0)}|${f(l, 1)} ${f(l, 2)}`);
       else if (k === "chart") for (const l of sec("chart").slice(0, 1)) out.push(`${f(l, 0)}|${f(l, 1)} ${f(l, 2)}`);
       else if (k === "news") for (const l of sec("news").slice(0, 2)) out.push(`${f(l, 0)}|${f(l, 1).slice(0, 70)}`);
-      else if (k === "weather") for (const l of sec("weather").slice(0, 1)) out.push(`${f(l, 0)}|${f(l, 1)} C ${f(l, 2)}  ${tr(`LOW ${f(l, 3)} HIGH ${f(l, 4)}`)}`);
+      else if (k === "weather") for (const l of sec("weather").slice(0, 1)) out.push(`${f(l, 0)}|${f(l, 1)} C ${tr(f(l, 2))}  ${tr(`LOW ${f(l, 3)} HIGH ${f(l, 4)}`)}`);
       else if (k === "calendar") for (const l of sec("calendar").slice(0, 2)) out.push(`${f(l, 0)}|${f(l, 1)}`); // the when, then what: no English "NEXT"
       else if (k === "notifications") for (const l of sec("notifications").slice(0, 2)) out.push(`${f(l, 0)}|${f(l, 1).slice(0, 70)}`);
       else if (k === "clock") {
@@ -356,7 +356,7 @@ export class Dashboard {
           "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1", { headers: UA });
         if (!r.ok) throw new Error(String(r.status));
         const j = await r.json();
-        return `${Math.round(j.current.temperature_2m)} C ${weatherWords(j.current.weather_code)}  LOW ${Math.round(j.daily.temperature_2m_min[0])} HIGH ${Math.round(j.daily.temperature_2m_max[0])}`;
+        return `${Math.round(j.current.temperature_2m)} C ${tr(weatherWords(j.current.weather_code))}  ${tr(`LOW ${Math.round(j.daily.temperature_2m_min[0])} HIGH ${Math.round(j.daily.temperature_2m_max[0])}`)}`;
       }
     }
     return "";

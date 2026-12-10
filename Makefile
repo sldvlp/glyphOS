@@ -23,7 +23,7 @@ test: tests/check_golden
 
 # The boot splash as an animated GIF.
 splash: tools/preview
-	./tools/preview splash 3200 /tmp/splash.raw && python3 tools/film.py /tmp/splash.raw docs/splash.gif --sheet docs/splash-frames.png
+	./tools/preview splash 3400 /tmp/splash.raw && python3 tools/film.py /tmp/splash.raw docs/splash.gif --sheet docs/splash-frames.png
 
 # The shell, scripted (look up, tap, tap...), with glyphOS's fonts.
 tools/shell_preview: tools/shell_preview.c shell/shell.c shell/lang.c shell/gx_text.c shell/buffers.c shell/fonts_inter.c shell/gesture.c $(CORE)

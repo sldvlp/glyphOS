@@ -17,19 +17,27 @@ const MOVE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
 
 export class AdpcmDecoder {
   private last = -1;
-  /** Messages lost on the way (a gap in the sequence). */
+  /** Pieces (20 ms each) lost on the way, and received. */
   lost = 0;
+  received = 0;
+  /** A new listening: counts from zero, no gap with the last one. */
+  reset(): void { this.last = -1; this.lost = 0; this.received = 0; }
 
   /** [0x85][seq][i16 predictor][u8 index][4-bit codes, low nibble first] -> samples. */
   decode(msg: Uint8Array): Int16Array | null {
     if (msg.length < 6) return null;
     const seq = msg[1];
-    if (this.last >= 0 && seq !== ((this.last + 1) & 255)) this.lost++;
+    const gap = this.last >= 0 ? (seq - this.last - 1) & 255 : 0;
+    this.lost += gap;
+    this.received++;
     this.last = seq;
     let predictor = (msg[2] | (msg[3] << 8)) << 16 >> 16;
     let index = Math.min(88, msg[4]);
-    const out = new Int16Array((msg.length - 5) * 2);
-    let o = 0;
+    // Pieces lost on the way: their time as silence (up to 0.5 s), so the words around keep their
+    // place instead of running into each other.
+    const fill = Math.min(gap, 25) * 320;
+    const out = new Int16Array(fill + (msg.length - 5) * 2);
+    let o = fill;
     for (let i = 5; i < msg.length; i++) {
       for (const code of [msg[i] & 15, msg[i] >> 4]) {
         const step = STEPS[index];

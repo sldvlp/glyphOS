@@ -13,4 +13,6 @@ Pod::Spec.new do |s|
   s.dependency 'Capacitor'
   s.vendored_frameworks = 'ios/Frameworks/llama.xcframework'
   s.swift_version = '5.9'
+  # Whisper on the phone (Whisper.swift): WhisperKit comes by Swift Package Manager (Package.swift);
+  # CocoaPods builds are not supported for it.
 end

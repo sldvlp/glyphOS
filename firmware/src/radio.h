@@ -16,6 +16,17 @@ bool radio_connected(void);
 
 /* Sends a link reply to whoever subscribed to it. */
 void radio_link_send(const uint8_t *data, uint16_t len);
+/*
+ * The microphone's pieces: sent now if Bluetooth has room and nothing is waiting before them,
+ * else -EAGAIN (try again in a moment: the caller keeps the piece, nothing is lost here);
+ * -ENOTCONN when no one listens.
+ */
+int radio_link_try(const uint8_t *data, uint16_t len);
+/* While the microphone streams: ask the phone for a short connection interval (15 ms), more
+ * room for the voice; afterwards the usual one again. */
+void radio_fast(bool on);
+/* The phone's connection interval now (1.25 ms units; 0: none). */
+uint16_t radio_interval(void);
 /* The right arm: pair with the phone that sent the last link message (for ANCS). */
 void radio_pair_writer(void);
 

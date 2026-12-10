@@ -131,6 +131,7 @@ Translating|Traduco|Traduciendo|Traduction|Ubersetze|A traduzir
 Loading the article|Carico l'articolo|Cargando el articulo|Chargement de l'article|Lade den Artikel|A carregar o artigo
 close|chiudi|cerrar|fermer|schliessen|fechar
 back|indietro|atras|retour|zuruck|voltar
+home|home|inicio|accueil|Start|inicio
 chart|grafico|grafico|graphique|Diagramm|grafico
 company|azienda|empresa|entreprise|Firma|empresa
 Tap and speak|Tocchi e parli|Toca y habla|Touche et parle|Tippen und sprechen|Toca e fala

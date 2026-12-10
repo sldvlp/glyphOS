@@ -54,6 +54,12 @@ void lens_host_view(bool on);
 /* The slave: which app frames it has (the master waits for them, shell/system.c). */
 void lens_report_app(uint8_t tab, uint8_t count);
 /* The master: called (on the IPC thread) when the slave's report changes. */
+/* The master: the other arm's link, there and back (ms, smoothed). */
+int lens_rtt(void);
+/* The slave: a finger on its bar, or off (the master's microphone records from the touch). */
+void lens_touch(bool down);
+/* The master: told of the slave's touches. */
+void lens_on_touch(void (*cb)(bool down));
 void lens_on_peer(void (*cb)(uint8_t tab, uint8_t count));
 
 /* On the slave: a time on the master's clock (ms, 32 bits) on its own. */

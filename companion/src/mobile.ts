@@ -14,7 +14,6 @@ import news from "../../apps/news/app.ts";
 import stocks from "../../apps/stocks/app.ts";
 import notes from "../../apps/notes/app.ts";
 import notifications from "../../apps/notifications/app.ts";
-import timer from "../../apps/timer/app.ts";
 import transcribe from "../../apps/transcribe/app.ts";
 import juno from "../../apps/juno/app.ts";
 import translate from "../../apps/translate/app.ts";
@@ -32,7 +31,6 @@ const APPS: { dir: string; app: App }[] = [
   { dir: "stocks", app: stocks },
   { dir: "notes", app: notes },
   { dir: "notifications", app: notifications },
-  { dir: "timer", app: timer },
   { dir: "weather", app: weather },
 ];
 export const mobileApps: AppLoader = async () => APPS.filter(a => !a.app.desktop);
@@ -129,9 +127,14 @@ export function useMobilePlatform(): void {
       // Android's side takes system + prompt; the iPhone's the whole conversation (and Qwen's tools).
       return (await GlyphNative.chat({ messages, system, prompt, model: config().ai.chat.model || undefined })).text;
     } : undefined,
-    deviceTranscribe: native.speech ? async (wav, language) => {
-      const lang = language === "auto" ? `auto:${likelyLocales().join(",")}` : LOCALE[language] ?? language;
-      const r = await GlyphNative.transcribe({ wav: toBase64(wav), language: lang });
+    deviceTranscribe: native.speech ? async (wav, language, quick) => {
+      // "any:it,en": whichever of those it is surest of (Juno: the user's language and English).
+      const codes = (c: string) => LOCALE[c] ?? (c.includes("-") ? c : `${c}-${c.toUpperCase()}`);
+      const lang = `${quick ? "quick:" : ""}${language === "auto" ? `auto:${likelyLocales().join(",")}`
+        : language.startsWith("any:") ? `auto:${language.slice(4).split(",").map(codes).join(",")}` : codes(language)}`;
+      const b64 = toBase64(wav);
+      // Whisper on the phone, glyphOS's own recognizer (never Apple's).
+      const r = await GlyphNative.transcribe({ wav: b64, language: lang });
       if (r.language) heard(r.language);
       return { text: r.text, language: r.language, error: r.error };
     } : undefined,
@@ -170,9 +173,9 @@ function likelyLocales(): string[] {
   // The last heard first (a conversation stays in its language), then the user's, then the others
   // it may hear (settings): French heard is no longer read as English.
   const me = config().ai.me || navigator.language.slice(0, 2);
-  const among = config().ai.hearAmong ?? ["en", "fr", "es", "de"];
-  const codes = [...recent, me, ...among, config().ai.translateTo];
-  return [...new Set(codes.map(c => LOCALE[c] ?? (c.includes("-") ? c : `${c}-${c.toUpperCase()}`)))].slice(0, 5);
+  const among = config().ai.hearAmong ?? ["en", "fr", "es", "de", "pt"];
+  const codes = [me, ...recent, ...among, config().ai.translateTo];
+  return [...new Set(codes.filter(Boolean).map(c => LOCALE[c] ?? (c.includes("-") ? c : `${c}-${c.toUpperCase()}`)))].slice(0, 6);
 }
 
 export async function loadSettings(): Promise<void> {

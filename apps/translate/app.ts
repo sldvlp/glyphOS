@@ -5,7 +5,7 @@
 // translation. Tap: pause / listen. Hold: listen while you hold. (The left bar held 3 s: back to its page.)
 import type { App, UI } from "../../runtime/src/api.ts";
 import { languageName, missing, transcribe, translate, hearing } from "../../runtime/src/ai.ts";
-import { Segmenter, whenQuiet } from "../../runtime/src/audio.ts";
+import { Segmenter, concat, whenQuiet } from "../../runtime/src/audio.ts";
 import { config } from "../../runtime/src/config.ts";
 
 const WIDTH = 560;
@@ -19,8 +19,13 @@ let heardAt = 0;
 let theirs = "";
 let trailing = false;
 
-const segmenter = new Segmenter(async speech => {
-  busy++;
+/* One piece at a time; what came meanwhile goes together (the phone recognizes one at a time). */
+const waiting: Int16Array[] = [];
+async function pump(): Promise<void> {
+  if (busy) return;
+  while (waiting.length) {
+  const speech = concat(waiting.splice(0));
+  busy = 1;
   if (view) draw(view);
   try {
     const heard = await transcribe(speech, hearing("translate"));
@@ -36,8 +41,13 @@ const segmenter = new Segmenter(async speech => {
   } catch (e) {
     error = (e as Error).message;
   }
-  busy--;
+  busy = 0;
   if (view) draw(view);
+  }
+}
+const segmenter = new Segmenter(async speech => {
+  waiting.push(speech);
+  void pump();
 }, 500, 5000);
 
 function draw(ui: UI): void {

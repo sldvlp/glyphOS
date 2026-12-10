@@ -130,6 +130,8 @@ struct gsys {
 	int juno_drawn;                            /* the moment last drawn (its animation's step) */
 	bool juno_dirty;
 	bool juno_hold;                            /* the right bar held: Juno listening */
+	bool juno_mic_open;                        /* let go: the microphone left on for the host to close */
+	int64_t juno_mic_at;                       /* since when (30 s at most) */
 };
 
 void gsys_init(struct gsys *s, const struct gsys_port *port);

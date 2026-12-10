@@ -58,8 +58,9 @@ const curves = new Set(["smoothstep", "inQuad", "outQuad", "inOutQuad", "inCubic
 /** Plain ASCII, as the glasses' fonts have it: accents dropped, quotes and dashes made simple. */
 export function ascii(text: string): string {
   return text
+    .replace(/ß/g, "ss").replace(/æ/g, "ae").replace(/Æ/g, "AE").replace(/œ/g, "oe").replace(/Œ/g, "OE").replace(/ø/g, "o").replace(/Ø/g, "O")
     .normalize("NFD").replace(/[̀-ͯ]/g, "")
-    .replace(/[‘’´]/g, "'").replace(/[“”«»]/g, '"')
+    .replace(/[‘’´‚]/g, "'").replace(/[“”«»„]/g, '"').replace(/[¿¡]/g, "")
     .replace(/[–—]/g, "-").replace(/…/g, "...").replace(/ /g, " ")
     .replace(/[^\x20-\x7e]/g, "");
 }
@@ -183,6 +184,8 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
         },
         hints(...pairs: [string, string][]) {
           // "TAP  NEXT      DOUBLE  BACK": the gesture brighter than what it does.
+          // Every app: the left bar held is home (the right one held is Juno).
+          if (!pairs.some(([g]) => g === "hold")) pairs = [...pairs, ["hold", "home"]];
           const parts = pairs.flatMap(([g, what]) => [[g.toUpperCase(), 6, 8], [what.toUpperCase(), 3, 30]] as const);
           const total = parts.reduce((w, [t, , gap]) => w + measure(t, "small") + gap, 0) - 30;
           let x = 320 - Math.round(total / 2);

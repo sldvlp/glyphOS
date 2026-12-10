@@ -38,14 +38,14 @@ def main():
     frames[0].save(a.gif, save_all=True, append_images=frames[1:], duration=17 * a.every, loop=0, optimize=False)
     print(f"{a.gif}: {len(frames)} frames, {17 * a.every} ms each")
     if a.sheet:
-        picks = [int(t / 17) for t in (150, 400, 700, 950, 1300, 2400)]
+        picks = [int(t / 17) for t in (250, 500, 800, 1300, 1900, 2500)]
         sheet = Image.new("RGB", (W, H * len(picks) + 4 * (len(picks) - 1)), (25, 25, 25))
         for k, i in enumerate(picks):
             im = Image.frombytes("P", (W, H), data[i * W * H:(i + 1) * W * H])
             im.putpalette(palette())
             sheet.paste(im.convert("RGB"), (0, k * (H + 4)))
         sheet.save(a.sheet)
-        print(f"{a.sheet}: frames at 150, 400, 700, 950, 1300, 2400 ms")
+        print(f"{a.sheet}: frames at 250, 500, 800, 1300, 1900, 2500 ms")
 
 
 if __name__ == "__main__":
