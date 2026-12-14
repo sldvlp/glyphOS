@@ -56,7 +56,7 @@ if (emu !== "off") {
 const dashboard = new Dashboard(config(), msg => pairs.forEach(g => g.send(msg)));
 for (const g of pairs) g.host = dashboard;
 if (!hasConfig) console.log("[dashboard] no runtime/config.json: default stocks and news, no calendar (see config.example.json)");
-listenNotify(dashboard);
+listenNotify(dashboard, 8343, app => pairs.forEach(g => g.open(app, true)), pcm => pairs.forEach(g => g.heard(pcm)));
 dashboard.start();
 
 const names = (await Promise.all(pairs.map(g => g.load())))[0] ?? [];

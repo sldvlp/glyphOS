@@ -15,4 +15,7 @@ int ancs_init(void);
 void ancs_secured(struct bt_conn *conn);
 void ancs_disconnected(struct bt_conn *conn);
 
+/* The iPhone's own action on one of its notifications: the negative one of a call refuses it. */
+int ancs_act(uint32_t uid, bool positive);
+
 #endif

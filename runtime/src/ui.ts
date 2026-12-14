@@ -132,11 +132,16 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
       // The glasses' canvas is 640 x 200 with no screen buffer: a list starts from black.
       const list = new DisplayList().clear(0);
       const ops: Op[] = [];
-      // A new page (slide 1: the next, -1: the one before): the page on show slides out one way as
-      // this one slides in from the other, as the glasses' own pages do (Dashboard, Status).
-      const SLIDE = 300;
-      const glide = (from: number, to: number) => E.progress(SLIDE, 0).curve("inOutCubic" as any).lerp(from, to).toInt();
+      // A new page (slide 1: the next, -1: the one before), the same in every app, as the app list
+      // changes app: the page on show sinks a little and is wiped away from the top; the new one
+      // comes down into place behind the same edge. (-1: the other way, from the bottom.) There
+      // is no fading a call on the glasses: the edge crossing the page is what reads as one.
+      const OUT_MS = 150, IN_MS = 230, IN_AT = 120, DROP = 12;
       let X: (x: Coord) => Coord = x => x;
+      // The page going or coming: how far it is from its place, and the window it shows through.
+      let turn: { dy: Coord; clip: { x: number; y: Coord; width: number; height: Coord } } | null = null;
+      const TY = (y: Coord): Coord => (turn ? add(y, turn.dy) : y);
+      const TC = <T,>(own: T | undefined): T | undefined => own ?? (turn ? (turn.clip as unknown as T) : undefined);
       const keys = new Set<string>();
       // The app's first screen rises into place, as the glasses' own pages do when you look up.
       const rise = first ? E.progress(RISE_MS, 0).curve("outCubic" as any).lerp(20, 0).toInt() : null;
@@ -155,7 +160,7 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
           const text = ascii(tr(raw));
           const w = measure(text, font);
           const shift = o.center ? -Math.round(w / 2) : o.right ? -w : 0;
-          const at = { y: o.fixed ? y : Y(y), clip: o.clip ? (o.fixed ? o.clip : clipOf(o.clip)) : undefined };
+          const at = { y: o.fixed ? y : TY(Y(y)), clip: o.clip ? (o.fixed ? o.clip : clipOf(o.clip)) : o.fixed ? undefined : TC<TextOptions["clip"]>(undefined) };
           const style = { brightness: o.level ?? 15, transparent: true };
           const opts = at.clip ? { clip: at.clip as any } : {};
           // A character at a time: each one goes to the glasses once and is drawn again and again,
@@ -171,14 +176,15 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
           ops.push({ kind: "box", args: [x, y, width, height, style] });
           x = X(x);
           if (style.clip) style = { ...style, clip: { ...style.clip, x: X(style.clip.x) } };
-          list.roundRect(x, Y(y), width, height, { fill: style.fill ?? 15, border: style.border, radius: style.radius ?? 0 },
-            style.clip ? { clip: clipOf(style.clip) as any } : {});
+          const clip = style.clip ? clipOf(style.clip) : TC<TextOptions["clip"]>(undefined);
+          list.roundRect(x, TY(Y(y)), width, height, { fill: style.fill ?? 15, border: style.border, radius: style.radius ?? 0 },
+            clip ? { clip: clip as any } : {});
           return scr;
         },
         line(x0: Coord, y0: Coord, x1: Coord, y1: Coord, level = 15) {
           ops.push({ kind: "line", args: [x0, y0, x1, y1, level] });
           x0 = X(x0); x1 = X(x1);
-          list.line(x0, Y(y0), x1, Y(y1), level);
+          list.line(x0, TY(Y(y0)), x1, TY(Y(y1)), level, turn ? { clip: turn.clip as any } : {});
           return scr;
         },
         header(title: string, right?: string) {
@@ -209,12 +215,18 @@ export function makeUI(session: CfwSession, timers: Set<ReturnType<typeof setInt
       opsOf.set(scr, ops);
       if (slide && onShow.length) {
         // The page on show, going out; then this one coming in (what is drawn next).
-        const out = glide(0, -slide * 640);
-        X = x => add(x, out);
+        const out = E.progress(OUT_MS, 0).curve("inCubic" as any);
+        const edgeOut = out.lerp(0, 200).toInt(), restOut = out.lerp(200, 0).toInt();
+        turn = slide > 0
+          ? { dy: out.lerp(0, DROP).toInt(), clip: { x: 0, y: edgeOut, width: 640, height: restOut } }
+          : { dy: out.lerp(0, -DROP).toInt(), clip: { x: 0, y: 0, width: 640, height: restOut } };
         for (const op of onShow) (scr as any)[op.kind](...op.args);
         ops.length = 0;
-        const inn = glide(slide * 640, 0);
-        X = x => add(x, inn);
+        const inn = E.progress(IN_MS, IN_AT).curve("outCubic" as any);
+        const edgeIn = inn.lerp(200, 0).toInt(), restIn = inn.lerp(0, 200).toInt();
+        turn = slide > 0
+          ? { dy: inn.lerp(-DROP, 0).toInt(), clip: { x: 0, y: 0, width: 640, height: restIn } }
+          : { dy: inn.lerp(DROP, 0).toInt(), clip: { x: 0, y: edgeIn, width: 640, height: restIn } };
       }
       return scr;
     },

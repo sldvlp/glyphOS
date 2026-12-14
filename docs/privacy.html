@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>glyphOS: privacy</title>
+<meta name="description" content="What the glyphOS app does with your data: it keeps it on your phone.">
+<link rel="icon" href="logo.svg">
+<style>
+body { margin: 0; background: #000; color: #c9f7d4; font: 17px/1.65 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 760px; margin: 0 auto; padding: 56px 24px 90px; }
+a { color: #3dff6e; text-underline-offset: 3px; }
+h1, h2 { color: #3dff6e; letter-spacing: -.02em; line-height: 1.15; }
+h1 { font-size: 40px; margin: 18px 0 8px; }
+h2 { font-size: 23px; margin: 44px 0 10px; }
+p, li { color: #a9d9b6; }
+li { margin: 6px 0; }
+.dim { color: #5f9a72; font-size: 15px; }
+table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 15.5px; }
+td, th { text-align: left; padding: 10px 12px; border-top: 1px solid #10301a; vertical-align: top; color: #a9d9b6; }
+th { color: #3dff6e; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+<a href="./">← glyphOS</a>
+<h1>Privacy</h1>
+<p class="dim">The glyphOS app for iPhone and Android. Last changed on 14 December 2026.</p>
+
+<h2>The short version</h2>
+<p>glyphOS has no account, no server of its own, no analytics and no advertising. I, the author, receive nothing from your phone: not what you say, not where you are, not what you ask. What the app knows stays on your phone, and goes to your glasses over Bluetooth.</p>
+
+<h2>What stays on your phone</h2>
+<ul>
+  <li><b>Your voice.</b> The sound of the microphone (the glasses', or the phone's when you tap Speak) is turned into text on the phone itself, by a speech model the app downloads once. It is not sent anywhere. The last thing heard is kept on the phone so that you can play it back, and is replaced by the next.</li>
+  <li><b>Juno's answers.</b> The language model runs on the phone. If you set one up on a computer of your own at home, your questions go to that computer, on your own network, and nowhere else.</li>
+  <li><b>What Juno remembers</b>, your notes, your settings, the tokens and addresses you write under Settings → Home.</li>
+  <li><b>Translations</b>, done by the phone's own translator.</li>
+  <li><b>Your notifications.</b> The iPhone hands them to the glasses directly. The app shows them and does not send them anywhere.</li>
+  <li><b>Your calendar and reminders</b>, read and written on the phone, only when you ask Juno to.</li>
+</ul>
+
+<h2>What leaves your phone, and where it goes</h2>
+<p>Some things cannot be known without asking somebody. The app asks these services directly, with no server of mine in between, and sends each only what the request needs. They see your phone's network address, as any website does, and their own privacy policies apply.</p>
+<table>
+  <tr><th>When</th><th>What is sent</th><th>To</th></tr>
+  <tr><td>Weather</td><td>the town you chose, or your position if you asked for "where I am"</td><td>Open-Meteo</td></tr>
+  <tr><td>Navigator</td><td>where you are and where you are going, while it guides you</td><td>Photon (Komoot), the OpenStreetMap routing service, Overpass, OpenFreeMap (the map)</td></tr>
+  <tr><td>Stocks</td><td>the symbols and names on your list</td><td>Yahoo Finance, Wikipedia</td></tr>
+  <tr><td>News</td><td>a request for each feed you follow</td><td>the feeds' publishers</td></tr>
+  <tr><td>Juno, when an answer needs facts</td><td>the words of the search</td><td>DuckDuckGo</td></tr>
+  <tr><td>First start, or a model you choose</td><td>a download</td><td>Hugging Face</td></tr>
+  <tr><td>Settings → Home, only if you fill it in</td><td>your token and the commands you give</td><td>LG (ThinQ); your television and your router are reached on your own Wi-Fi only</td></tr>
+</table>
+
+<h2>What the app may use on your phone</h2>
+<ul>
+  <li><b>Bluetooth</b>, to talk to the glasses, also while the phone is locked.</li>
+  <li><b>Location</b>, for the Navigator and for the weather where you are. In the background only while the Navigator is guiding you.</li>
+  <li><b>Microphone</b>, when you tap Speak with no glasses connected.</li>
+  <li><b>Calendar and Reminders</b>, when you ask Juno for an event or a reminder.</li>
+  <li><b>Local network</b>, for the things at home you set up, and for a model on a computer of yours.</li>
+</ul>
+<p>Each is asked for when it is first needed, and each can be refused or taken back in the phone's Settings; the rest of the app goes on working.</p>
+
+<h2>Children</h2>
+<p>glyphOS is not made for children and collects nothing from anybody.</p>
+
+<h2>Deleting your data</h2>
+<p>Everything is on your phone: deleting the app deletes it. There is nothing for me to delete, because I have nothing.</p>
+
+<h2>Changes, and questions</h2>
+<p>If this page changes, the date at the top changes with it, and the <a href="https://github.com/gabrielevierti/glyphOS/commits/main/docs/privacy.html">history of the page</a> is public. glyphOS is open source: what the app does can be read in <a href="https://github.com/gabrielevierti/glyphOS">its code</a>. Questions go to <a href="https://github.com/gabrielevierti/glyphOS/issues">the project's issues</a>.</p>
+</main>
+</body>
+</html>

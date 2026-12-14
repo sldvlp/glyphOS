@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** What the assistant can do besides talking: search the web, read a page, notes, calendar, reminders, navigation. */
+import { fridgeMode, fridgeTemperature, hasHome, homeStatus } from "./home.ts";
+import { hasTv, tv, watch, type TvAction } from "./tv.ts";
+import { hasRouter, internetStatus, restartRouter } from "./net.ts";
 import type { Tool } from "./ai.ts";
-import { config } from "./config.ts";
+import { config, updateConfig } from "./config.ts";
 import { findNotes, loadNotes, noteNamed, saveNotes } from "./notes.ts";
 import { setIntent } from "./intent.ts";
-import { minutes, timer } from "./timer.ts";
+import { minutes, span, stopwatch, timer } from "./timer.ts";
 import { findSymbol } from "./company.ts";
 import { navigation, sameName } from "./nav.ts";
 import { askFirst } from "./skills.ts";
@@ -157,12 +160,13 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
       description: `Open an app on the glasses, ONLY when the user asks to open it. Never after doing something ` +
         `for them (reading a note, adding a stock): answer and leave them where they are. Apps: ` +
         `${apps.map(a => label(a) !== a ? `${a} ("${label(a)}")` : a).join(", ")}. Weather view: "days" or "hours". ` +
-        `"on": the one thing to open it on — a company for Stocks, a note's title, a news source.`,
+        `"on": the one thing to open it on — a company or its symbol for Stocks (its chart comes up), a note's title, a news source. ` +
+        `"open Stocks on Microsoft", "show me MSFT's chart": name "Stocks", on "Microsoft".`,
       parameters: {
         type: "object",
         properties: {
           name: { type: "string", enum: apps },
-          view: { type: "string", enum: ["days", "hours"] },
+          view: { type: "string", enum: ["days", "hours", "chart", "info"] },
           on: { type: "string" },
         },
         required: ["name"],
@@ -179,11 +183,15 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
           if (name === "Stocks") {
             const f = await findSymbol(on).catch(() => null);
             const sym = f?.symbol ?? on.toUpperCase().replace(/[^A-Z0-9.^-]/g, "");
+            // Asked to see it: it is shown. One not followed yet is followed from now (it was
+            // refused, "ask whether to add it", and the user got an app opened on nothing).
             if (!config().stocks.includes(sym)) {
-              return `${sym} is not among the stocks the user follows. Ask whether to add it (stock_watchlist), or open Stocks without "on".`;
+              if (!f) return `No listed company called "${on}" found. Say so, and ask for its name or its symbol.`;
+              await updateConfig({ stocks: [...config().stocks, sym] });
             }
             intent.symbol = sym;
-            if (!a.view) intent.view = "info";
+            // Its chart, unless its company page was asked for.
+            intent.view = a.view === "info" ? "info" : "chart";
           } else if (name === "Notes") intent.note = on;
           else if (name === "News") intent.feed = on;
           else intent.on = on;
@@ -202,6 +210,133 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
         timer.start(ms, a.label ? String(a.label) : "");
         // Not the Timer app: its countdown shows small at the top of every screen.
         return `Timer started: ${minutes(ms)}. It counts down at the top of the glasses.`;
+      },
+    },
+    {
+      name: "home_status",
+      description: "The house's appliances (LG's: the fridge and the others in LG's app) and how each is now: temperatures, doors, modes. Call it for any question about them; never answer about them from memory.",
+      parameters: { type: "object", properties: {} },
+      run: async () => homeStatus(),
+    },
+    {
+      name: "fridge_temperature",
+      description: "Set the temperature of the fridge or of the freezer, in Celsius, when the user asks for it. Say what it returns: done, or why not, and any warning about the food it carries, always.",
+      parameters: {
+        type: "object",
+        properties: { compartment: { type: "string", enum: ["fridge", "freezer"] }, celsius: { type: "number" }, device: { type: "string", description: "its name, if there is more than one" } },
+        required: ["compartment", "celsius"],
+      },
+      run: async a => fridgeTemperature(String(a.device ?? ""), a.compartment === "freezer" ? "freezer" : "fridge", Number(a.celsius)),
+    },
+    {
+      name: "fridge_mode",
+      description: "Turn a mode of the fridge on or off when the user asks: express freeze, express fridge, eco.",
+      parameters: {
+        type: "object",
+        properties: { mode: { type: "string", enum: ["express_freeze", "express_fridge", "eco"] }, on: { type: "boolean" }, device: { type: "string" } },
+        required: ["mode", "on"],
+      },
+      run: async a => fridgeMode(String(a.device ?? ""), a.mode as "express_freeze" | "express_fridge" | "eco", a.on !== false && a.on !== "false"),
+    },
+    {
+      name: "tv_watch",
+      description: "Put something on the television by its name: a video, a song, a channel's video on YouTube, or a film or series on Netflix (\"put Stranger Things on Netflix\", \"a lo-fi playlist on YouTube\"). app: youtube or netflix; for another app it only opens the app. Say what it returns.",
+      parameters: {
+        type: "object",
+        properties: { what: { type: "string", description: "the title, or what to look for" }, app: { type: "string", description: "youtube (the default), netflix, or another app's name" } },
+        required: ["what"],
+      },
+      run: async a => watch(String(a.what ?? ""), String(a.app ?? ""), webSearch),
+    },
+    {
+      name: "tv",
+      description: "The television at home. Turn it on or off; volume (set, up, down, mute); play, pause; open an app or an input by its name (Netflix, YouTube, Disney+, Prime Video, HDMI 2, Live TV); change channel (up, down, or a number or name); press the remote's buttons to move inside an app (key: up, down, left, right, ok, back, home, several in a row); type text into the search box open on it; show a message; ask what it is doing. A series, season or episode cannot be opened by name: open the app, then use key and type to get there, and say so. Only when the user asks. Say what it returns.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["on", "off", "volume", "volume_up", "volume_down", "mute", "unmute", "play", "pause", "stop", "open", "channel_up", "channel_down", "channel", "key", "type", "status", "message"] },
+          value: { type: "string", description: "volume: 0 to 100; open: the app's or input's name; channel: its number or name; key: the buttons, in order; type and message: the text" },
+        },
+        required: ["action"],
+      },
+      run: async a => tv(a.action as TvAction, a.value as string | undefined),
+    },
+    {
+      name: "internet_status",
+      description: "How the internet connection is: whether it answers and how fast, and at home the state of the line as the router (Iliadbox) sees it. Call it when the user asks whether the connection has problems; never answer from memory.",
+      parameters: { type: "object", properties: {} },
+      run: async () => internetStatus(),
+    },
+    {
+      name: "router_restart",
+      description: "Restart the home router (Iliadbox). Only when the user plainly asks to restart it: the internet at home goes away for a few minutes. Say what it returns.",
+      parameters: { type: "object", properties: {} },
+      run: async () => restartRouter(),
+    },
+    {
+      name: "run_shortcut",
+      description: "Run one of the user's Shortcuts on the iPhone, by its exact name (the Shortcuts app: whatever they built there, such as the robot vacuum's scenes, lights, a message to someone). Only when the user asks for it by name or has said which shortcut does what.",
+      parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+      run: async a => {
+        const name = String(a.name ?? "").trim();
+        const open = platform().openUrl;
+        if (!name) return "Not done: which shortcut?";
+        if (!open) return "Not done: this device has no Shortcuts.";
+        open(`shortcuts://run-shortcut?name=${encodeURIComponent(name)}`);
+        return `Asked the iPhone to run the shortcut "${name}". It runs if a shortcut with exactly that name exists and the phone is unlocked with glyphOS open; whether it did cannot be seen from here.`;
+      },
+    },
+    {
+      name: "stopwatch",
+      description: "The stopwatch Juno keeps: start it, stop it, take a lap, read how long it has been, reset it. Say the time it returns.",
+      parameters: { type: "object", properties: { action: { type: "string", enum: ["start", "stop", "lap", "read", "reset"] } }, required: ["action"] },
+      run: async a => {
+        const act = String(a.action);
+        if (act === "start") { stopwatch.start(); return `Stopwatch running: ${span(stopwatch.elapsed())} so far.`; }
+        if (act === "stop") { stopwatch.stop(); return `Stopwatch stopped at ${span(stopwatch.elapsed())}.`; }
+        if (act === "lap") { if (!stopwatch.since) return "The stopwatch is not running."; const l = stopwatch.lap(); return `Lap ${stopwatch.laps.length}: ${span(l)}. Total ${span(stopwatch.elapsed())}.`; }
+        if (act === "reset") { stopwatch.reset(); return "Stopwatch back to zero."; }
+        return stopwatch.since || stopwatch.before ? `${stopwatch.since ? "Running" : "Stopped"}: ${span(stopwatch.elapsed())}.` : "The stopwatch has not been started.";
+      },
+    },
+    {
+      name: "list_item",
+      description: "A list kept as a note (the shopping, what to pack): add an item, tick it as done, untick it, remove it, or read what is left. \"list\": the note's title, as the user calls it; a list that does not exist yet is made when adding.",
+      parameters: {
+        type: "object",
+        properties: { list: { type: "string" }, action: { type: "string", enum: ["add", "done", "undone", "remove", "read"] }, item: { type: "string" } },
+        required: ["list", "action"],
+      },
+      run: async a => {
+        const notes = await loadNotes();
+        const title = String(a.list ?? "").trim(), act = String(a.action), what = String(a.item ?? "").trim();
+        let n = noteNamed(notes, title);
+        const ITEM = /^(\s*[-*]\s+)(\[( |x|X)\]\s+)?(.*)$/;
+        if (!n) {
+          if (act !== "add" || !what) return `No list called "${title}". The notes: ${notes.map(x => x.title).slice(0, 8).join(", ") || "none"}.`;
+          n = { title: title[0].toUpperCase() + title.slice(1), tags: ["list"], body: "" };
+          notes.push(n);
+        }
+        const rows = n.body.split("\n");
+        const at = what ? rows.findIndex(r => { const m = ITEM.exec(r); return !!m && m[4].trim().toLowerCase().includes(what.toLowerCase()); }) : -1;
+        if (act === "add") {
+          if (!what) return "Which item?";
+          // Several at once ("milk, bread and eggs"): each its own line.
+          for (const w of what.split(/\s*(?:,|;|\band\b|\be\b|\by\b|\bet\b|\bund\b)\s*/i).filter(Boolean)) rows.push(`- ${w}`);
+          n.body = rows.filter((r, i) => r.trim() || i > 0).join("\n").replace(/^\n+/, "");
+        } else if (act === "read") {
+          const its = rows.map(r => ITEM.exec(r)).filter((m): m is RegExpExecArray => !!m && !!m[4].trim());
+          const left = its.filter(m => !/x/i.test(m[3] ?? "")).map(m => m[4].trim());
+          return left.length ? `Left on "${n.title}": ${left.join(", ")}.` : `Nothing left on "${n.title}".`;
+        } else {
+          if (at < 0) return `"${what}" is not on "${n.title}".`;
+          const m = ITEM.exec(rows[at])!;
+          if (act === "remove") rows.splice(at, 1);
+          else rows[at] = `${m[1]}[${act === "done" ? "x" : " "}] ${m[4]}`;
+          n.body = rows.join("\n");
+        }
+        await saveNotes(notes);
+        return `Done: "${n.title}" updated.`;
       },
     },
     {
@@ -297,7 +432,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     } satisfies Tool] : []),
     {
       name: "find_place",
-      description: "Places near the user by name (a shop, a bar, a restaurant, a name maybe misheard), nearest first: read them back so the user picks one, then navigate.",
+      description: "Places near the user by name (a shop, a bar, a restaurant, a street, a name maybe misheard), nearest first: read them back so the user picks one, then navigate. Pass everything the user said about it, as said: the name with its street and town (\"Hazama via Savona Milano\", \"via Savona\"), never a word of it alone.",
       parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
       run: async a => {
         const found = await navigation.near(String(a.name));
@@ -307,7 +442,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
     },
     {
       name: "navigate_to",
-      description: "Navigate on the glasses to a place. Ask the user the mode if unsaid; for a place that could be one of several, find_place first.",
+      description: "Navigate on the glasses to a place: a venue, a street, an address, a town. Call it as soon as the user asks for directions; by car unless they say otherwise. \"place\": everything the user said about it, as said, with its street and town (\"Hazama via Savona Milano\", \"via Savona\").",
       parameters: {
         type: "object",
         properties: { place: { type: "string" }, mode: { type: "string", enum: ["car", "bike", "foot"] } },
@@ -390,5 +525,12 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
       },
     });
   }
-  return tools;
+  // The house is for those who have it: with nothing set up in Settings → Home, Juno has none of
+  // its tools (it then says it cannot, instead of asking for a token nobody has).
+  const absent = new Set<string>([
+    ...(hasHome() ? [] : ["home_status", "fridge_temperature", "fridge_mode"]),
+    ...(hasTv() ? [] : ["tv", "tv_watch"]),
+    ...(hasRouter() ? [] : ["router_restart"]),
+  ]);
+  return tools.filter(t => !absent.has(t.name));
 }

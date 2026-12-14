@@ -23,7 +23,7 @@ the runtime reloads the app on the glasses at once.
 | `news` | Your feeds' headlines, translated; double tap opens the article |
 | `stocks` | Your watchlist; double tap: five days drawn, then the company (ranges, volume, who it is) |
 | `notifications` | The iPhone's notifications and the apps', newest first |
-| `translate`, `transcribe` | What is said around you, translated or written; tap to listen |
+| `translate`, `captions` | What is said around you, translated into your language or written as it is said; they listen from the moment they open |
 | `timer` | A focus timer: the bar empties on the glasses by itself; a notification when done |
 | `notes` | Your Markdown as slides (`~/Documents/glyphOS/notes.md`): talks, recipes, checklists |
 | `weather` | Now, the next 12 hours, the next days (Open-Meteo, no key; your place in `runtime/config.json`) |

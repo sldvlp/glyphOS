@@ -139,6 +139,7 @@ struct gsys {
 	uint16_t juno_draw_n;                      /* bytes of it, 0: words */
 	uint8_t juno_draw_h;                       /* the panel's height with it */
 	int juno_h;                                /* the panel's height as last drawn, 0 none */
+	int64_t call_until;                        /* a call rings (L2_CALL): the left bar held refuses it, until then */
 	int64_t wait_end;                          /* Juno getting ready on the phone (L2_WAIT): until when */
 	int64_t busy_until;                        /* Juno is doing something: its sign at the top right until then */
 	int juno_drawn;                            /* the moment last drawn (its animation's step) */

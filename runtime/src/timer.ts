@@ -84,3 +84,20 @@ export function minutes(ms: number): string {
 }
 
 export const timer = new Timer();
+
+/** A stopwatch Juno keeps ("start a stopwatch", "how long has it been?", "a lap", "stop it"). */
+export const stopwatch = {
+  since: 0, before: 0, laps: [] as number[],
+  elapsed(): number { return this.before + (this.since ? Date.now() - this.since : 0); },
+  start(): void { if (!this.since) this.since = Date.now(); },
+  stop(): void { this.before = this.elapsed(); this.since = 0; },
+  lap(): number { const t = this.elapsed(); this.laps.push(t); return t - (this.laps[this.laps.length - 2] ?? 0); },
+  reset(): void { this.since = 0; this.before = 0; this.laps = []; },
+};
+/** "1 h 2 min 5 s", "3 min 12 s", "8.4 s". */
+export function span(ms: number): string {
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  if (h) return `${h} h ${m} min ${s % 60} s`;
+  if (m) return `${m} min ${s % 60} s`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}

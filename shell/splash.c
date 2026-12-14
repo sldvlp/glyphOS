@@ -6,9 +6,8 @@
  *
  * The same as the phone app's splash (companion/static/style.css, #splash):
  *
- *  100- 870 ms  the glasses drawn along their lines: the left lens round, the right one
- *  600- 900 ms  the bridge and the arms
- *  800-1200 ms  the lenses' light, a line in each
+ *  100- 750 ms  glyphOS's sign: its open ring, uncovered from the left
+ *  620-1240 ms  the four bars of sound in it, each growing from its middle
  * 1100-1800 ms  the wordmark under them rises into place as it unfolds from the centre, dim
  * 1450-2350 ms  a light runs across it and leaves it lit behind
  * 2700-3300 ms  everything folds into a line across the middle, and the line
@@ -29,6 +28,7 @@
 #include "version.h"
 
 #define ID_WORDMARK 1
+#define ID_RING 2
 #define ID_SCENE 9
 #define ID_ROOT 10
 #define GLYPH_FIRST 20
@@ -50,63 +50,53 @@ int glyphos_splash_present(struct gx_ctx *c)
 	}
 	gx_glyphs_init(&glyphs, c, GLYPH_FIRST, GLYPH_COUNT);
 
-	/* The glasses as the app draws them (a 120 x 50 drawing), 1.7 times as large, at the top. */
-	const int S10 = 17, top = 6;
-#define GX(u) (cx + ((u) - 60) * S10 / 10)
-#define GY(u) (top + (u) * S10 / 10)
-	const int gcy = GY(27);
+	/* glyphOS's sign as the app draws it (docs/logo.svg, a 120 x 120 drawing) at 0.78, at the top:
+	 * an open ring, and four bars of sound in it. */
+	const int top = 6, r = 36;
+	const int gcy = top + r + 6;
 	const int ww = ART_WORDMARK_W, wh = ART_WORDMARK_H;
-	const int wx = cx - ww / 2, wy = GY(50) + 12; /* the wordmark under the glasses */
+	const int wx = cx - ww / 2, wy = top + 97; /* the wordmark under the sign */
 	struct gx_dl d;
 
 	/* ── the scene ───────────────────────────────────────────────────── */
 	gx_dl_begin(&d, list_buf, GLYPHOS_LIST_CAP);
 
-	/* 1. The glasses, drawn along their lines as a pen would: each lens round from its right,
-	 * the right one a moment after; each piece of line comes in at its time (a clip that opens). */
-#define AT(ms) gx_clip(gx_px(0), gx_px(0), gx_px(W), gx_anim(gx_progress(1, (ms)), GX_LINEAR, 0, H))
-	const int r = 20 * S10 / 10, N = 24;
-	for (int side = 0; side < 2; side++) {
-		const int lcx = GX(side ? 88 : 32), t0 = side ? 220 : 100;
-		for (int k = 0; k < N; k++) {
-			float a0 = 6.2831853f * k / N, a1 = 6.2831853f * (k + 1) / N;
-			struct gx_opts on = AT(t0 + k * 650 / N);
-			for (int w = 0; w < 5; w++) { /* 5 rings 0.6 px apart: a 3 px line, no gaps */
-				float rr = (float)r - 0.6f * (float)w;
-				gx_dl_line(&d, gx_px(lcx + (int)lroundf(rr * cosf(a0))), gx_px(gcy + (int)lroundf(rr * sinf(a0))),
-					   gx_px(lcx + (int)lroundf(rr * cosf(a1))), gx_px(gcy + (int)lroundf(rr * sinf(a1))), 15, &on);
-			}
+	/* 1. The ring: six circles one inside the other (a 6 px line), cut where the sign opens — the
+	 * chord between its two ends is upright, so a clip does it — with a round end at each. It is a
+	 * list of its own, and the scene uncovers it from the left. */
+	const int chord = cx + r * 853 / 1000;
+	{
+		struct gx_dl ring;
+		static uint8_t ring_buf[256];
+		gx_dl_begin(&ring, ring_buf, sizeof ring_buf);
+		struct gx_opts cut = gx_clip(gx_px(0), gx_px(0), gx_px(chord), gx_px(H));
+		for (int w = 0; w < 6; w++) {
+			const int rr = r - w;
+			gx_dl_round_rect(&ring, gx_px(cx - rr), gx_px(gcy - rr), (uint16_t)(2 * rr + 1), (uint16_t)(2 * rr + 1),
+					 &(struct gx_rr){.fill = 0, .border = 15, .radius = (uint16_t)rr, .outside = -1}, &cut);
 		}
-		/* Its light: a line across it, drawn out from the left. */
-		struct gx_opts beam = gx_clip(gx_px(GX(side ? 79 : 23)), gx_px(0),
-					      gx_anim(gx_progress(400, 800), GX_EASE_OUT_CUBIC, 0, 18 * S10 / 10), gx_px(H));
-		gx_dl_round_rect(&d, gx_px(GX(side ? 79 : 23)), gx_px(GY(28) - 3), (uint16_t)(18 * S10 / 10), 7,
-				 &(struct gx_rr){.fill = 14, .border = -1, .radius = 3, .outside = -1}, &beam);
-	}
-	/* The bridge, from the left lens to the right one, and the arms, out from the lenses. */
-	static const int8_t bridge[][2] = {{52, 23}, {55, 20}, {58, 18}, {60, 18}, {62, 18}, {65, 20}, {68, 23}};
-	static const int8_t arms[2][2][2] = {{{12, 25}, {2, 21}}, {{108, 25}, {118, 21}}};
-	for (int t = -1; t <= 1; t++) {
-		for (int k = 0; k + 1 < 7; k++) {
-			struct gx_opts on = AT(600 + k * 50);
-			gx_dl_line(&d, gx_px(GX(bridge[k][0])), gx_px(GY(bridge[k][1]) + t), gx_px(GX(bridge[k + 1][0])),
-				   gx_px(GY(bridge[k + 1][1]) + t), 15, &on);
+		for (int e = -1; e <= 1; e += 2) { /* its two ends, round */
+			const int ex = cx + (r - 3) * 853 / 1000, ey = gcy + e * (r - 3) * 522 / 1000;
+			gx_dl_round_rect(&ring, gx_px(ex - 3), gx_px(ey - 3), 7, 7,
+					 &(struct gx_rr){.fill = 15, .border = -1, .radius = 3, .outside = -1}, NULL);
 		}
-		for (int a = 0; a < 2; a++) {
-			for (int k = 0; k < 3; k++) { /* each arm in three pieces, outward */
-				struct gx_opts on = AT(600 + k * 80);
-				int x0 = arms[a][0][0] * 10 + (arms[a][1][0] - arms[a][0][0]) * 10 * k / 3;
-				int y0 = arms[a][0][1] * 10 + (arms[a][1][1] - arms[a][0][1]) * 10 * k / 3;
-				int x1 = arms[a][0][0] * 10 + (arms[a][1][0] - arms[a][0][0]) * 10 * (k + 1) / 3;
-				int y1 = arms[a][0][1] * 10 + (arms[a][1][1] - arms[a][0][1]) * 10 * (k + 1) / 3;
-				gx_dl_line(&d, gx_px(cx + (x0 - 600) * S10 / 100), gx_px(top + y0 * S10 / 100 + t),
-					   gx_px(cx + (x1 - 600) * S10 / 100), gx_px(top + y1 * S10 / 100 + t), 15, &on);
-			}
+		size_t n = gx_dl_end(&ring);
+		if (!n || !gx_upload(c, ID_RING, ring_buf, (uint32_t)n)) {
+			return -1;
 		}
 	}
-#undef AT
-#undef GX
-#undef GY
+	struct gx_opts uncover = gx_clip(gx_px(cx - r - 2), gx_px(0), gx_anim(gx_progress(650, 100), GX_EASE_OUT_CUBIC, 0, 2 * r + 8), gx_px(H));
+	gx_dl_list(&d, ID_RING, &uncover);
+	/* The four bars, each growing from its middle, one after the other. */
+	static const int8_t bars[4][2] = {{-13, 8}, {1, 19}, {15, 11}, {30, 5}}; /* from the centre; half its height */
+	for (int k = 0; k < 4; k++) {
+		const int bx = cx + bars[k][0] - 3, hh = bars[k][1] + 3;
+		struct gx_timing grow = gx_progress(350, 620 + k * 90);
+		struct gx_opts open_ = gx_clip(gx_px(bx), gx_anim(grow, GX_EASE_OUT_CUBIC, gcy, gcy - hh), gx_px(6),
+					       gx_anim(grow, GX_EASE_OUT_CUBIC, 0, 2 * hh));
+		gx_dl_round_rect(&d, gx_px(bx), gx_px(gcy - hh), 6, (uint16_t)(2 * hh),
+				 &(struct gx_rr){.fill = 15, .border = -1, .radius = 3, .outside = -1}, &open_);
+	}
 
 	/* 2. Then the wordmark under them: rises 16 px as it unfolds from the centre, dim. */
 	struct gx_timing rise = gx_progress(700, 1100);

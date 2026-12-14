@@ -990,6 +990,15 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 	if (g == GESTURE_NONE) {
 		return;
 	}
+	/* A call rings: the left bar held refuses it (the host tells the iPhone), whatever is on show. */
+	if (g == GESTURE_LONG_PRESS && left && s->call_until && now < s->call_until) {
+		s->call_until = 0;
+		s->home_block = true; /* held on to 3 s: nothing more */
+		if (s->port.right) {
+			send2(s, L2_INPUT, 10);
+		}
+		return;
+	}
 	if (!s->v.on) {
 		screen_on(s, now); /* any gesture wakes the screen */
 		return;
@@ -1141,7 +1150,8 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 			char *line = s->dash.line[sec][s->dash.count[sec]++];
 			for (size_t j = 0; j < k; j++) {
 				uint8_t c = m[at + j];
-				line[j] = (char)(c >= 32 && c < 127 ? c : '?');
+				/* Latin-1 as it comes ("capacità" was shown as "capacit?"): only what is not a letter goes. */
+				line[j] = (char)((c >= 32 && c < 127) || c >= 0xa0 ? c : '?');
 			}
 			line[k] = 0;
 			at += n;
@@ -1223,6 +1233,10 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 		}
 		return true;
 	}
+	case L2_CALL:
+		/* Rings for a minute at most: the host says when it is over, and may be gone by then. */
+		s->call_until = len >= 2 && m[1] ? now + 60000 : 0;
+		return true;
 	case L2_WAIT: {
 		unsigned left = len >= 3 ? (unsigned)(m[1] | m[2] << 8) : 0;
 		int64_t end = left ? now + (int64_t)left * 1000 : 0;
@@ -1775,7 +1789,9 @@ static bool badge_overlay(struct gsys *s, int64_t now, uint8_t *fb, bool drew)
 	s->badge_drawn = sec;
 	/* Doing something: the sign alone, no time beside it. */
 	char t[12];
-	int n = busy ? 0 : snprintf(t, sizeof t, sec >= 3600 ? "%d:%02d:%02d" : "%02d:%02d", sec >= 3600 ? sec / 3600 : sec / 60,
+	/* Getting ready: the sign alone too. Every time shown beside it was wrong ("00:25", then three
+	 * minutes more): it is ready when the sign goes, and Juno says so. */
+	int n = busy || waiting ? 0 : snprintf(t, sizeof t, sec >= 3600 ? "%d:%02d:%02d" : "%02d:%02d", sec >= 3600 ? sec / 3600 : sec / 60,
 			 sec >= 3600 ? sec / 60 % 60 : sec % 60, sec % 60);
 	t[n] = 0;
 	/* Top right (by the battery), the sign and the time, over a black box; done: it blinks. */

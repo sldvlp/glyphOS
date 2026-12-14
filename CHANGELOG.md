@@ -1,5 +1,256 @@
 # Changelog
 
+## 1.1.4 (2026-12-14)
+
+- **Captions**, a new app: what is said around you, written on the lenses as it is said, in its
+  own language. It listens from the moment it opens; a double tap clears the page. Juno opens it
+  ("open the captions", "apri i sottotitoli"). It takes the place of the old Transcribe app;
+- **local only**: the online language models are gone (ChatGPT, Claude, DeepSeek, their keys, the
+  settings for them). Speech and answers run on the phone, or on a computer of yours at home.
+  Settings saved before, with a service or a key in them, go back to the phone's own models and
+  the keys are dropped;
+- **Settings → Home**, optional and on its own: LG ThinQ appliances, the LG television, the router,
+  each in its own card. What is left empty Juno has no tools for (it used to ask for a token nobody
+  had);
+- battery: the phone's connection rests with the lens (asleep for twenty seconds, the arm answers
+  one turn in five, and every turn again the moment anything happens), and glasses lying still
+  have their head watched four times less often. The arm's log says "resting" when it does;
+- the phone app: every text now has its Italian, Spanish, French, German and Portuguese (some
+  eighty did not, in one language or all; `make check-i18n` keeps it so); Juno's question field
+  has the whole width; a stock's name is no longer cut to one letter; a table's values stay on
+  one line;
+- Juno's bar charts: a label no longer runs under its bar, and a unit that is a word has its
+  space ("6200 steps"); the News list sits lower under its title; the Translator's last English
+  line on the lenses is translated;
+- the simulator can be asked, spoken to and placed on a map (POST /ask, /say, /gps, /call on the
+  runtime's port), and `tools/demo.py` films every app and Juno in a made-up world
+  (`tools/demo/world.mjs`): the site's films;
+- a [disclaimer](DISCLAIMER.md), in the README, on the site and in the installer, which now wants
+  a typed "yes"; the site (docs/) shows every feature;
+- credit where it is due: glyphOS took code from JohnRThomas's open-source G1 firmware (the network
+  core is his): in the README's credits, on the site, in firmware/net_core/README.md;
+- for TestFlight and the App Store: `scripts/companion.sh store` builds the app without the location
+  service kept on to stay awake (it stays alive on the Bluetooth link), with glyphOS's version and
+  a build number of its own; the app's iOS version is glyphOS's in every build; a privacy page on
+  the site; docs/RELEASING.md says how a version is released, start to end.
+
+## 1.1.3 (2026-12-13)
+
+- "put Stranger Things on Netflix", "a lo-fi playlist on YouTube": found by name and opened on the
+  television by the link those two apps take (the others only open);
+- Stocks: on a company's page the figures no longer sit on their labels (one column, each value
+  under its label); News: the line under a headline no longer touches it or the frame;
+- the app's own lens said 1.1.2 in an app and glasses at 1.1.3: it is built again with every
+  version now (scripts/version.sh);
+- the television: channels (up, down, a number, a name), the remote's buttons to move inside an
+  app, text into its search box; the fridge: a warning with a setting that is not safe for food;
+- the right arm's touch bar: a controller that does not start has its power cut for real and
+  given back (the bus held low meanwhile) before its firmware is written again. Its registers
+  read different garbage at every start, as a chip does that browned out and never lost power.
+
+## 1.1.2 (2026-12-13)
+
+- Juno's sign turned off-centre while thinking; the app's lens showed the Home, lit, over glasses
+  whose screen was off (and an empty battery); a bar touched by mistake was "Grazie." (what Whisper
+  writes when nobody speaks: such a transcript is now nothing heard);
+- the home connection: Juno says whether the internet answers and how the line is as the router
+  (Iliadbox) sees it, and restarts the router when asked (its own local API, at home only);
+- Juno runs a shortcut of the iPhone's Shortcuts app by name;
+- the television (LG, webOS): Juno turns it on and off, sets the volume, opens an app or an input,
+  pauses, straight to it on the home network (its address in Settings, Keys);
+- the Translator runs by itself from when it opens to when it is left (no pause), and has a
+  language to translate into of its own;
+- Translator and Teleprompter have their icons on the lenses;
+- Translator: the iPhone's own translator (on the phone, at once) does the translating, the
+  language model only where its languages are not downloaded; what was said shows at once, above,
+  under its language's name in the user's language, a hairline, and the subtitles below;
+- the right arm's touch bar: what goes wrong starting its controller is kept and said again in
+  the log every five minutes (the lines of the start were gone by the time the log was read), and
+  the microphone no longer fills the log at every touch.
+
+## 1.1.1 (2026-12-13)
+
+- a notification that comes in is read on the lenses: who and what, on Juno's panel, the screen lit
+  for it and off again right after (only a screen that was off; not if the head went up meanwhile);
+- a call coming in: who, for as long as it rings; the left bar held refuses it on the iPhone;
+- the glasses on the phone: with no glasses connected, the app's own lens is the glasses (glyphOS
+  itself, as the right arm runs it). The apps, the Home and Juno work on it; the two bars under it
+  are its touch bars. The real glasses connecting take over;
+- Juno through the phone's microphone: "Speak" on its page (or the right bar held, on the phone);
+- the house: Juno reads and sets LG's appliances (the fridge: how it is, its temperatures, express
+  freeze) through LG's ThinQ Connect API, with a token of the user's own in Settings, Keys;
+- Stocks: what is typed in the list is looked up — a ticker as the broker shows it ("VGLA"), an
+  ISIN ("IE000VAHT5T0") or a name — and the symbol the prices are under is the one kept.
+
+## 1.1.0 (2026-12-12) — the battery
+
+The arms' own log said it: with the screen off, the microphone off and no phone, an arm lost one
+to two percent every five minutes. Nothing was ever switched off.
+
+- the panel's power goes off three seconds after the lens goes black, and comes back (a tenth of
+  a second) when there is something to show. Until now a dark lens was a panel powered and
+  scanning black, all day;
+- with the lens asleep the arm looks around 20 times a second (the master, for the head) or 4
+  (the slave, and either arm in the case), not 50. A touch, a message or the other arm's view
+  still wake it at once;
+- no serial port: nothing is wired to it, and left listening it kept the fast clock running;
+- glasses lying still go dark after 45 seconds, and stay dark until they move. "Still" is now
+  measured from where they last moved, not from one reading to the next (that was the sensor's
+  noise: glasses on a table "moved" for ever), and going dark no longer counted as moving (which
+  lit a lens lying face up again a moment later, for ever);
+- a lit lens turned on its side (folded in a hand, in a pocket) goes dark: sideways was only
+  asked before lighting.
+
+## 1.0.9 (2026-12-12) — the phone hot and Juno deaf after every update; the app tidied
+
+- after each install of the app iOS throws away what Core ML compiled for the Neural Engine,
+  and Whisper's first load compiled it again: minutes with the phone hot, "loading the
+  transcription…" and Juno deaf. Now a new build starts Whisper on the GPU in seconds, and the
+  compiling is done half a minute later behind the one already hearing (with 3 GB free, which
+  this phone has), the two swapped when it is done;
+- the GPS was on all day. What keeps the app running with the phone locked was the location
+  plugin's watcher, which always asks for the best accuracy; and the Navigator's own watcher,
+  started by opening its page or looking for a place, was never stopped. Now the iPhone keeps
+  the app going on the coarsest position (the masts and the Wi-Fi, the GPS off), and the
+  Navigator's GPS goes off by itself a minute and a half after a look, unless a route is on;
+- the Home is not among the apps: "Customize the Home", in the glasses' card, opens its layout;
+- an app on the lenses is closed from the phone: its page's button reads "Close on the glasses",
+  and a tile with no page of its own, tapped while it is on the lenses, closes it;
+- "Make your own widget" is gone (it made nothing the widgets do not already do);
+- a tile's glow no longer runs for ever (a shadow redrawn at every frame, for nothing);
+- some twenty lines of the app that were still in English in the other five languages.
+
+## 1.0.8 (2026-12-12) — "start translating"
+
+- said to Juno ("inizia a tradurre", "avvia il traduttore", "start translating", or any way the
+  model understands it): the Translator app opens, listening at once, and goes on by itself until
+  it is paused (a tap) or left. Juno's own panel no longer does the translating.
+
+## 1.0.7 (2026-12-12) — fewer apps, two that matter
+
+- gone: Agenda (the calendar is on the Dashboard), Lists, Stopwatch, Focus, Prompter; the Timer is
+  not among the phone's apps again (Juno keeps it, at the top of every screen);
+- lists are part of Notes and of Juno: a note with "- " lines is ticked off on the glasses (tap
+  the next item, double tap ticks it; the tick is kept in the note), and Juno adds to a list,
+  ticks, unticks, removes and reads what is left (`list_item`: "add milk to the shopping");
+- the stopwatch is Juno's (`stopwatch`: "start a stopwatch", "a lap", "how long has it been?");
+- **Translator** (apps/translate, back among the phone's apps): whatever language is spoken
+  comes up in the user's — the app's language, the one the Dashboard and every app are in — as
+  subtitles, in pieces of three seconds at most; the newest line bright, the ones before above
+  it, what was actually said small at the top. Tap: pause. Double tap: a clean page;
+- **Teleprompter** (apps/teleprompter): the speech is written in the phone app; on the glasses
+  it hears the user read (2.5 s pieces, in their language), finds the words in the text — from a
+  little behind to seventy words ahead, the nearest match — and scrolls to them. Tap: a line on
+  by hand. Double tap: listening on and off.
+
+## 1.0.6 (2026-12-12) — the sign on the lenses, six more apps, and everything to hand it to others
+
+The glasses
+- the boot splash draws glyphOS's sign (the open ring, its four bars growing) where the glasses
+  were drawn; the ring is six circles and a clip, a twentieth of the list the old drawing took.
+
+Apps (they run on the phone, as the others do)
+- Agenda: the day's events from the phone's calendars; tap the next day, double tap today;
+- Lists: every note with "- " lines is a list to tick off, the ticks kept in the note ("- [x]");
+- Stopwatch, with laps; Focus, 25 minutes of work and 5 of break, saying so when a part ends;
+- Prompter: a note a few lines at a time, turning its own pages at the pace of speech;
+- Timer: it was an app all along, and is among the phone's now.
+
+The app
+- Juno's page lists what Juno can do, each thing with how to ask for it, and the languages:
+  Italiano, English, Español, Français, Deutsch, Português — every line in all six.
+
+For everyone else
+- `installer/`: `install.py` (macOS, Windows, Linux) with `install.sh` and `install.bat`. It makes
+  its own Python environment, downloads the latest release and sends it to both arms;
+- `release/` holds each build's package, the bridge and the version; pushed to main, GitHub makes
+  the release from them (`.github/workflows/release.yml`), with the changelog's part as its notes;
+- `docs/index.html`: the site (English and Italian), for GitHub Pages from /docs;
+- `tools/demo.py`: a film of glyphOS from the simulator with the apps running — the one in the
+  README (`docs/media/glyphos-apps.mp4`). The runtime opens an app on `POST /open?app=Name`;
+- the README: installing, what Juno can do (English and Italian), the languages, the apps.
+
+## 1.0.5 (2026-12-12) — Juno uses its tools; one page turn everywhere; the app redone in parts
+
+Juno
+- on the phone's own model it first says what the request is about (one word: places, stocks,
+  news, weather, the Dashboard, notes, time, apps, mail, the web, other) and then gets only that
+  subject's tools — three or four instead of thirty. Given all of them it often answered from
+  memory ("Hazama is not a place in Milan", a headline nobody wrote);
+- every tool it runs is logged with what it was given and what it answered;
+- places: what was said is tried as said, then as it may have been meant — without the venue's
+  street and town, with "via" in front, with or without a silent first letter ("Azama");
+- "open Stocks on Microsoft": the app opens on that company's chart, and follows it if it did not;
+- "the news": today's headlines from the user's own sources (todays_news), not invented ones;
+- getting ready: one sentence saying what it is doing and that Juno will say when it can hear.
+  No seconds, on the phone or on the lenses (every figure shown was wrong).
+
+The glasses
+- one page turn in every app (Weather, Stocks, News, Notes, Notifications): the page on show
+  sinks and is wiped from the top, the next comes down behind the same edge.
+
+The app
+- the sign: an open ring with four bars of sound. The logo (docs/logo.svg), the app's icon, the
+  splash, and Juno's face on its page, moving as it listens, thinks and answers;
+- Juno's page: its state at the top ("Ready", or "Not ready yet" and why), the talk with each turn
+  at its own height and tables that stay inside their bubble, the audio tools folded away;
+- Settings: "Juno's resources" (AI model, transcription model) and "Keys (optional)" — OpenAI,
+  DeepSeek, Anthropic, each used only for its own service;
+- the Home's cards and tiles come in one after the other; what is tapped answers.
+
+## 1.0.4 (2026-12-12) — the microphone left on, and Juno talking to itself
+
+- the right arm's microphone stayed on all day: a finger on a bar primes it for Juno, and the
+  left bar's "finger off" could be lost between the arms. Priming now ends by itself after 4 s;
+- the arm logs its battery every five minutes, with how long the screen was lit and the
+  microphone on in between;
+- Dashboard lines keep their accented letters ("capacità" was drawn "capacit?");
+- Stocks: each figure under its label (a long range ran into "MIN-MAX OGGI");
+- Juno: an answer written about the user instead of to him ("Chiedi all'utente se intendeva…")
+  is said again by the model, to the person; its panel goes away sooner (2.5 s + 45 ms a letter,
+  14 s at most; it was up to 25 s); "Giono" is its name too.
+
+## 1.0.3 (2026-12-12) — an arm that says why it fell over
+
+- the arm's log is kept in RAM that a restart leaves alone: after a fall, its last lines are
+  still there (before the next "*** Booting"), read as before with `scripts/glasses.sh log R`;
+- every start says why it started ("started (reset reason 0x..)"), not only the second in a row;
+- the head-up line also says the most heap ever in use: the figure needed before taking RAM back
+  from the 192 KB heap (the firmware is at 97.8% of its RAM);
+- `scripts/build.sh` builds the bridge with every build, and `scripts/update.sh` falls back to
+  it by itself (`scripts/unblock.sh`) when the glasses will not take the full image.
+
+## 1.0.2 (2026-12-12) — why 1.0.0 would not take an update, and the way out
+
+Found, not guessed: built again exactly as 1.0.0 was, its last variables end at 0x200702C0. From
+0x20070000 on, 64 KB of RAM belong to both cores of the chip: it is where the network core puts
+every Bluetooth packet it hands to the application. `prj.conf` said that area was 8 KB at the top
+(`CONFIG_RPMSG_NRF53_SRAM_SIZE=0x2000`), so the linker believed the application could grow to
+0x2007e000 and never complained. Up to 0.9.9 it ended below 0x20070000 by luck. 1.0.0 added 10 KB
+(the longer sound queue) and went 704 bytes past it.
+
+What sits in those 704 bytes: the headers of Bluetooth's last outgoing buffers, the record of the
+open connection (ATT), the pending requests, the display server's event queue. One packet in 32
+from the network core lands exactly there. A short one overwrites things not in use; one longer
+than about 130 bytes overwrites the connection's record, and the arm falls over at the next thing
+it does with it. An update is thousands of long packets: 1.0.0 could not survive one. That is
+also why 64-byte writes got furthest, why a left arm sometimes did not come up, and why the phone
+link was shaky on 1.0.0. None of the earlier explanations (the erase, the radio, the logging, the
+redraws) was the cause.
+
+- the shared area is declared at its true size, 64 KB: the application's RAM ends at 0x20070000
+  and a build that does not fit fails to link ("region RAM overflowed") instead of shipping;
+- the firmware is now at 97.8% of that RAM (10 KB free): anything that adds static RAM has to
+  take it from somewhere, the 192 KB heap first;
+- `firmware/src/bridge.c`, `scripts/build.sh bridge`: glyphOS with updates only, 160 KB instead
+  of 400. On 1.0.0 an upload reached 160 KB about one time in two, so the bridge gets in within a
+  few tries, and from the bridge the real firmware goes in normally;
+- `scripts/unblock.sh` does both steps, one arm at a time, trying again by itself;
+- `ota.sh flash --fresh` (restart the arm, send at once) and `--goes N`; `ota.sh flash` with no
+  file never picks the bridge;
+- with 1.0.1's changes, which never reached the arms: the progress screen every tenth, the sound
+  queue back to 1.3 s. Logging is immediate again (the lean build was for a cause that was not it).
+
 ## 1.0.0 (2026-12-10) — where this stands
 
 The glasses run 1.0.0 and work. The app is 1.0.0 and matches them. The change that mattered — the

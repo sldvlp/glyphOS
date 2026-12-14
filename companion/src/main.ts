@@ -7,7 +7,7 @@ import { App as Cap } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { config, onConfig } from "../../runtime/src/config.ts";
 import { setStatusSource, type ArmTech } from "../../runtime/src/status.ts";
-import { setDeviceModel, setWhisper, whisperLeft } from "../../runtime/src/ai.ts";
+import { missing, setDeviceModel, setWhisper, transcribe } from "../../runtime/src/ai.ts";
 /** "google/gemma-3-1b-it-GGUF/…q4_k_m.gguf" -> "gemma-3-1b-it". */
 const shortModel = (m: string) => (m.split("/")[1] ?? m).replace(/-GGUF$/i, "");
 import { visualHtml } from "../../runtime/src/visual.ts";
@@ -26,10 +26,12 @@ import { wav } from "../../runtime/src/audio.ts";
 import { lastAudio } from "../../runtime/src/status.ts";
 import { headlines, KNOWN_FEEDS, newsFeeds, sourceOf, type Feed } from "../../runtime/src/news.ts";
 import { money, pct, quote, shortName } from "../../runtime/src/stocks.ts";
+import { PhoneMic } from "./phonemic.ts";
+import { resolveSymbol } from "../../runtime/src/company.ts";
 import { weatherWords } from "../../runtime/src/dashboard.ts";
 import type { CustomWidget, DashPlace } from "../../runtime/src/config.ts";
 import { Pair, type Arm } from "./ble.ts";
-import { AUTO_BIG, AUTO_SMALL, cities, geocode, GEMMA_4B, keepRunning, placeAt, loadSettings, mobileApps, probeNative, readText, saveSettings, useMobilePlatform, writeText } from "./mobile.ts";
+import { AUTO_BIG, AUTO_SMALL, cities, geocode, GEMMA_4B, canKeepRunning, keepRunning, placeAt, loadSettings, mobileApps, probeNative, readText, saveSettings, useMobilePlatform, writeText } from "./mobile.ts";
 import { GlyphNative, toBase64 } from "./native.ts";
 import { Lens } from "./lens.ts";
 import { setLanguage, t } from "./i18n.ts";
@@ -72,9 +74,7 @@ setLanguage(config().ai.me || (navigator.language || "it").slice(0, 2));
 // own speech recognizer): the default wherever no other service was set up (no key).
 {
   const ai = config().ai;
-  const unset = (p: { provider: string; key?: string; url?: string }) =>
-    ((p.provider === "openai" || p.provider === "anthropic" || p.provider === "deepseek") && !p.key) ||
-    (p.provider === "local" && !p.url);
+  const unset = (p: { provider: string; url?: string }) => p.provider === "local" && !p.url;
   const chat = unset(ai.chat) && native.chat ? { provider: "device" as const, model: "qwen2.5-1.5b" } : ai.chat;
   const speech = unset(ai.speech) && native.speech ? { provider: "device" as const } : ai.speech;
   if (chat !== ai.chat || speech !== ai.speech) await saveSettings({ ai: { ...ai, chat, speech } });
@@ -111,8 +111,21 @@ const renderSoon = () => { if (!renderLater) renderLater = setTimeout(() => { re
 const trace: string[] = [];
 const traced = (line: string) => { trace.push(`${(performance.now() / 1000).toFixed(3)}  ${line}`); if (trace.length > 1500) trace.splice(0, 300); saveLog(); };
 // Juno's state as it changes, with the memory iOS still lets the app take (it closes the app at 0).
+/** Juno's page: its sign moving as it listens or thinks, and whether it can be used — and if not, why. */
+const junoShown = () => {
+  const g = document.getElementById("juno-glyph"), st = document.getElementById("juno-state"), why = document.getElementById("juno-why");
+  if (!g || !st || !why) return;
+  const lack = missing("speech") ?? missing("chat");
+  const s = juno.state as string;
+  const now = s === "listening" ? "listening" : s === "sending" || s === "thinking" ? "thinking" : s === "answer" ? "answer" : lack ? "off" : "idle";
+  g.dataset.state = now;
+  st.textContent = t({ listening: "Listening", thinking: "Thinking", answer: "Answering", off: "Not ready yet", idle: "Ready" }[now]!);
+  why.textContent = now === "off" ? lack! : "";
+};
+setInterval(junoShown, 2000);
 let junoWas = "";
 juno.onChange(() => {
+  junoShown();
   if (juno.state === junoWas) return;
   junoWas = juno.state;
   const st = juno.state;
@@ -133,7 +146,7 @@ GlyphNative.lastCrash().then(r => {
   if (lastStep && !/done$/.test(lastStep)) log(`the last run ended during: ${lastStep}`);
 }).catch(() => {});
 function traceTail(): string[] { return trace.slice(-60).map(t => `trace ${t}`); }
-pair.onMessage = m => {
+const incoming = (m: Uint8Array): void => {
   if (m[0] === L2.VIEW) return lens.view(m.subarray(1)); // what the lenses show: the app's lens
   if (m[0] === L2.FRAME) return; // pixels: not asked for any more
   const came = performance.now();
@@ -151,12 +164,65 @@ pair.onMessage = m => {
     return glasses.received(m);
   }).catch(e => log(`message: ${(e as Error).message}`)).then(() => { if (m[0] !== L2.AUDIO) renderSoon(); });
 };
+pair.onMessage = incoming;
 
 // ── what the lenses show: the app's own lens (glyphOS in WebAssembly, following the glasses) ──
 
 const lens = new Lens($("#mirror") as HTMLCanvasElement);
 lens.onLive = () => $("#mirror").parentElement!.classList.add("live");
-lens.load().then(() => lens.keepTicking()).catch(e => log(`lens: ${(e as Error).message}`));
+const lensReady = lens.load().then(() => lens.keepTicking()).catch(e => log(`lens: ${(e as Error).message}`));
+
+// ── the glasses on the phone ──────────────────────────────────────────────────
+// No glasses at hand: the app's lens is the glasses (glyphOS itself, in WebAssembly, as the right
+// arm runs it). The apps, the Home and Juno work on it as on the real ones; the bars under it are
+// its touch bars. The real glasses connecting take over.
+let onPhone = false;
+const usable = () => pair.ready || onPhone;
+const phoneMic = new PhoneMic();
+function phoneGlasses(on: boolean): void {
+  if (on === onPhone) return;
+  onPhone = on;
+  lens.master(on);
+  $("#glasses-card").classList.toggle("on-phone", on);
+  if (on) glasses.hello();
+}
+lens.onEvent = m => {
+  if (!onPhone) return;
+  // The right bar held and let go: Juno, heard by the phone's microphone.
+  if (m[0] === L2.INPUT && (m[1] === 6 || m[1] === 7)) return void speakToJuno(m[1] === 6);
+  incoming(m);
+};
+
+/** Juno through the phone's microphone: start, and at the stop what was said goes to it as written. */
+let hearing = false;
+async function speakToJuno(start: boolean): Promise<void> {
+  const b = document.querySelector<HTMLButtonElement>("#ask-mic");
+  if (start) {
+    if (phoneMic.on) return;
+    try { await phoneMic.start(); } catch (e) { return toast(`${t("The microphone")}: ${(e as Error).message}`); }
+    b?.classList.add("live");
+    if (b) b.textContent = t("Stop");
+    return;
+  }
+  if (!phoneMic.on || hearing) return;
+  hearing = true;
+  b?.classList.remove("live");
+  if (b) b.textContent = "…";
+  try {
+    const pcm = await phoneMic.stop();
+    if (pcm.length < 4000) return; // a quarter of a second: nothing said
+    const heard = await transcribe(pcm, config().ai.me || undefined);
+    const text = heard.text.trim();
+    if (!text) return toast(t("Nothing heard"));
+    askFromPhone?.(text);
+  } catch (e) {
+    toast((e as Error).message);
+  } finally {
+    hearing = false;
+    if (b) b.textContent = t("Speak");
+  }
+}
+let askFromPhone: ((text: string) => void) | null = null;
 pair.onSent = m => lens.host(m);
 (window as any).glyphLens = lens; // for looking into it (Safari's inspector)
 
@@ -167,16 +233,19 @@ function mirror(on: boolean): void {
 pair.onChange = () => {
   // An arm (re)connected: both get the hello, the tabs, the time and the Dashboard again.
   if (pair.ready) {
+    phoneGlasses(false); // the real ones: the app's lens follows them again
     glasses.hello();
     mirror(document.visibilityState === "visible");
   }
-  if (!pair.ready && glasses.connected) glasses.lost();
+  if (!pair.ready && glasses.connected && !onPhone) glasses.lost();
+  if (!pair.ready) phoneGlasses(true);
   render();
   if (pair.ready) refreshInfo();
 };
 
 await glasses.load();
 dashboard.start();
+void lensReady.then(() => { if (!pair.ready) phoneGlasses(true); });
 // Every 20 s: the glasses know the app answers (Juno can work; crossed out on the lenses if not, firmware app_alive).
 setInterval(() => glasses.tick(), 20_000);
 
@@ -247,10 +316,10 @@ declare const __OS_VERSION__: string, __APP_VERSION__: string;
 const ICONS: Record<string, string> = {
   Dashboard: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15V11M11 15V9M15 15v-3"/>',
   // Juno: a lens with three bars of sound in it (the same sign, alive, on the glasses' panel).
-  Juno: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 10.5v3M12 8v8M15.5 10.5v3"/>',
+  Juno: '<path d="M19.6 7.2A9.2 9.2 0 1 0 19.6 16.8"/><path d="M8.4 10v4M12 7.2v9.6M15.6 9.2v5.6M19.6 10.8v2.4"/>',
   Navigator: '<path d="M4 11l16-7-7 16-2-7z"/>',
   Translate: '<path d="M4 6h9M8.5 4v2M6 6c.8 3 3 5.5 6 7M11 6c-.8 3-3 5.5-6 7"/><path d="M13 20l4-9 4 9M14.5 17h5"/>',
-  Transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>',
+  Captions: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 11.5h4M13.5 11.5H17M7 15h7M16.5 15h.5"/>',
   Notes: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/>',
   Timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2h4"/>',
   Notifications: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5h4"/>',
@@ -260,15 +329,15 @@ const ICONS: Record<string, string> = {
   News: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 9.5h8M8 13h8M8 16.5h5"/>',
   Stocks: '<path d="M4 19.5h16"/><path d="M5 15l4.5-4.5 3.5 3 6-6.5"/><path d="M15 7h4v4"/>',
   Mac: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+  Teleprompter: '<rect x="4" y="4" width="16" height="12" rx="2.5"/><path d="M8 8h8M8 12h5M9 20l3-4 3 4"/>',
 };
 const ABOUT: Record<string, string> = {
   Juno: "Juno is glyphOS's own assistant, over everything: hold the right touch bar anywhere (the Dashboard, a page, an app) and speak; let go and it answers in a panel at the bottom of the lenses (a tap: the next page; a double tap: away). It runs glyphOS: apps, the weather, timers, notes and mails, the way somewhere, the stocks it follows, the news feeds, the Dashboard's widgets; it searches the web for the rest. Or write to it here.",
-  Translate: "Opens listening: what people say around you comes on the lenses in their language, and under it the translation into yours. Tap to pause. Hold the bar to translate what you say.",
-  Transcribe: "The words around you, written on the lenses. Tap to start and stop.",
-  Timer: "A timer on the lenses: tap to start and stop.",
+  Translate: "The translator. Whatever language is spoken around you comes up on the lenses in yours, as subtitles, while it is being said. It starts by itself and never pauses. Double tap: a clean page.",
+  Captions: "Live captions. What people around you say is written on the lenses while they say it, in their own language. It starts by itself when it opens. Double tap: a clean page.",
   Weather: "The weather in the city you pick here.",
   Notifications: "Every notification on hand, the newest first: the phone's (also those already there when the glasses connected), the timer's, the apps'. Tap the next one, double tap to read it. Cleared on the phone, gone here.",
-  Hello: "A test app.",
+  Teleprompter: "A teleprompter that follows your voice. Write your speech here, open it on the glasses and read it out loud: the text moves on as you speak.",
 };
 const icon = (name: string) =>
   `<svg viewBox="0 0 24 24">${ICONS[name] ?? `<text x="12" y="17" text-anchor="middle" font-size="15" fill="currentColor" stroke="none">${name[0]}</text>`}</svg>`;
@@ -350,20 +419,24 @@ function render(): void {
   updateNeeded(off);
   $("#status-line").textContent = pair.ready
     ? `${t("Connected")}${r?.safe ? ` · ${t("safe mode")}` : ""}${pair.arms.L?.connected ? "" : ` · ${t("right only")}`}`
-    : searching ? "Looking for the glasses…" : "Glasses not connected";
+    : searching ? "Looking for the glasses…" : onPhone ? "No glasses: the apps run here, on the phone" : "Glasses not connected";
   $("#connect").textContent = pair.ready ? "Disconnect" : searching ? "Looking…" : "Connect";
   $<HTMLButtonElement>("#connect").className = `${pair.ready ? "ghost" : "primary"} wide`;
 
   // The apps: the Dashboard (the glasses' Home) first.
   // Juno: its page here (chat, memory, audio); not an app on the glasses (the right bar held, anywhere).
-  const apps = [{ name: "Dashboard", tab: 0 }, { name: "Juno", tab: -1 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
+  // (The Home is not an app: "Customize the Home", in the glasses' card, sets what it shows.)
+  const apps = [{ name: "Juno", tab: -1 }, ...glasses.appNames.map((name, k) => ({ name, tab: k + 1 }))];
   $("#apps").innerHTML = apps.map(a =>
-    `<button class="tile ${pair.ready && glasses.currentTab === a.tab ? "open" : ""}" data-tab="${a.tab}" data-name="${a.name}">${icon(a.name)}<span>${a.name}</span></button>`).join("");
+    `<button class="tile ${usable() && a.tab > 0 && glasses.currentTab === a.tab ? "open" : ""}" data-on="${t("on the lenses")}" data-tab="${a.tab}" data-name="${a.name}">${icon(a.name)}<span>${a.name}</span></button>`).join("");
+  // The app's page open on the phone while that app is on the lenses: its button closes it.
+  if (sheetApp) $("#sheet-open").textContent = t(usable() && sheetApp.tab > 0 && glasses.currentTab === sheetApp.tab ? "Close on the glasses" : "Open on the glasses");
   for (const b of document.querySelectorAll<HTMLButtonElement>("#apps .tile")) {
     b.onclick = () => openSheet(b.dataset.name!, Number(b.dataset.tab));
   }
-  for (const b of document.querySelectorAll<HTMLButtonElement>(".needs-glasses, .bars .bar")) b.disabled = !pair.ready;
-  $<HTMLButtonElement>("#sheet-open").disabled = !pair.ready;
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".needs-glasses")) b.disabled = !pair.ready;
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".bars .bar")) b.disabled = !usable();
+  $<HTMLButtonElement>("#sheet-open").disabled = !usable();
 
   // Settings: what the glasses are.
   const row = (k: string, v: string) => `<dt>${k}</dt><dd>${v}</dd>`;
@@ -391,13 +464,14 @@ function openSheet(name: string, tab: number): void {
   const about = $<HTMLElement>('#sheet section[data-panel="*"]');
   about.hidden = panel;
   $("#sheet-about").textContent = ABOUT[name] ?? "";
-  if (!panel && !ABOUT[name] && pair.ready) {
-    // Nothing to set: straight to the glasses.
+  if (!panel && !ABOUT[name] && usable()) {
+    // Nothing to set: straight to the glasses — or, tapped while it is on them, away from them.
     sheetApp = null;
-    return openOnGlasses(name, tab);
+    return glasses.currentTab === tab && tab > 0 ? closeOnGlasses(name) : openOnGlasses(name, tab);
   }
   $("#sheet").hidden = false;
-  $<HTMLButtonElement>("#sheet-open").hidden = tab < 0;
+  $<HTMLButtonElement>("#sheet-open").hidden = tab <= 0;
+  $("#sheet-open").textContent = t(usable() && tab > 0 && glasses.currentTab === tab ? "Close on the glasses" : "Open on the glasses");
   sheetHooks[name]?.();
   if (name === "Navigator") {
     navigation.locate();
@@ -406,9 +480,17 @@ function openSheet(name: string, tab: number): void {
 }
 
 function openOnGlasses(name: string, tab: number): void {
-  if (!pair.ready) return toast("Connect the glasses first");
+  if (!usable()) return toast("Connect the glasses first");
   pair.send(Uint8Array.of(L2.SELECT, tab));
   toast(`${t(name)} ${t("on the lenses")}`);
+  setTimeout(render, 300);
+}
+
+/** The app on the lenses closed from the phone: the glasses go back to their Home. */
+function closeOnGlasses(name: string): void {
+  if (!usable()) return toast("Connect the glasses first");
+  pair.send(Uint8Array.of(L2.SELECT, 0));
+  toast(`${t(name)}: ${t("closed on the glasses")}`);
   setTimeout(render, 300);
 }
 
@@ -443,10 +525,16 @@ async function setup(): Promise<void> {
   let letIn: () => void = () => {};
   const ready = new Promise<void>(r => { letIn = r; });
   splash(ready);
+  // The Home comes in as the splash goes: its cards and tiles one after the other (style.css).
+  void ready.then(() => { const h = $("#home"); h.classList.add("entering"); setTimeout(() => h.classList.remove("entering"), 1400); });
   $("#open-settings").onclick = () => { $("#settings").hidden = false; render(); };
   for (const b of document.querySelectorAll<HTMLElement>("[data-close]")) b.onclick = closeAll;
   $("#sheet").onclick = e => { if (e.target === $("#sheet")) closeAll(); };
-  $("#sheet-open").onclick = () => { if (sheetApp) openOnGlasses(sheetApp.name, sheetApp.tab); closeAll(); };
+  $("#sheet-open").onclick = () => {
+    if (sheetApp) (usable() && glasses.currentTab === sheetApp.tab && sheetApp.tab > 0 ? closeOnGlasses(sheetApp.name) : openOnGlasses(sheetApp.name, sheetApp.tab));
+    closeAll();
+  };
+  $("#edit-home").onclick = () => openSheet("Dashboard", 0);
   $("#connect").onclick = () => connect();
   $("#wake").onclick = () => pair.arms.R?.send(Uint8Array.of(0x11, 1));
   $("#sleep").onclick = () => pair.arms.R?.send(Uint8Array.of(0x11, 0));
@@ -456,6 +544,7 @@ async function setup(): Promise<void> {
   for (const b of document.querySelectorAll<HTMLButtonElement>(".bars .bar")) {
     const side = Number(b.dataset.side);
     const send = (g: number) => {
+      if (onPhone) return lens.gesture(g, side === 1); // the glasses on the phone: its own bars
       const arm = pair.arms.R?.connected ? pair.arms.R : null;
       if (!arm) return toast(t("Connect the glasses first"));
       arm.send(Uint8Array.of(0x12, g, side));
@@ -1104,10 +1193,17 @@ async function setup(): Promise<void> {
   }
   layoutEditor();
   calendarCard();
-  const addStock = () => {
-    const sym = $<HTMLInputElement>("#stock-add").value.trim().toUpperCase();
-    if (!sym || config().stocks.includes(sym)) return;
-    $<HTMLInputElement>("#stock-add").value = "";
+  const addStock = async () => {
+    const box = $<HTMLInputElement>("#stock-add");
+    const typed = box.value.trim();
+    if (!typed) return;
+    // A ticker as the broker shows it, an ISIN or a name: the symbol the prices are under.
+    box.disabled = true;
+    const sym = await resolveSymbol(typed, quote).catch(() => null);
+    box.disabled = false;
+    if (!sym) return toast(`${typed}: ${t("not found")}`);
+    box.value = "";
+    if (config().stocks.includes(sym)) return;
     saveDash({ stocks: [...config().stocks, sym].slice(0, 12) }).then(stocksPage);
   };
   $("#stock-add-go").onclick = addStock;
@@ -1132,6 +1228,12 @@ async function setup(): Promise<void> {
   sheetHooks.News = () => { newsPage(); if (headlinesOf) void showHeadlines(headlinesOf); };
   sheetHooks.Stocks = () => void stocksPage();
   sheetHooks.Weather = () => void weatherPage();
+  // The Teleprompter's speech: written here, read on the glasses (apps/teleprompter).
+  const tpText = $<HTMLTextAreaElement>("#tp-text");
+  const tpCount = () => { $("#tp-count").textContent = `${tpText.value.trim().split(/\s+/).filter(Boolean).length} ${t("words")}`; };
+  sheetHooks.Teleprompter = () => void readText("teleprompter").then(v => { tpText.value = v ?? ""; tpCount(); });
+  tpText.oninput = tpCount;
+  $("#tp-save").onclick = async () => { await writeText("teleprompter", tpText.value); toast("Saved"); };
   // From a widget's panel to the app that owns what it shows.
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-goto]")) {
     b.onclick = () => {
@@ -1300,12 +1402,24 @@ async function setup(): Promise<void> {
     // Juno answers here, and on the glasses when they are connected.
     assistantLink.ask?.(text);
   };
+  // Said to the phone's microphone (the button here, or the right bar under the lens on the phone).
+  askFromPhone = text => {
+    bubble("q", text);
+    waiting = bubble("a wait", "…");
+    assistantLink.ask?.(text);
+  };
+  $("#ask-mic").onclick = () => void speakToJuno(!phoneMic.on);
 
-  // Translate and Transcribe: the language they hear (automatic: the surest among a few).
-  for (const app of ["translate", "transcribe"] as const) {
+  // Translate and Captions: the language they hear (automatic: whichever is spoken).
+  for (const app of ["translate", "captions"] as const) {
     const sel = $<HTMLSelectElement>(`#hear-${app}`);
     sel.value = config().ai.hearFor?.[app] || "auto";
     sel.onchange = () => saveSettings({ ai: { ...config().ai, hearFor: { ...(config().ai.hearFor ?? {}), [app]: sel.value } } });
+  }
+  {
+    const into = $<HTMLSelectElement>("#into-translate");
+    into.value = config().ai.translateInto ?? "";
+    into.onchange = () => saveSettings({ ai: { ...config().ai, translateInto: into.value || undefined } });
   }
 
   // The timer: any length, from here or from the assistant.
@@ -1528,14 +1642,20 @@ async function setup(): Promise<void> {
   const ai = config().ai;
   const v = (id: string) => $<HTMLInputElement>(`#${id}`);
   v("chat-provider").value = ai.chat.provider;
-  v("chat-key").value = ai.chat.key ?? "";
-  v("expert-key").value = ai.expert?.key ?? "";
-  ($("#expert-off") as HTMLInputElement).checked = ai.expert?.offScreen !== false;
-  ($("#expert-always") as HTMLInputElement).checked = ai.expert?.always === true;
+  // The house, for those who have it (Settings → Home): a part filled in opens showing so.
+  v("key-lg").value = ai.keys?.lg ?? "";
+  v("key-lg-country").value = ai.keys?.lgCountry ?? "";
+  v("key-tv").value = ai.keys?.tv ?? "";
+  v("key-iliad").value = ai.keys?.iliad ?? "";
+  const homeMarks = () => {
+    for (const [id, on] of [["home-lg", v("key-lg").value.trim()], ["home-tv", v("key-tv").value.trim()], ["home-router", v("key-iliad").value.trim()]] as const) {
+      $(`#${id}`).classList.toggle("set", !!on);
+    }
+  };
+  homeMarks();
   v("chat-url").value = ai.chat.url ?? "";
   v("chat-model").value = ai.chat.model ?? "";
   v("speech-provider").value = ai.speech.provider;
-  v("speech-key").value = ai.speech.key ?? "";
   v("speech-url").value = ai.speech.url ?? "";
   v("speech-model").value = ai.speech.model ?? "";
   v("to").value = ai.translateTo;
@@ -1682,17 +1802,13 @@ async function setup(): Promise<void> {
     // Being loaded: a countdown, each second, until it is ready.
     const loading = w.downloaded && !w.ready; // a failed load is tried again by itself
     if (loading) whisperPoll = setTimeout(whisperState, 1000);
-    const left = whisperLeft() ?? 0;
-    // And on the lenses, at the top right by the battery, with Juno's sign: how long is left.
-    juno.waiting(loading ? Math.max(1, left) : 0);
-    const secs = (n: number) => n >= 60 ? `${Math.floor(n / 60)} min ${n % 60} s` : `${n} s`;
+    // On the lenses, at the top right: Juno's sign while it gets ready, no time beside it.
+    juno.waiting(loading ? 600 : 0);
     const stage = (w as any).stage ?? "";
-    const wait = stage === "ane" && left > 2
-      // The one-off compiling for the phone's chip: said as what it is, and what it buys.
-      ? t("Getting Whisper ready for this phone's Neural Engine: once only, about {s} left. It listens much faster afterwards, locked phone included.").replace("{s}", secs(left))
-      : left > 2
-        ? t("Whisper is loading on this phone: ready in about {s}").replace("{s}", secs(left))
-        : t("Whisper has been loading on this phone for {s}: almost ready").replace("{s}", secs(w.seconds ?? 0));
+    // What it is doing, with no seconds: every estimate shown was wrong.
+    const wait = stage === "ane"
+      ? t("Fitting the transcription to this phone's chip: once only after an update. Juno says when it is ready.")
+      : t("Loading the transcription on this phone. Juno says when it is ready.");
     said("#whisper-state", w.downloaded
       ? w.ready ? t("Whisper is on this phone: it hears every language, with no network.")
         : wait
@@ -1833,7 +1949,6 @@ async function setup(): Promise<void> {
     for (const [sel, card] of [["chat-provider", 0], ["speech-provider", 1]] as const) {
       const p = v(sel).value, box = v(sel).closest(".card") as HTMLElement;
       void card;
-      (box.querySelector(".for-key") as HTMLElement).hidden = p === "local" || p === "device";
       (box.querySelector(".for-url") as HTMLElement).hidden = p !== "local";
       (box.querySelector(".for-model") as HTMLElement).hidden = p === "device";
       const dev = box.querySelector(".for-device") as HTMLElement | null;
@@ -1847,43 +1962,54 @@ async function setup(): Promise<void> {
   v("chat-provider").onchange = fields;
   v("speech-provider").onchange = fields;
   fields();
-  $("#ai-save").onclick = async () => {
-    const chatKey = v("chat-key").value.trim();
-    const chatProvider = v("chat-provider").value as any;
+  const saveAi = async () => {
+    const chatProvider = v("chat-provider").value === "local" ? "local" as const : "device" as const;
+    const speechProvider = v("speech-provider").value === "local" ? "local" as const : "device" as const;
+    const k = config().ai.keys ?? {};
+    // The television's key and the router's go with their address: another address, another device.
+    const tvAddr = v("key-tv").value.trim() || undefined, box = v("key-iliad").value.trim() || undefined;
+    const keys = {
+      lg: v("key-lg").value.trim() || undefined,
+      lgCountry: v("key-lg-country").value.trim().toUpperCase() || undefined,
+      tv: tvAddr, tvKey: tvAddr === k.tv ? k.tvKey : undefined, tvMac: tvAddr === k.tv ? k.tvMac : undefined,
+      iliad: box, iliadToken: box === k.iliad || (!box && !k.iliad) ? k.iliadToken : undefined,
+      aircon: k.aircon,
+    };
+    if (chatProvider === "local" && !v("chat-url").value.trim()) { toast("Write your server's address"); return; }
+    if (speechProvider === "local" && !v("speech-url").value.trim()) { toast("Write your server's address"); return; }
     await saveSettings({
       ai: {
+        ...config().ai,
         chat: {
           provider: chatProvider,
-          key: chatKey || undefined,
-          url: v("chat-url").value.trim() || undefined,
+          url: chatProvider === "local" ? v("chat-url").value.trim() : undefined,
           model: chatProvider === "device" ? resolved : v("chat-model").value.trim() || undefined,
         },
         speech: {
-          provider: v("speech-provider").value as any,
-          // One OpenAI key for both, unless another is given.
-          key: v("speech-key").value.trim() || (chatProvider === "openai" ? chatKey : "") || undefined,
-          url: v("speech-url").value.trim() || undefined,
-          model: v("speech-model").value.trim() || undefined,
+          provider: speechProvider,
+          url: speechProvider === "local" ? v("speech-url").value.trim() : undefined,
+          model: speechProvider === "local" ? v("speech-model").value.trim() || undefined : undefined,
           language: undefined, // found by itself
         },
+        keys,
         translateTo: v("to").value || "it",
-        translateFrom: config().ai.translateFrom,
         search: "duckduckgo",
         speak: false,
         me: $<HTMLSelectElement>("#me").value,
-        expert: v("expert-key").value.trim()
-          ? { key: v("expert-key").value.trim(), offScreen: ($("#expert-off") as HTMLInputElement).checked,
-              always: ($("#expert-always") as HTMLInputElement).checked }
-          : undefined,
       },
     });
+    homeMarks();
     toast("Saved");
   };
+  $("#ai-save").onclick = () => void saveAi();
+  $("#home-save").onclick = () => void saveAi();
 
   // Locked phone: on unless the user turns it off (the glasses are worn with the phone in a
   // pocket: the apps and the Dashboard have to keep going).
   const keep = v("keep");
-  keep.checked = (await Preferences.get({ key: "keep" })).value !== "0";
+  // The App Store's build has no such switch: it stays alive on the Bluetooth link alone (mobile.ts).
+  (keep.closest("label") as HTMLElement).hidden = !canKeepRunning();
+  keep.checked = canKeepRunning() && (await Preferences.get({ key: "keep" })).value !== "0";
   if (keep.checked) keepRunning(true).catch(e => log((e as Error).message));
   keep.onchange = async () => {
     await Preferences.set({ key: "keep", value: keep.checked ? "1" : "0" });

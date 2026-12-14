@@ -457,6 +457,15 @@ export function skillTools(l: Lang): Tool[] {
   return [
     { name: "company_info", description: "A listed company's share price today, its ranges, and who it is. Only for companies on the stock market.", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
       run: a => run(() => companyFacts(String(a.name), l, true))() },
+    { name: "todays_news", description: "Today's headlines from the user's own news sources, with a line on each: for \"the news\", \"what happened today\", \"a summary of the news\". Summarise what it returns, and nothing else: never a headline of your own.", parameters: { type: "object", properties: {} },
+      run: async () => {
+        const out: string[] = [];
+        for (const f of newsFeeds().slice(0, 3)) {
+          const items = await headlines(f.url).catch(() => []);
+          for (const i of items.slice(0, 5)) out.push(`${f.source}: ${i.title}${i.summary ? ` — ${i.summary.slice(0, 140)}` : ""}`);
+        }
+        return out.length ? out.slice(0, 10).join("\n") : "The news sources could not be read now. Say so.";
+      } },
     { name: "news_about", description: "The latest headlines about a topic.", parameters: { type: "object", properties: { topic: { type: "string" } }, required: ["topic"] },
       run: a => run(() => newsOn(String(a.topic), l))() },
     { name: "dashboard_widget",

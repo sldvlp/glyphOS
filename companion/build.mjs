@@ -14,7 +14,9 @@ const osVersion = /GLYPHOS_VERSION "([^"]+)"/.exec(readFileSync(`${here}../shell
 const appVersion = osVersion;
 
 const options = {
-  define: { __OS_VERSION__: JSON.stringify(osVersion), __APP_VERSION__: JSON.stringify(appVersion) },
+  // __STORE__: the build for TestFlight and the App Store (scripts/companion.sh store), which keeps
+  // to what Apple allows of an app in the background.
+  define: { __OS_VERSION__: JSON.stringify(osVersion), __APP_VERSION__: JSON.stringify(appVersion), __STORE__: JSON.stringify(process.env.GLYPHOS_STORE === "1") },
   entryPoints: [`${here}src/main.ts`],
   bundle: true,
   format: "esm",

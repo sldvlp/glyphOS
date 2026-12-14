@@ -53,3 +53,7 @@ check-paging: tools/glyphsim
 # The 3 s hold (back to the Dashboard) and the carousel choosing when let go.
 check-home: tools/glyphsim
 	./tools/glyphsim --check-home | grep -v "^tap on\|^long press\|^release\|^home\|^head"
+
+# Every text of the phone app has its translation in the five other languages.
+check-i18n:
+	node tools/check_i18n.mjs

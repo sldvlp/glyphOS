@@ -1,25 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * Speech to text, and a language model that can use tools, from whichever
- * provider the settings name (config.ts, AiConfig): ChatGPT, Claude,
- * DeepSeek, a model on your network (Ollama, LM Studio: OpenAI's API), or the
- * phone's own. Plain fetch: it runs on a computer and in the phone app.
+ * Speech to text, and a language model that can use tools. Local only: the phone's own models,
+ * or a server of the user's on their own network (Ollama, LM Studio, a Whisper server: anything
+ * that speaks OpenAI's API). No online service, no keys. Plain fetch: it runs on a computer and
+ * in the phone app.
  */
 import { wav } from "./audio.ts";
 import { config, type AiConfig } from "./config.ts";
 import { platform } from "./platform.ts";
 
-const DEFAULT_MODEL: Record<AiConfig["chat"]["provider"], string> = {
-  openai: "gpt-5.4-mini",
-  anthropic: "claude-haiku-5-5",
-  deepseek: "deepseek-chat",
-  local: "qwen2.5",
-  device: "",
-};
-const BASE: Partial<Record<AiConfig["chat"]["provider"], string>> = {
-  openai: "https://api.openai.com/v1",
-  deepseek: "https://api.deepseek.com/v1",
-};
+const DEFAULT_MODEL: Record<AiConfig["chat"]["provider"], string> = { local: "qwen2.5", device: "" };
 
 const ai = () => config().ai;
 
@@ -62,82 +52,57 @@ export const hasWhisper = (): boolean => whisperOnPhone === "ready" || whisperOn
 
 /** What the settings lack, said for a person; null when it can run. */
 export function missing(kind: "chat" | "speech"): string | null {
+  if (kind === "speech" && scripted.length) return null; // the simulator, told what it will hear
   const c = kind === "chat" ? ai().chat : ai().speech;
   if (c.provider === "device") {
     const has = kind === "chat" ? platform().deviceChat : platform().deviceTranscribe;
     if (!has) return "This device has no model of its own: pick another in the settings";
     if (kind === "speech" && whisperOnPhone === "preparing") {
-      const left = whisperLeft() ?? 0;
-      const soon: Record<string, string> = {
-        it: "Mi sto preparando sul telefono: pronto tra circa {s}. Glielo dico io",
-        en: "I'm getting ready on the phone: ready in about {s}. I'll tell you",
-        es: "Me estoy preparando en el teléfono: listo en unos {s}. Yo le aviso",
-        fr: "Je me prépare sur le téléphone : prêt dans environ {s}. Je vous préviens",
-        de: "Ich bereite mich auf dem Telefon vor: bereit in etwa {s}. Ich sage Bescheid",
-        pt: "Estou a preparar-me no telefone: pronto dentro de cerca de {s}. Eu aviso",
+      // No seconds: every figure given was wrong ("35 s", then "3 min 9 s", then counting up). What
+      // it is doing, said once, and that Juno says when it can hear.
+      const loading: Record<string, string> = {
+        it: "Non posso ancora ascoltare: sto caricando la trascrizione sul telefono. Glielo dico io appena sono pronto",
+        en: "I can't hear you yet: I'm loading the transcription on the phone. I'll tell you as soon as I'm ready",
+        es: "Aún no puedo oírle: estoy cargando la transcripción en el teléfono. Le aviso en cuanto esté listo",
+        fr: "Je ne peux pas encore vous entendre : je charge la transcription sur le téléphone. Je vous préviens dès que je suis prêt",
+        de: "Ich kann Sie noch nicht hören: Ich lade die Transkription auf dem Telefon. Ich sage Bescheid, sobald ich bereit bin",
+        pt: "Ainda não o posso ouvir: estou a carregar a transcrição no telefone. Aviso assim que estiver pronto",
       };
-      // The one-off compiling for the phone's chip: said as what it is, so the wait makes sense
-      // (it happens once, and the ear is quicker ever after).
       const chip: Record<string, string> = {
-        it: "Preparo l'orecchio per il chip del telefono: una volta sola, {s} circa. Poi sarò molto più rapido, e glielo dico io",
-        en: "I'm getting my ear ready for the phone's chip: once only, about {s}. I'll be much quicker after, and I'll tell you",
-        es: "Preparo el oído para el chip del teléfono: una sola vez, unos {s}. Después seré mucho más rápido, y le aviso",
-        fr: "Je prépare mon oreille pour la puce du téléphone : une seule fois, environ {s}. Je serai bien plus rapide ensuite, et je vous préviens",
-        de: "Ich bereite mein Ohr für den Chip des Telefons vor: nur einmal, etwa {s}. Danach bin ich viel schneller, und ich sage Bescheid",
-        pt: "Estou a preparar o ouvido para o chip do telefone: uma só vez, cerca de {s}. Depois serei bem mais rápido, e eu aviso",
-      };
-      const late: Record<string, string> = {
-        it: "Mi sto preparando sul telefono da {s}: quasi pronto. Glielo dico io",
-        en: "I've been getting ready on the phone for {s}: almost there. I'll tell you",
-        es: "Llevo {s} preparándome en el teléfono: casi listo. Yo le aviso",
-        fr: "Je me prépare sur le téléphone depuis {s} : presque prêt. Je vous préviens",
-        de: "Ich bereite mich seit {s} auf dem Telefon vor: fast bereit. Ich sage Bescheid",
-        pt: "Estou a preparar-me no telefone há {s}: quase pronto. Eu aviso",
+        it: "Non posso ancora ascoltare: sto adattando la trascrizione al chip del telefono, succede una volta sola dopo un aggiornamento. Glielo dico io appena sono pronto",
+        en: "I can't hear you yet: I'm fitting the transcription to the phone's chip, once only after an update. I'll tell you as soon as I'm ready",
+        es: "Aún no puedo oírle: estoy adaptando la transcripción al chip del teléfono, una sola vez tras una actualización. Le aviso en cuanto esté listo",
+        fr: "Je ne peux pas encore vous entendre : j'adapte la transcription à la puce du téléphone, une seule fois après une mise à jour. Je vous préviens dès que je suis prêt",
+        de: "Ich kann Sie noch nicht hören: Ich passe die Transkription an den Chip des Telefons an, nur einmal nach einem Update. Ich sage Bescheid, sobald ich bereit bin",
+        pt: "Ainda não o posso ouvir: estou a adaptar a transcrição ao chip do telefone, uma só vez depois de uma atualização. Aviso assim que estiver pronto",
       };
       const me = ai().me || "it";
-      const secs = (n: number) => n >= 60 ? `${Math.floor(n / 60)} min ${n % 60} s` : `${n} s`;
-      // Longer than the last time: a new countdown, a quarter of the time so far (never a still
-      // "a few seconds", never counting up).
-      void late;
-      // Past the estimate: "almost ready", no new count (it went round 5-4-3 again and again).
-      const almost: Record<string, string> = {
-        it: "Mi sto preparando sul telefono: quasi pronto. Glielo dico io",
-        en: "I'm getting ready on the phone: almost there. I'll tell you",
-        es: "Me estoy preparando en el teléfono: casi listo. Yo le aviso",
-        fr: "Je me prépare sur le téléphone : presque prêt. Je vous préviens",
-        de: "Ich bereite mich auf dem Telefon vor: fast bereit. Ich sage Bescheid",
-        pt: "Estou a preparar-me no telefone: quase pronto. Eu aviso",
-      };
-      if (whisperStage === "ane" && left > 2) return (chip[me] ?? chip.en).replace("{s}", secs(left));
-      if (left <= 2) return almost[me] ?? almost.en;
-      return (soon[me] ?? soon.en).replace("{s}", secs(left));
+      return (whisperStage === "ane" ? chip : loading)[me] ?? (whisperStage === "ane" ? chip : loading).en;
     }
     if (kind === "speech" && whisperOnPhone === "none") {
       const said: Record<string, string> = {
-        it: "Whisper non è ancora scaricato sul telefono: lo scarichi in Impostazioni → Intelligenza → Chi ascolta",
-        es: "Whisper aún no está descargado en el teléfono: descárguelo en Ajustes → Inteligencia → Quién escucha",
-        fr: "Whisper n'est pas encore téléchargé sur le téléphone : téléchargez-le dans Réglages → Intelligence → Qui écoute",
-        de: "Whisper ist noch nicht auf dem Telefon: in Einstellungen → Intelligenz → Wer zuhört laden",
-        pt: "O Whisper ainda não foi descarregado no telefone: descarregue-o em Ajustes → Inteligência → Quem ouve",
+        it: "Whisper non è ancora scaricato sul telefono: lo scarichi in Impostazioni → Risorse di Juno → Modello di trascrizione",
+        es: "Whisper aún no está descargado en el teléfono: descárguelo en Ajustes → Recursos de Juno → Modelo de transcripción",
+        fr: "Whisper n'est pas encore téléchargé sur le téléphone : téléchargez-le dans Réglages → Ressources de Juno → Modèle de transcription",
+        de: "Whisper ist noch nicht auf dem Telefon: in Einstellungen → Junos Ressourcen → Transkriptionsmodell laden",
+        pt: "O Whisper ainda não foi descarregado no telefone: descarregue-o em Ajustes → Recursos da Juno → Modelo de transcrição",
       };
-      return said[ai().me || "it"] ?? "Whisper is not downloaded yet on the phone: download it in Settings → Intelligence → Who listens";
+      return said[ai().me || "it"] ?? "Whisper is not downloaded yet on the phone: download it in Settings → Juno's resources → Transcription model";
     }
     if (kind === "chat" && deviceModel && !deviceModel.ready) {
       const n = deviceModel.name ? ` (${deviceModel.name})` : "";
       const said: Record<string, string> = {
-        it: `Il modello per rispondere${n} non è ancora scaricato sul telefono: lo scarichi in Impostazioni → Intelligenza`,
-        es: `El modelo para responder${n} aún no está descargado en el teléfono: descárguelo en Ajustes → Inteligencia`,
-        fr: `Le modèle de réponse${n} n'est pas encore téléchargé sur le téléphone : téléchargez-le dans Réglages → Intelligence`,
-        de: `Das Antwortmodell${n} ist noch nicht auf dem Telefon: in Einstellungen → Intelligenz herunterladen`,
-        pt: `O modelo de resposta${n} ainda não foi descarregado no telefone: descarregue-o em Ajustes → Inteligência`,
+        it: `Il modello per rispondere${n} non è ancora scaricato sul telefono: lo scarichi in Impostazioni → Risorse di Juno → Modello di intelligenza artificiale`,
+        es: `El modelo para responder${n} aún no está descargado en el teléfono: descárguelo en Ajustes → Recursos de Juno → Modelo de inteligencia artificial`,
+        fr: `Le modèle de réponse${n} n'est pas encore téléchargé sur le téléphone : téléchargez-le dans Réglages → Ressources de Juno → Modèle d'intelligence artificielle`,
+        de: `Das Antwortmodell${n} ist noch nicht auf dem Telefon: in Einstellungen → Junos Ressourcen → KI-Modell herunterladen`,
+        pt: `O modelo de resposta${n} ainda não foi descarregado no telefone: descarregue-o em Ajustes → Recursos da Juno → Modelo de inteligência artificial`,
       };
-      return said[ai().me || "it"] ?? `The answering model${n} is not downloaded yet on the phone: download it in Settings → Intelligence`;
+      return said[ai().me || "it"] ?? `The answering model${n} is not downloaded yet on the phone: download it in Settings → Juno's resources → AI model`;
     }
     return null;
   }
-  if (c.provider === "local") return c.url ? null : "Set the address of your server in the settings";
-  const real = c.key && !c.key.includes("...");
-  return real ? null : `Add your ${c.provider === "openai" ? "OpenAI" : c.provider === "anthropic" ? "Anthropic" : "DeepSeek"} key in the settings`;
+  return c.url ? null : "Set the address of your server in the settings";
 }
 
 // ── speech ───────────────────────────────────────────────────────────────────
@@ -145,22 +110,46 @@ export function missing(kind: "chat" | "speech"): string | null {
 /** error: why nothing was heard, when the recognizer failed (not when nothing was said). */
 export interface Transcript { text: string; language?: string; error?: string }
 
-/** The language an app hears (Translate, Transcribe): the one set for it, or undefined for any. */
-export function hearing(app: "translate" | "transcribe"): string | undefined {
+/** The language an app hears (Translate, Captions): the one set for it, or undefined for any. */
+export function hearing(app: "translate" | "captions"): string | undefined {
   const l = config().ai.hearFor?.[app];
   // Unset or "auto": whichever language is spoken (every one glyphOS speaks, the user's first).
   return l && l !== "auto" ? l : undefined;
 }
 
+/**
+ * What Whisper writes when nobody spoke: on silence and noise it makes up the lines its training
+ * videos ended with ("Grazie.", "Thanks for watching", "Sottotitoli a cura di..."). A transcript
+ * that is only one of those is nothing heard: Juno answered "Grazie, signore" to a bar touched
+ * by mistake.
+ */
+const PHANTOM = /^(?:grazie(?: a tutti| mille| per (?:la visione|l'attenzione|aver guardato(?: il video)?))?|sottotitoli (?:a cura di|creati da|e revisione).*|thank you(?: (?:very much|for watching|so much))?|thanks(?: for watching)?|you|bye(?:[- ]bye)?|gracias(?: por ver(?: el video)?)?|subt[ií]tulos .*|merci(?: beaucoup| d'avoir regard[ée].*)?|sous-titres .*|vielen dank(?: f[üu]rs zuschauen)?|danke(?: sch[öo]n)?|untertitel .*|obrigad[oa](?: por assistir)?|legendas .*)$/i;
+const heardNothing = (text: string) => PHANTOM.test(text.replace(/[.!?…,\s]+$/u, "").trim());
+
+/**
+ * The simulator has no microphone: what it will "hear" next, written instead (on a computer,
+ * POST /say; runtime/src/node-notify.ts). Each sound that comes in takes the next one.
+ */
+const scripted: Transcript[] = [];
+export function hearNext(text: string, language?: string): void {
+  scripted.push({ text, language });
+}
+
 export async function transcribe(pcm: Int16Array, language?: string, quick = false): Promise<Transcript> {
+  if (scripted.length) return scripted.shift()!;
+  const t = await transcribeRaw(pcm, language, quick);
+  return heardNothing(t.text) ? { ...t, text: "" } : t;
+}
+
+async function transcribeRaw(pcm: Int16Array, language?: string, quick = false): Promise<Transcript> {
   const s = ai().speech;
   if (s.provider === "device") {
     const lang = language ?? s.language ?? "auto";
     const r = await platform().deviceTranscribe!(wav(pcm), lang, quick);
     return { text: r.text.trim(), language: r.language || (lang === "auto" || lang.startsWith("any:") ? undefined : lang.slice(0, 2)), error: r.error };
   }
-  const base = s.provider === "local" ? s.url!.replace(/\/$/, "") : "https://api.openai.com/v1";
-  const model = s.model || (s.provider === "local" ? "Systran/faster-whisper-small" : "gpt-transcribe");
+  const base = s.url!.replace(/\/$/, "");
+  const model = s.model || "Systran/faster-whisper-small";
   const form = new FormData();
   form.append("file", new Blob([wav(pcm)], { type: "audio/wav" }), "speech.wav");
   form.append("model", model);
@@ -170,7 +159,6 @@ export async function transcribe(pcm: Int16Array, language?: string, quick = fal
   if (language && !language.startsWith("any:") && language !== "auto") form.append("language", language);
   const r = await reach(`${base}/audio/transcriptions`, {
     method: "POST",
-    headers: s.key ? { Authorization: `Bearer ${s.key}` } : {},
     body: form,
   });
   if (!r.ok) throw new Error(`speech: ${r.status} ${(await r.text()).slice(0, 120)}`);
@@ -242,16 +230,17 @@ export function effortOf(question: string): Effort {
 export async function chat(system: string, turns: Turn[], tools: Tool[] = [], progress?: (s: string) => void, onText?: (t: string) => void, effort: Effort = "deep"): Promise<string> {
   const c = ai().chat;
   if (c.provider === "device") return onDevice(system, turns, tools, progress, onText, effort);
-  return c.provider === "anthropic" ? claude(c, system, turns, tools, progress) : openai(c, system, turns, tools, progress);
+  return server(c, system, turns, tools, progress);
 }
 
-async function openai(c: AiConfig["chat"], system: string, turns: Turn[], tools: Tool[], progress?: (s: string) => void): Promise<string> {
-  const base = (c.provider === "local" ? c.url! : BASE[c.provider]!).replace(/\/$/, "");
+/** A model on the user's own network, by OpenAI's API (Ollama, LM Studio, llama.cpp's server). */
+async function server(c: AiConfig["chat"], system: string, turns: Turn[], tools: Tool[], progress?: (s: string) => void): Promise<string> {
+  const base = c.url!.replace(/\/$/, "");
   const messages: any[] = [{ role: "system", content: system }, ...turns];
   for (let round = 0; round < 5; round++) {
     const r = await reach(`${base}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(c.key ? { Authorization: `Bearer ${c.key}` } : {}) },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: c.model || DEFAULT_MODEL[c.provider],
         messages,
@@ -269,70 +258,6 @@ async function openai(c: AiConfig["chat"], system: string, turns: Turn[], tools:
     for (const call of calls) {
       messages.push({ role: "tool", tool_call_id: call.id, content: await use(tools, call.function.name, call.function.arguments, progress) });
     }
-  }
-  return "I could not finish that.";
-}
-
-/** Claude with the user's expert key (config ai.expert), whatever answers otherwise; null: no key. */
-export function expert(light = false): AiConfig["chat"] | null {
-  const e = ai().expert;
-  if (!e?.key) return null;
-  // Off screen, a small model: quick, and it costs little for the pocket's questions.
-  const model = light ? (e.light || "claude-haiku-5-5") : (e.model || "claude-sonnet-5-5");
-  return { provider: "anthropic", key: e.key, model };
-}
-/** Claude answers everything while the app is off screen, where the phone's own model crawls. */
-export function expertOffScreen(): boolean {
-  const e = ai().expert;
-  return !!e?.key && e.offScreen !== false;
-}
-/** Claude answers whenever the phone has a line out; the phone's own model only when it has none. */
-export function expertAlways(): boolean {
-  const e = ai().expert;
-  return !!e?.key && e.always === true;
-}
-/** A line out, as the phone sees it: no line, and nothing in the cloud is tried. */
-export function online(): boolean {
-  const n = (globalThis as { navigator?: { onLine?: boolean } }).navigator;
-  return n?.onLine !== false;
-}
-export async function askExpert(system: string, turns: Turn[], tools: Tool[] = [], progress?: (s: string) => void, light = false): Promise<string> {
-  const c = expert(light);
-  if (!c) throw new Error("No Claude key in the settings");
-  return claude(c, system, turns, tools, progress);
-}
-
-async function claude(c: AiConfig["chat"], system: string, turns: Turn[], tools: Tool[], progress?: (s: string) => void): Promise<string> {
-  const messages: any[] = turns.map(t => ({ role: t.role, content: t.content }));
-  for (let round = 0; round < 5; round++) {
-    const r = await reach("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": c.key ?? "",
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify({
-        model: c.model || DEFAULT_MODEL.anthropic,
-        max_tokens: 1024,
-        system,
-        messages,
-        ...(tools.length ? { tools: tools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}),
-      }),
-    });
-    if (!r.ok) throw new Error(`anthropic: ${r.status} ${(await r.text()).slice(0, 160)}`);
-    const j = (await r.json()) as { content: any[]; stop_reason: string };
-    const uses = j.content.filter(b => b.type === "tool_use");
-    if (j.stop_reason !== "tool_use" || !uses.length) {
-      return j.content.filter(b => b.type === "text").map(b => b.text).join("\n").trim();
-    }
-    messages.push({ role: "assistant", content: j.content });
-    const results = [];
-    for (const u of uses) {
-      results.push({ type: "tool_result", tool_use_id: u.id, content: await use(tools, u.name, JSON.stringify(u.input ?? {}), progress) });
-    }
-    messages.push({ role: "user", content: results });
   }
   return "I could not finish that.";
 }
@@ -495,11 +420,32 @@ export function languageName(code: string): string {
   return LANGUAGE[code.slice(0, 2).toLowerCase()] ?? code;
 }
 
+/** The device's translator lacks these two languages (to download in its settings), or null. */
+export let translatorNeeds: [string, string] | null = null;
+
+/** A language's name in another language ("en" in "it": "inglese"), for the lenses. */
+export function languageIn(code: string, inLang: string): string {
+  try {
+    return new Intl.DisplayNames([inLang], { type: "language" }).of(code.slice(0, 2)) ?? languageName(code);
+  } catch {
+    return languageName(code);
+  }
+}
+
 export async function translate(text: string, to: string, other: string, from?: string): Promise<{ from: string; text: string }> {
   if (from && from !== "?") {
     // The language is known (the speech recognizer said it): a plain request, which small models
     // on the phone follow, instead of JSON.
     const target = from.slice(0, 2) === to ? other : to;
+    // The device's own translator first (the iPhone's: on the phone, at once); the language
+    // model, which takes seconds a sentence, only where there is none or its languages are not
+    // downloaded (translatorNeeds says so, for whoever shows it).
+    const own = platform().deviceTranslate;
+    if (own) {
+      const r = await own(text, from.slice(0, 2), target).catch(() => ({ text: "", status: "error" }));
+      translatorNeeds = r.status === "download" ? [from.slice(0, 2), target] : null;
+      if (r.status === "ok" && r.text.trim()) return { from: from.slice(0, 2), text: r.text.trim() };
+    }
     const answer = await chat(
       `You are a translator. Translate the user's ${languageName(from)} text into ${languageName(target)}. ` +
         `Reply with the ${languageName(target)} translation only: no quotes, no notes, nothing else.`,

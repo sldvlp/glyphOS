@@ -931,14 +931,32 @@ static bool app_icon(struct gx_dl *d, const char *nm, int cx, int cy, const stru
 		weather_icon(d, 2, cx - 24, cy - 24, 48, L, m);
 		return true;
 	}
-	if (tr_any(nm, "Transcribe")) { /* a microphone */
-		struct gx_rr r = {.fill = 0, .border = L, .radius = 8, .outside = -1};
-		gx_dl_round_rect(d, gx_mx(m, cx - 8), gx_my(m, cy - 22), 16, 28, &r, NULL);
-		seg(d, cx - 15, cy - 2, cx - 15, cy + 4, L, m);
-		seg(d, cx + 15, cy - 2, cx + 15, cy + 4, L, m);
-		seg(d, cx - 15, cy + 4, cx, cy + 14, L, m);
-		seg(d, cx + 15, cy + 4, cx, cy + 14, L, m);
-		seg(d, cx, cy + 14, cx, cy + 22, L, m);
+	if (tr_any(nm, "Translate")) { /* two speech bubbles, one behind the other: two languages */
+		struct gx_rr a = {.fill = 0, .border = 8, .radius = 6, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 4), gx_my(m, cy - 22), 28, 22, &a, NULL);
+		struct gx_rr b = {.fill = 0, .border = L, .radius = 6, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 24), gx_my(m, cy - 8), 32, 24, &b, NULL);
+		seg(d, cx - 16, cy + 15, cx - 20, cy + 23, L, m); /* its tail */
+		seg(d, cx - 20, cy + 23, cx - 8, cy + 15, L, m);
+		seg(d, cx - 17, cy, cx + 1, cy, L, m); /* a line said */
+		seg(d, cx - 17, cy + 8, cx - 5, cy + 8, L, m);
+		return true;
+	}
+	if (tr_any(nm, "Teleprompter")) { /* a script going by: the line being read, marked */
+		struct gx_rr r = {.fill = 0, .border = L, .radius = 5, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 20), gx_my(m, cy - 22), 40, 44, &r, NULL);
+		seg(d, cx - 11, cy - 11, cx + 11, cy - 11, 7, m);
+		struct gx_rr h = {.fill = L, .border = -1, .radius = 1, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 13), gx_my(m, cy - 3), 26, 5, &h, NULL);
+		seg(d, cx - 11, cy + 11, cx + 5, cy + 11, 7, m);
+		return true;
+	}
+	if (tr_any(nm, "Captions")) { /* a screen, and what is said written along its bottom */
+		struct gx_rr r = {.fill = 0, .border = L, .radius = 6, .outside = -1};
+		gx_dl_round_rect(d, gx_mx(m, cx - 24), gx_my(m, cy - 18), 48, 36, &r, NULL);
+		seg(d, cx - 15, cy + 1, cx - 3, cy + 1, 8, m);
+		seg(d, cx + 3, cy + 1, cx + 15, cy + 1, 8, m);
+		seg(d, cx - 15, cy + 9, cx + 7, cy + 9, L, m);
 		return true;
 	}
 	if (tr_any(nm, "Music")) { /* a note */
@@ -976,7 +994,8 @@ static const char *app_about(const char *nm)
 		{"Music", "What is playing"},
 		{"Timer", "A countdown up top"},
 		{"Translate", "Others' words, translated"},
-		{"Transcribe", "Their words, written down"},
+		{"Teleprompter", "Your speech, as you read it"},
+		{"Captions", "Their words, written down"},
 	};
 	for (size_t j = 0; j < sizeof k / sizeof k[0]; j++) {
 		if (tr_any(nm, k[j].en)) {

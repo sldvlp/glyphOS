@@ -25,6 +25,10 @@ int radio_link_try(const uint8_t *data, uint16_t len);
 /* While the microphone streams: ask the phone for a short connection interval (15 ms), more
  * room for the voice; afterwards the usual one again. */
 void radio_fast(bool on);
+/* The lens asleep and nothing going on: the arm may skip turns of the connection (see radio.c). */
+void radio_rest(bool on);
+/* How many turns it may skip now (0: none). */
+uint16_t radio_latency(void);
 /* The phone's connection interval now (1.25 ms units; 0: none). */
 uint16_t radio_interval(void);
 /* The right arm: pair with the phone that sent the last link message (for ANCS). */

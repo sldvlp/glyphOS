@@ -1,0 +1,13 @@
+{
+  "stocks": ["AAPL", "NVDA", "VWCE.DE", "BTC-EUR"],
+  "news": { "url": "https://feeds.bbci.co.uk/news/world/rss.xml", "source": "The Daily" },
+  "newsFeeds": [{ "url": "https://feeds.bbci.co.uk/news/world/rss.xml", "source": "The Daily" }],
+  "weather": { "place": "Milano", "latitude": 45.4642, "longitude": 9.19 },
+  "currency": "EUR",
+  "ai": {
+    "chat": { "provider": "local", "url": "http://demo.invalid/v1", "model": "demo" },
+    "speech": { "provider": "local", "url": "http://demo.invalid/v1" },
+    "me": "en", "translateTo": "en", "translateFrom": "it", "search": "duckduckgo",
+    "keys": { "lg": "demo", "lgCountry": "IT" }
+  }
+}

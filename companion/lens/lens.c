@@ -40,7 +40,22 @@ static struct {
 static uint32_t sys_now(void) { return local_epoch(); }
 static int sys_battery(void) { return !n.have || n.battery == 255 ? -1 : n.battery; }
 static bool sys_phone(void) { return true; }
-static bool sys_right(void) { return false; }
+/*
+ * The glasses themselves, on the phone (no glasses at hand): this lens is then the master, as the
+ * right arm is. It answers the phone's messages (its events go back through lens_event) and takes
+ * the touch bars' gestures from the app's buttons.
+ */
+static bool master;
+/* The last view followed: only one that changed is taken (lens_view). */
+static uint8_t view_last[11];
+static int view_have;
+IMPORT("lens_event") extern void lens_event(const uint8_t *msg, int len);
+static void send_event(void *user, const uint8_t *msg, size_t len)
+{
+	(void)user;
+	lens_event(msg, (int)len);
+}
+static bool sys_right(void) { return master; }
 static void sys_stats(struct glyphos_stats *st)
 {
 	st->libc_free = -1;
@@ -81,8 +96,28 @@ static double window_at;
 
 EXPORT("lens_init") void lens_init(void)
 {
-	struct gsys_port port = {.sys = &gsys_sys, .right = false, .report = no_report};
+	struct gsys_port port = {.sys = &gsys_sys, .right = master, .report = no_report, .send = master ? send_event : NULL};
 	gsys_init(&sys, &port);
+}
+
+/* The glasses themselves (1), or a lens following the real ones again (0): from scratch either way. */
+EXPORT("lens_master") void lens_master(int on, double now)
+{
+	master = on != 0;
+	n.have = 0;
+	view_have = 0; /* the real glasses' view, whatever it is, is new to a lens started again */
+	lens_init();
+	/* The glasses themselves: lit. Following the real ones: dark until they say what they show
+	 * (it showed the Home, lit, over glasses whose screen was off). */
+	gsys_screen(&sys, master, (int64_t)now);
+}
+
+/* A touch bar's gesture (enum gesture: 1 tap, 2 double tap, 3 held, 4 let go), from the app. */
+EXPORT("lens_gesture") void lens_gesture(int g, int left, double now)
+{
+	if (master) {
+		gsys_gesture_arm(&sys, (enum gesture)g, left != 0, (int64_t)now);
+	}
 }
 
 static uint8_t inbox[4096];
@@ -96,7 +131,7 @@ static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 EXPORT("lens_view") void lens_view(int len, double now)
 {
 	const uint8_t *p = inbox;
-	if (len < 44 || p[2] != 1 /* KIND_STATE */) {
+	if (master || len < 44 || p[2] != 1 /* KIND_STATE */) {
 		return;
 	}
 	int32_t sample = (int32_t)(le32(p + 36) - (uint32_t)(int64_t)now);
@@ -121,17 +156,15 @@ EXPORT("lens_view") void lens_view(int len, double now)
 	n.frames = le32(p + 24);
 
 	/* As the left lens: only a view that changed (the packets repeat), from the right arm's moment. */
-	static uint8_t last[11];
-	static int have;
 	uint8_t raw[11];
 	memcpy(raw, p + 3, 6);
 	memcpy(raw + 6, p + 32, 4);
 	raw[10] = p[41];
-	if (have && !memcmp(raw, last, sizeof raw)) {
+	if (view_have && !memcmp(raw, view_last, sizeof raw)) {
 		return;
 	}
-	have = 1;
-	memcpy(last, raw, sizeof raw);
+	view_have = 1;
+	memcpy(view_last, raw, sizeof raw);
 	struct gsys_view v = {.on = p[3], .tab = p[4], .page = p[5], .switcher = p[6], .highlight = p[7],
 			      .changes = p[8], .at = le32(p + 32) - (uint32_t)offset, .app_seq = p[41]};
 	gsys_follow(&sys, &v, (int64_t)now);

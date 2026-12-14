@@ -1,16 +1,48 @@
 # glyphOS
 
-**An open operating system for Even Realities G1 smart glasses, where motion runs on the glasses themselves.**
+**An open operating system for Even Realities G1 smart glasses: its own firmware on the glasses, its own apps and its own assistant on your phone, and nothing in the cloud.**
 
-<p align="center"><img src="docs/splash.gif" width="100%" alt="glyphOS boot splash, rendered by the core exactly as the glasses draw it"></p>
-<p align="center"><img src="docs/media/glyphos-tour.gif" width="100%" alt="glyphOS 0.39 in English: the Dashboard and Status; Juno, held, opens Stocks (the list, five days drawn, the company); asked over the app, Juno shows the watchlist as a table and the glasses' batteries as rings"></p>
-<p align="center"><sub><b>glyphOS 0.39, in English</b>: the two pages, the Dashboard and Status; <b>Juno</b>, held, opens Stocks (the list, five days drawn, the company); asked over the app ("how are my stocks doing?", "is everything working?"), it answers with a table and rings. The lenses as the glasses draw them (the shell's own code, <code>companion/lens</code>). <a href="docs/media/glyphos-tour.mp4">MP4</a> · <a href="docs/media/glyphos-tour-it.gif">in Italian</a> (<a href="docs/media/glyphos-tour-it.mp4">MP4</a>)</sub></p>
-<p align="center"><img src="docs/media/glyphos-update.gif" width="100%" alt="Updating to glyphOS 0.39 over Bluetooth: GLYPHOS v0.39.0, one bar for both arms, each arm's percentage, then restarting"></p>
-<p align="center"><sub><b>Updating to 0.39 over Bluetooth</b> (<code>scripts/ota.sh flash</code>): both arms at once, the same screen on both lenses, the version coming in, one bar, each arm's progress, then both restart. <a href="docs/media/glyphos-update.mp4">MP4</a></sub></p>
+<p align="center"><img src="docs/logo.svg" width="96" alt="glyphOS: an open ring with four bars of sound in it"></p>
 
-glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the application core written from scratch, the network core (Bluetooth controller and the radio link between the two arms) taken from the reconstructed G1 firmware so that it stays compatible with what is on the glasses. Its heart is the same idea as [Glyph CFW](https://github.com/gabrielevierti/glyph/blob/main/docs/CFW.md): a screen is a **display list**, a list of drawing calls whose coordinates can be small programs of time. The glasses keep the list and redraw it themselves, frame by frame, for as long as anything in it moves. A slide, a scroll, a bar filling up: sent once, played on the lens, at up to 60 frames a second.
+<p align="center"><img src="docs/media/tour.gif" width="100%" alt="glyphOS in the simulator: the boot splash, the Dashboard, Status and the quick settings, the Weather app and its days, the list of apps, the screen going dark"></p>
+<p align="center"><sub>glyphOS, filmed in its real-time simulator (<code>python3 tools/demo.py</code>). <b><a href="https://gabrielevierti.github.io/glyphOS/">The site</a> shows every app and Juno at work.</b></sub></p>
 
-> **Status: personal, and working on real G1 glasses.** I wear it on my own G1 and test every release there: the pages, the apps, Juno, the Navigator, notifications, both lenses in step, updates over Bluetooth. It also runs in the [Renode G1 simulator](https://github.com/JohnRThomas/Even-G1-Simulator), which emulates the G1's chips. Flashing it replaces Even's firmware: the Even app stops working with the glasses, and a bad image can brick an arm. Read [Real glasses](#real-glasses) first.
+> [!CAUTION]
+> **Do it at your own risk. I am not liable for any damage to, or bricking of, your device.**
+> glyphOS replaces Even's firmware. An update that goes wrong can leave an arm unable to start or to take another update, it very likely voids your warranty, and the Even app stops working with the glasses. glyphOS is not an Even Realities product and comes with no warranty of any kind. Read the [disclaimer](DISCLAIMER.md) and [Real glasses](#real-glasses) before you install anything.
+
+- **On the glasses**: a firmware written from scratch. The Dashboard, Status, the list of apps, Juno's panel, notifications and calls, both lenses in step, updates over Bluetooth. Motion is played by the glasses themselves, at up to 60 frames a second.
+- **On the phone** (iPhone, Android): the apps and Juno. Navigator, Weather, News, Stocks, Notes, Notifications, the Translator, live Captions, the Teleprompter. Every app also runs on the phone alone, with no glasses.
+- **Juno**, the assistant: hold a touch bar and talk. It opens and drives the apps, answers with lists, tables and charts on the lenses, remembers what you tell it.
+- **Local only**: speech recognition (Whisper) and the language model run on the phone, or on a computer of yours at home. No accounts, no keys, no cloud AI.
+- **Your house, if you want**: LG ThinQ appliances, an LG webOS television, an Iliadbox or Freebox router. Optional, each on its own, and Juno knows nothing of what you leave empty.
+- **Six languages**, everywhere: English, Italian, Spanish, French, German, Portuguese.
+
+glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the application core written from scratch, the network core (Bluetooth controller and the radio link between the two arms) taken from [JohnRThomas](https://github.com/JohnRThomas)'s open-source firmware for the G1 ([Even-G1-Firmware](https://github.com/JohnRThomas/Even-G1-Firmware)) so that it stays compatible with what is on the glasses. Its heart is the same idea as [Glyph CFW](https://github.com/gabrielevierti/glyph/blob/main/docs/CFW.md): a screen is a **display list**, a list of drawing calls whose coordinates can be small programs of time. The glasses keep the list and redraw it themselves, frame by frame, for as long as anything in it moves. A slide, a scroll, a bar filling up: sent once, played on the lens, at up to 60 frames a second.
+
+> **Status: one person's project, worn every day.** I wear it on my own G1 and try each release there before publishing it. It also runs in the [Renode G1 simulator](https://github.com/JohnRThomas/Even-G1-Simulator), which emulates the G1's chips, and in its own real-time simulator (`make sim`), where the films here were made. What has and has not been checked on real glasses is in [What is verified, and how](#what-is-verified-and-how).
+
+## Install
+
+On a pair of G1, from a Mac, a Windows PC or a Linux computer with Bluetooth and Python 3.10 or newer:
+
+```sh
+# macOS, Linux
+curl -fsSL https://raw.githubusercontent.com/gabrielevierti/glyphOS/main/installer/install.sh | bash
+# Windows: download installer/install.py and installer/install.bat, then double-click install.bat
+```
+
+The installer makes its own Python environment in `~/.glyphos`, downloads the [latest release](https://github.com/gabrielevierti/glyphOS/releases/latest) and sends it to both arms over Bluetooth, one after the other. Run it again any time to update; `--list` only looks, `--version 1.0.6` takes another release, `--file some.zip` any update package (Even's own, to go back).
+
+- Glasses that still run **Even's firmware**: in their charging case with the lid open. It asks before replacing it.
+- Glasses that already run **glyphOS**: out of the case, unfolded.
+- The phone's Bluetooth off meanwhile (or the Even / glyphOS app closed).
+
+Read [Real glasses](#real-glasses) first: a firmware that does not bring Bluetooth up can only be recovered by opening the arm. Every release here has run on my own pair before it is published.
+
+Then the phone app, which is where the apps and Juno run: `scripts/companion.sh` (iPhone, Android, Apple-silicon Mac), [companion/README.md](companion/README.md).
+
+**Releases.** Every build writes its package to `release/`; pushed to `main`, GitHub makes the release by itself (`.github/workflows/release.yml`) and the installer takes it.
 
 ## What it does
 
@@ -18,10 +50,11 @@ glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the appli
 |---|---|
 | **Boot splash** | The name and the version, unfolding, lit by a passing light. |
 | **The pages** | Two, sliding left and right: the **Dashboard** (the time, big, and the widgets you place on it from the phone or ask Juno for: weather, next event, notifications, stocks, a chart, news, your own; a strip along the bottom) and **Status** (versions, frame time, memory, the link, the battery, and the quick settings: brightness, head-up, turn off). The apps open by Juno, or from the phone. |
+| **Apps** | They run on the phone and draw on the lenses, each a page in the list of apps: Navigator, Weather, News, Stocks, Notes (a note with a list in it is ticked off item by item), Notifications, the **Translator** (any language spoken around you, as live subtitles in yours), **Captions** (what is said around you, written as it is said) and the **Teleprompter** (your speech, scrolling as it hears you read it). One page turn in all of them. [Write your own](#write-an-app). |
 | **Juno** | glyphOS's own assistant, **over everything**: hold the right bar anywhere (the Dashboard, a page, an app) and speak; let go and it answers in a panel along the bottom of the lenses, then goes. It runs glyphOS: opens apps, the weather, timers, notes and mails, the way somewhere, the stocks it follows, the news feeds, the Dashboard's widgets, the weather's city, a company's numbers and who it is; a model for the rest, with the web. See [Juno](#juno). |
 | **The touch bars** | See [Using it](#using-it). Taps move between the two pages and are the apps' own; the long press is never an app's: right bar Juno; left bar Juno on the Dashboard, back in an app. |
 | **Both lenses, as one** | The right arm leads: every change (a page, an app's frame, the brightness) is started a moment ahead, the left arm told over the arms' radio link, and both show it at the same instant; neither shows a new picture before the other can. Juno's panel is drawn by both arms from the same message. |
-| **The apps that come with it** | **Navigator** (turn by turn, a head-up map that zooms with the speed, saved places: "portami a casa"), **Weather**, **News** (your feeds, translated, the article to read), **Stocks** (the list, five days drawn, the company: day and year range, volume, sector, who it is), **Notes**, **Notifications** (the iPhone's, through ANCS), **Translate**, **Transcribe**; on a Mac also **Music** and **Mac**. |
+| **The apps that come with it** | **Navigator** (turn by turn, a head-up map that zooms with the speed, saved places: "portami a casa"), **Weather**, **News** (your feeds, translated, the article to read), **Stocks** (the list, five days drawn, the company: day and year range, volume, sector, who it is), **Notes**, **Notifications** (the iPhone's, through ANCS; read on the lenses as they arrive, a call shown with who is calling and refused by holding the left bar), **Translate**, **Captions**, **Teleprompter**; on a computer also **Music** and **Mac**. |
 | **The phone app** | glyphOS's companion (iPhone, Android): pairs with both arms, runs the apps and Juno, lays out the Dashboard (drag and drop, your own widgets), each app's settings on its own page, Juno's page to write to it, the language for everything. |
 | **In your language** | English, Italian, Spanish, French, German, Portuguese: the glasses' own screens, the apps, Juno, the app on the phone. |
 | **The time** | From the iPhone itself (Current Time Service), even before the app is opened. |
@@ -48,14 +81,14 @@ Look up: the screen comes on (from the angle you set in Status → Head-up); loo
 
 ## Juno
 
-Juno is not an app among the others: it is part of glyphOS, on the glasses over whatever is on show, on the phone as its own page (write to it, read the conversation, open a drafted mail). It is deterministic where it can be: what glyphOS knows how to do is done by the words, at once, in the language of the settings, and never invented; a model (the phone's own, one at home through Ollama, or ChatGPT, Claude, DeepSeek) answers the rest, with the web, and can use the same skills as tools. It cannot be talked into another language or another role. In Italian it is formal (it addresses you as *Lei*). It never acts on its own: what changes something (a stock, a feed, the Dashboard) is done only when you say it, and what leaves the glasses (a mail) is asked again before. Questions are answered from the web first (a search, the first pages read; a place found on the phone's maps), so the answer comes from facts, not from what a small model guesses. A small model that writes a tool call as text instead of making it gets it made for it, and is asked again with the result.
+Juno is not an app among the others: it is part of glyphOS, on the glasses over whatever is on show, on the phone as its own page (write to it, read the conversation, open a drafted mail). It is deterministic where it can be: what glyphOS knows how to do is done by the words, at once, in the language of the settings, and never invented; a model (the phone's own, or one on a computer of yours at home through Ollama: never an online service) answers the rest, with the web, and can use the same skills as tools. It cannot be talked into another language or another role. In Italian it is formal (it addresses you as *Lei*). It never acts on its own: what changes something (a stock, a feed, the Dashboard) is done only when you say it, and what leaves the glasses (a mail) is asked again before. Questions are answered from the web first (a search, the first pages read; a place found on the phone's maps), so the answer comes from facts, not from what a small model guesses. A small model that writes a tool call as text instead of making it gets it made for it, and is asked again with the result.
 
 | Say (any of the six languages) | Juno does |
 |---|---|
-| "apri il meteo", "vai alla home", "trascrivi", "traduci" | opens the app, the Dashboard |
+| "apri il meteo", "vai alla home", "apri i sottotitoli", "traduci" | opens the app, the Dashboard |
 | "aprimi il meteo di Roma per sabato" | the Weather app on that city and that day |
 | "che tempo fa domani a Roma", "imposta il meteo su Torino" | the forecast; the weather's city for the Dashboard |
-| "metti un timer di 10 minuti", "quanto manca?", "ferma il timer" | Juno keeps the time (there is no Timer app): it counts at the top of every screen, and when it rings Juno says so on the lenses |
+| "metti un timer di 10 minuti", "quanto manca?", "ferma il timer" | Juno keeps the time (the Timer app shows it too): it counts at the top of every screen, and when it rings Juno says so on the lenses |
 | "prendi nota che…", "leggimi la nota sulla spesa" | writes and reads your notes |
 | "scrivi una mail a Marco che arrivo tardi" | drafts it (with a model, if there is one); Mail opens on the phone to check and send |
 | "portami a casa", "naviga verso il Duomo a piedi" | the Navigator, from your saved places or a search |
@@ -94,6 +127,46 @@ export default {
 
 The code: [`runtime/src/juno.ts`](runtime/src/juno.ts) (listening, the panel, the conversation), [`runtime/src/jarvis.ts`](runtime/src/jarvis.ts) (glyphOS's own commands, the guard on language and role), [`runtime/src/skills.ts`](runtime/src/skills.ts) (stocks, feeds, the Dashboard, companies, mail, the web), the panel itself in [`shell/system.c`](shell/system.c) (`juno_overlay`).
 
+### What Juno can do
+
+| | Say |
+|---|---|
+| Opens the apps and works inside them | “open the weather”, “show me Microsoft's chart” |
+| Takes you there, on the lenses | “take me to via Savona”, “directions to the station by bike” |
+| The weather | “will it rain tomorrow in Como?” |
+| The news | “today's news”, “news about Formula 1” |
+| Stocks | “add Nvidia to my stocks”, “how is Apple doing?” |
+| Notes and lists | “write down…”, “read me my note about…”, “a shopping list: milk, bread” |
+| Timers, reminders, the calendar | “a timer for 10 minutes”, “remind me to call Marco at six” |
+| The Home on the glasses | “put the weather where the calendar is” |
+| Translates, captions and writes down what people say | “translate”, “open the captions”, “transcribe” |
+| The house, if you set it up (Settings → Home) | “how is the fridge?”, “put Netflix on”, “restart the router” |
+| Looks things up on the web | “who won last night?” |
+| Remembers what you tell it | “remember that my shoe size is 43” |
+| Drafts mails, for you to check and send | “write a mail to Marco: I'll be late” |
+
+### Cosa sa fare Juno
+
+| | Dì |
+|---|---|
+| Apre le app e ci lavora dentro | “apri il meteo”, “fammi vedere il grafico di Microsoft” |
+| Ti porta a destinazione, sulle lenti | “portami in via Savona”, “indicazioni per la stazione in bici” |
+| Il meteo | “domani piove a Como?” |
+| Le notizie | “le notizie di oggi”, “notizie sulla Formula 1” |
+| La borsa | “aggiungi Nvidia alla borsa”, “come va Apple?” |
+| Note e liste | “scrivi che…”, “leggimi la nota su…”, “una lista della spesa: latte, pane” |
+| Timer, promemoria, calendario | “un timer di 10 minuti”, “ricordami di chiamare Marco alle sei” |
+| La Home sugli occhiali | “metti il meteo al posto del calendario” |
+| Traduce, sottotitola e trascrive quello che dicono | “traduci”, “apri i sottotitoli”, “trascrivi” |
+| La casa, se l'ha impostata (Impostazioni → Casa) | “com'è il frigo?”, “metti Netflix”, “riavvia il router” |
+| Cerca sul web | “chi ha vinto ieri sera?” |
+| Ricorda quello che gli dici | “ricorda che porto il 43 di scarpe” |
+| Prepara le mail, da controllare e inviare | “scrivi una mail a Marco: arrivo tardi” |
+
+### Languages
+
+Italiano · English · Español · Français · Deutsch · Português. One setting (the phone app, Settings → Language): Juno listens and answers in it, and every word of the app and of the glasses is in it — nothing is left in another language. The translator hears and translates more (Dutch, Japanese, Chinese, Korean, Russian, Arabic).
+
 ## How it works
 
 ```
@@ -109,11 +182,11 @@ The code: [`runtime/src/juno.ts`](runtime/src/juno.ts) (listening, the panel, th
 | | |
 |---|---|
 | [`firmware/`](firmware) | The firmware: board setup and power (nPM1300), the display, touch bar and IMU drivers, Bluetooth, the display server, the link to the network core and to the other arm. Devicetree, flash layout and build files for the G1. |
-| [`firmware/net_core/`](firmware/net_core) | The network core image, from the [reconstructed G1 firmware](https://github.com/JohnRThomas/Even-G1-Firmware) (no licence file: this repository is for personal use, do not publish it). |
+| [`firmware/net_core/`](firmware/net_core) | The network core image: [JohnRThomas](https://github.com/JohnRThomas)'s code, taken from his [Even-G1-Firmware](https://github.com/JohnRThomas/Even-G1-Firmware) ([its note](firmware/net_core/README.md)). |
 | [`core/`](core) | The engine, plain C with no dependencies. `gx_expr` is the expression machine (typed i32/f32 stack, `time()`, easing curves, `lerp`); `gx_list` draws display lists (rounded rectangles, lines, images, copies, moving clips, nested lists, stereo depth) in the panel's 4-bit format; `gx_build` builds lists in C (`gx_anim()` is Glyph's `Tween`). |
 | [`shell/`](shell) | The system (`system.c`: the row of tabs, what each input does; the firmware and glyphsim run the same code), the splash, the pages, gestures, text in display lists, and glyphOS's fonts (Inter, generated by `tools/mkfont.py`). |
 | [`runtime/`](runtime) | The host: runs the apps on a computer (Node 22.6+, TypeScript) and draws them with Glyph CFW. Reloads an app when you save it. |
-| [`apps/`](apps) | The apps: one folder each, `app.ts` (Navigator, Weather, News, Stocks, Notes, Notifications, Translate, Transcribe; `timer/` is no longer loaded: Juno keeps the time; Music and Mac on a computer). See [`apps/README.md`](apps/README.md). |
+| [`apps/`](apps) | The apps: one folder each, `app.ts` (Navigator, Weather, News, Stocks, Notes, Notifications, Translate, Captions, Teleprompter; `timer/` is no longer loaded: Juno keeps the time; Music and Mac on a computer). See [`apps/README.md`](apps/README.md). |
 | [`docs/hardware.md`](docs/hardware.md) | The G1's hardware: chips, buses, pins, register sequences, flash layout. |
 | [`sim/`](sim) | [`renode-turbo.patch`](sim/renode-turbo.patch) for the simulator (see [Simulator speed](#simulator-speed)). |
 | [`tools/`](tools) | `glyph_link.py` (link packets), `preview` and `shell_preview` (render on a computer, as the glasses would), `film.py` and `video.py` (GIFs and MP4s), `mkimage.py` and `mkfont.py` (art and fonts to 4-bit images). |
@@ -233,28 +306,33 @@ The simulator runs the firmware instruction by instruction on four emulated core
 
 ## What is verified, and how
 
+Said plainly, because this is firmware for something you wear on your face.
+
 | | |
 |---|---|
 | Core = Glyph CFW, value for value, pixel for pixel | `make test` |
 | Link: writes reassembled, applied, drawn | `make test-link` |
+| The shell: pages, the list of apps, the long presses, both lenses the same | `make check-home`, `make check-paging` (glyphsim, both lenses compared) |
+| Every text of the phone app translated into the five other languages | `make check-i18n` |
 | Firmware builds from scratch | `scripts/build.sh` in an empty workspace |
-| The system: the tabs, apps, both lenses the same | glyphsim + runtime, driven by gestures, the lenses compared pixel by pixel (0.5.0) |
-| Firmware in the emulator | 0.4.0 by hand; **0.5.0 to be run** |
-| Runtime to the emulator over Bluetooth | against a stand-in for the emulator's API; **not yet against Renode** |
-| OTA tool | the build read and hashed; **never against glasses** |
-| Real glasses | **never** |
+| Every app and Juno's tools, drawn as the glasses draw them | glyphsim + the runtime in a made-up world (`python3 tools/demo.py`: the films on the site) |
+| **On real G1 glasses** (mine, with an iPhone) | the boot, the pages and the apps, Juno by voice, both lenses in step, the head-up angle, updates over Bluetooth from a Mac, the LG fridge through Juno |
+| **Not yet tried on real glasses or a real phone** | what 1.1.4 adds (Captions, the link resting with the lens); the notification read on the lenses, a call shown and refused; the television and the router; the phone's own microphone; Apple's on-device translation. They work in the simulator or against stand-ins. |
+| **Battery** | less is kept on than before (the panel's power off when dark, the idle loop slower, the serial port off, the link resting), but I have no measured figure to give yet. Each arm writes its charge and what was on to its log every five minutes. |
+
+**Known problems.** On my pair the **right touch bar** does not register touches under glyphOS (it did under Even's firmware): its controller answers but never finishes starting. The left bar does everything meanwhile (held on the Dashboard it is Juno), and the phone app has both bars as buttons. If yours works, or does not, [tell me](https://github.com/gabrielevierti/glyphOS/issues).
 
 ## Real glasses
 
 The G1's bootloader is MCUboot, overwrite-only, and checks an RSA-2048 signature made with **MCUboot's public development key** (`python3 tools/check_keyhash.py <official zip>` shows it), so it accepts the application image built here. Before anyone flashes:
 
-- **The network core.** Its own bootloader (b0n) checks the network core image against a key Even put in the chip. The image built here is signed with another key, so it would most likely be refused, and an arm without its Bluetooth controller can only be recovered over SWD. Flash **only the application image** (`app_update.bin`) and keep Even's network core: glyphOS talks to it with the same protocol as Even's application, since its network core here is the reconstruction of Even's.
+- **The network core.** Its own bootloader (b0n) checks the network core image against a key Even put in the chip. The image built here is signed with another key, so it would most likely be refused, and an arm without its Bluetooth controller can only be recovered over SWD. Flash **only the application image** (`app_update.bin`) and keep Even's network core: glyphOS talks to it with the same protocol as Even's application, since the network core here is JohnRThomas's reconstruction of Even's.
 - **No going back without Bluetooth.** If an image does not bring Bluetooth up, only SWD (opening the arm) recovers it. Have an [nRF5340 DK](https://www.nordicsemi.com/Products/Development-hardware/nRF5340-DK) or a Raspberry Pi with OpenOCD first.
 - Losing power while the bootloader copies can brick an arm. Charge both, flash one, check it, then the other: `scripts/ota.sh flash --arm R`, then `--arm L`.
 
 ### The first time: from Even's firmware to glyphOS, one arm at a time
 
-Never tried on real glasses yet: this is the careful way. Each step says what proves it worked.
+The careful way, as it was done the first time on real glasses (the [installer](#install) does steps 3 and 5 for you). Each step says what proves it worked.
 
 1. **The emulator first.** `scripts/run.sh`: the emulator runs the very `app_update.bin` you will flash. It must show the splash, then Home, and its virtual phone must connect (the runtime prints `[emulator] right arm: connected ... notifications on`). If the emulator does not get there, the glasses will not either.
 2. **Have the way back.** Keep Even's own update zip (`work/vendor/even_g1_1.5.6_official.zip`). It is older than what your glasses probably run, which does not matter to the bootloader: Even signs every image as version 0.0.0, and glyphOS's are signed 0.0.0 too, so no version check stands in the way either direction. Charge both arms well.
@@ -309,7 +387,7 @@ glyphOS is at a good point: it is what my G1 runs, every day.
 6. ~~The phone app (iPhone and Android): the host on the phone, the Dashboard's layout, each app's settings~~ ✓
 7. ~~Voice: the microphone, speech in six languages, translation, transcription~~ ✓
 8. ~~Juno: the assistant over everything, running glyphOS (apps, stocks, feeds, the Dashboard, mail, a health check), answers drawn (lists, tables, charts, rings), a 30-day memory, extended by every app~~ ✓
-9. ~~The apps: Navigator with saved places, Weather, News, Stocks, Notes, Notifications, Timer, Translate, Transcribe~~ ✓
+9. ~~The apps: Navigator with saved places, Weather, News, Stocks, Notes, Notifications, Translate, Captions, Teleprompter~~ ✓
 10. ~~Six languages everywhere~~ ✓
 
 **Next**
@@ -322,9 +400,9 @@ glyphOS is at a good point: it is what my G1 runs, every day.
 
 ## Credits
 
+- [JohnRThomas](https://github.com/JohnRThomas) and his open-source firmware for the G1, [Even-G1-Firmware](https://github.com/JohnRThomas/Even-G1-Firmware), which he put on GitHub so that others could build on it. I took code from his repository to make glyphOS: the network core is his as it is; the rest of the firmware is my own work, built around what I need from the glasses. glyphOS is also tried in his [G1 simulator](https://github.com/JohnRThomas/Even-G1-Simulator) and updated with his OTA tool.
 - [Glyph](https://github.com/gabrielevierti/glyph) and its CFW module: the display-list protocol, the motion model, the reference renderer.
 - [g2flash](https://github.com/jimrandomh/g2flash) and [Faceclaw](https://github.com/jimrandomh/faceclaw): where that protocol comes from, on the G2.
-- [JohnRThomas](https://github.com/JohnRThomas): the G1 simulator and the OTA tool; the hardware notes were checked against his work.
 - Awinic's AW9320x driver (GPL-2.0-or-later): the touch bar's configuration table.
 - [Inter](https://rsms.me/inter/) (SIL Open Font License 1.1): the splash and the shell's text.
 - [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) (Argmax, MIT) and OpenAI's [Whisper](https://github.com/openai/whisper) (MIT): the speech recognition on the phone.

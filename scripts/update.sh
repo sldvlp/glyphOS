@@ -26,6 +26,14 @@ if [ "$what" != app ]; then
     printf '\n%sBoth at once did not take. One arm at a time, in smaller writes:%s\n' "$bold" "$off"
     sleep 4
     if ! scripts/ota.sh flash --one-by-one --scan 12 --gentle; then
+      # The spare wheel: the bridge first (updates only, small: it gets in where the full image
+      # does not), then glyphOS onto it. scripts/unblock.sh does it one arm at a time.
+      if [ -f out/glyphos-bridge_dfu_application.zip ]; then
+        printf '\n%sStill not. The long way round: the bridge first, then glyphOS onto it.%s\n' "$bold" "$off"
+        scripts/unblock.sh glasses || exit 1
+        [ "$what" = glasses ] || { step "3/3  The app on the iPhone"; scripts/companion.sh || exit 1; }
+        exit 0
+      fi
       printf '%sThe glasses did not take the update.%s\n' "$red" "$off"
       printf 'Put both arms in the case for ten seconds, take them out, and run this again.\n'
       printf 'If it still stops at 0%%: turn the Mac'"'"'s Bluetooth off and on (it gets stuck after\n'

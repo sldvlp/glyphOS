@@ -15,7 +15,19 @@
 
 
 #include "aw9320x.h"
-#include "aw9320x_fw_info.h"
+/*
+ * The controller's own firmware image (Awinic's, as it ships in the G1) is not part of this
+ * repository: firmware/vendor/README.md says why, and where it goes if you have it. Without it
+ * glyphOS builds and runs the same; a controller that does not start is then left as it is,
+ * instead of having its firmware written again.
+ */
+#if __has_include("../../vendor/aw9320x_fw_info.h")
+#include "../../vendor/aw9320x_fw_info.h"
+#define AW9320X_HAS_FW 1
+#else
+static const unsigned char fw_para_data[76] = {0};
+#define AW9320X_HAS_FW 0
+#endif
 #include "aw9320x_glyph.h"
 
 #include <errno.h>
@@ -733,6 +745,10 @@ int32_t aw9320x_update_fw_to_flash(void)
 {
   uint32_t arr_len = sizeof(fw_para_data) / sizeof(fw_para_data[0]);
   int32_t ret = 0;
+
+  if (!AW9320X_HAS_FW) {
+    return -AW_ERR; /* no image built in: nothing is written */
+  }
 
   ret = aw9320x_check_sum(fw_para_data, arr_len);
   if (ret != AW_OK) {
@@ -1477,6 +1493,9 @@ int32_t aw9320x_fw_update(uint8_t load_fw_mode)
   int32_t ret = 0;
   uint32_t arr_len = sizeof(fw_para_data) / sizeof(fw_para_data[0]);
 
+  if (!AW9320X_HAS_FW) {
+    return -AW_ERR; /* no image built in: nothing is written */
+  }
   ret = aw9320x_check_sum(fw_para_data, arr_len);
   if (ret != AW_OK) {
     return -AW_ERR;
@@ -1668,12 +1687,19 @@ static void glyph_irq_init(void (*cb)(void))
 
 uint32_t aw9320x_glyph_version(void)
 {
+  if (!AW9320X_HAS_FW) {
+    return 0;
+  }
   return AW_GET_32_DATA(fw_para_data[63], fw_para_data[62], fw_para_data[61], fw_para_data[60]);
 }
 
 int aw9320x_glyph_repair(aw9320x_i2c_w_t w, aw9320x_i2c_r_t r, bool direct)
 {
   static struct aw9320x_func f;
+
+  if (!AW9320X_HAS_FW) {
+    return -1; /* no image built in */
+  }
 
   f.i2c_func.i2c_w = w;
   f.i2c_func.i2c_r = r;

@@ -56,8 +56,12 @@ bool recovery_start(void)
 			"Bluetooth and updates only.", n - 1, why);
 	} else {
 		attempts_set(n);
+		/* Always said, not only on a second attempt: an arm that had been up a minute and then
+		 * fell over used to come back without a word about why. */
 		if (n > 1) {
 			LOG_WRN("start attempt %u (reset reason 0x%x)", n, why);
+		} else {
+			LOG_INF("started (reset reason 0x%x)", why);
 		}
 	}
 

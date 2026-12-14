@@ -14,3 +14,7 @@ work/
 out/
 _to_delete/
 companion/native/glyph-native/ios/Frameworks/
+
+# Other people's files, not ours to publish (firmware/vendor/README.md says which).
+firmware/vendor/*
+!firmware/vendor/README.md

@@ -50,6 +50,18 @@ export interface Platform {
    */
   /** quick: one try (what it heard so far, while listening), not every way the phone has. */
   deviceTranscribe?(wav: Uint8Array, language: string, quick?: boolean): Promise<{ text: string; language?: string; error?: string }>;
+  /**
+   * The device's own translator, where it has one (the iPhone's, on the phone, at once). status:
+   * "ok"; "download" (its languages are not on the phone yet); anything else: not to be had.
+   */
+  deviceTranslate?(text: string, from: string, to: string): Promise<{ text: string; status: string }>;
+  /**
+   * A WebSocket to something on the home network that signs its own certificate (an LG
+   * television): the browser's own refuses those. Without it: the plain WebSocket.
+   */
+  lanSocket?(url: string, on: { text(t: string): void; closed(error?: string): void }): Promise<{ send(text: string): Promise<void>; close(): void }>;
+  /** Wake-on-LAN: a device of the home network that is off, to turn on. */
+  wake?(host: string, mac: string): Promise<void>;
   /** Opens an address outside the app (a mail drafted: mailto:, a page). */
   openUrl?(url: string): void;
 }

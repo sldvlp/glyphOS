@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { setPlatform } from "./platform.ts";
+import { setPlatform, type Position } from "./platform.ts";
 
 const MY_NOTES = join(homedir(), "Documents", "glyphOS", "notes.md");
 const files: Record<string, () => string> = {
@@ -25,9 +25,22 @@ function osascript(script: string): Promise<void> {
     execFile("osascript", ["-e", script], e => (e ? reject(new Error(e.message.split("\n")[0])) : resolve())));
 }
 
+/** Where "the user" is, on a computer: told by hand (POST /gps?lat=&lon=), for the Navigator in the simulator. */
+const watching = new Set<(p: Position) => void>();
+let lastFix: Position | null = null;
+export function gpsFix(p: Position): void {
+  lastFix = p;
+  for (const w of watching) w(p);
+}
+
 export function useNodePlatform(): void {
   setPlatform({
     kind: "desktop",
+    watchPosition: fix => {
+      watching.add(fix);
+      if (lastFix) fix(lastFix);
+      return () => watching.delete(fix);
+    },
     readText: async key => {
       const f = files[key]?.();
       return f && existsSync(f) ? readFileSync(f, "utf8") : null;

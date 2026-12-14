@@ -6,7 +6,7 @@
 // finds them, reads them, writes and deletes them ("open my note about the trip").
 import type { App, UI } from "../../runtime/src/api.ts";
 import { takeIntent } from "../../runtime/src/intent.ts";
-import { loadNotes, noteNamed, type Note } from "../../runtime/src/notes.ts";
+import { loadNotes, noteNamed, saveNotes, type Note } from "../../runtime/src/notes.ts";
 import { platform } from "../../runtime/src/platform.ts";
 
 const LINES = 4, WIDTH = 560, ROWS = 3;
@@ -32,9 +32,36 @@ function open(ui: UI, n: Note): void {
   reading = n;
   pages = paginate(ui, n);
   page = 0;
+  item = 0;
+}
+
+// A note with "- " lines is a list to tick off (the shopping, what to pack): tap the next item,
+// double tap ticks it or unticks it. The ticks are kept in the note itself ("- [x] milk"), so
+// the phone and Juno see them too.
+const ITEM = /^(\s*[-*]\s+)(\[( |x|X)\]\s+)?(.*)$/;
+type Item = { line: number; text: string; done: boolean };
+let item = 0;
+const items = (n: Note): Item[] => n.body.split("\n").flatMap((l, line) => {
+  const m = ITEM.exec(l);
+  return m && m[4].trim() ? [{ line, text: m[4].trim(), done: /x/i.test(m[3] ?? "") }] : [];
+});
+
+function drawList(ui: UI, n: Note, its: Item[], dir: number): void {
+  const left = its.filter(i => !i.done).length;
+  const s = page_(ui).header(n.title.slice(0, 26), left ? `${left} LEFT` : "ALL DONE");
+  const first = Math.max(0, Math.min(item - 1, its.length - 4));
+  its.slice(first, first + 4).forEach((it, i) => {
+    const k = first + i, y = 44 + i * 31, on = k === item;
+    if (on) s.box(30, dir ? ui.move(y - 3 + dir * 10, y - 3, 140, { curve: "outCubic" }) : y - 3, 580, 31, { fill: 2, border: 12, radius: 8 });
+    s.box(44, y + 6, 14, 14, { fill: it.done ? 13 : 0, border: it.done ? 13 : on ? 15 : 8, radius: 4 });
+    s.text(it.text.slice(0, 40), 70, y, { level: it.done ? 5 : on ? 15 : 11 });
+  });
+  s.hints(["tap", "next"], ["double", its[item]?.done ? "not done" : "done"]);
+  ui.show(s);
 }
 
 function draw(ui: UI, dir = 0): void {
+  if (reading && items(reading).length) { drawList(ui, reading, items(reading), dir); return; }
   if (reading) {
     const s = page_(ui).header(reading.title.slice(0, 30), pages.length > 1 ? `${page + 1} / ${pages.length}` : reading.tags.map(t => `#${t}`).join(" ").slice(0, 24));
     pages[page].forEach((line, i) => {
@@ -74,7 +101,7 @@ export default {
   name: "Notes",
   // What Juno can do with it ("cosa sai fare?" lists it).
   juno: {
-    does: {"en": ["Writes and reads your notes, lists them"], "it": ["Scrive e legge le sue note, le elenca"]},
+    does: {"en": ["Writes and reads your notes; a note with a list in it is ticked off item by item"], "it": ["Scrive e legge le sue note; una nota con una lista si spunta voce per voce"]},
     say: {"en": ["take a note that…", "read me my note about shopping"], "it": ["prendi nota che…", "leggimi la nota sulla spesa"]},
   },
   async start(ui) {
@@ -104,7 +131,21 @@ export default {
       }, 150);
     });
   },
-  input(gesture, ui) {
+  async input(gesture, ui) {
+    const its = reading ? items(reading) : [];
+    if (reading && its.length) {
+      if (gesture === "tap") {
+        // The next item; after the last one, back to the notes.
+        if (item + 1 < its.length) { item++; draw(ui, 1); } else { reading = null; turn = -1; draw(ui); }
+      } else if (gesture === "double") {
+        const it = its[item], rows = reading.body.split("\n"), m = ITEM.exec(rows[it.line])!;
+        rows[it.line] = `${m[1]}[${it.done ? " " : "x"}] ${m[4]}`;
+        reading.body = rows.join("\n");
+        await saveNotes(notes);
+        draw(ui);
+      }
+      return;
+    }
     if (reading) {
       if (gesture === "double" || page + 1 >= pages.length) { reading = null; turn = -1; draw(ui); return; }
       page++;

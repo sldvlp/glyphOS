@@ -16,6 +16,8 @@ interface Exports {
   lens_host(len: number, now: number): void;
   lens_frame(now: number): number;
   lens_batteries?(left: number, right: number): void;
+  lens_master?(on: number, now: number): void;
+  lens_gesture?(g: number, left: number, now: number): void;
 }
 
 export class Lens {
@@ -38,7 +40,14 @@ export class Lens {
       return Math.floor(d.getTime() / 1000) - d.getTimezoneOffset() * 60;
     };
     const { instance } = await WebAssembly.instantiate(bytes, {
-      env: { local_epoch: local },
+      env: {
+        local_epoch: local,
+        // As the glasses themselves (master): what they would tell the phone.
+        lens_event: (ptr: number, len: number) => {
+          const m = new Uint8Array(this.x!.memory.buffer, ptr, len).slice();
+          queueMicrotask(() => this.onEvent?.(m));
+        },
+      },
       wasi_snapshot_preview1: { fd_close: () => 0, fd_seek: () => 0, fd_write: () => 0 },
     });
     this.x = instance.exports as unknown as Exports;
@@ -77,6 +86,21 @@ export class Lens {
   /** Each arm's battery (-1 unknown): the top bar shows both, as the lenses do. */
   batteries(left: number, right: number): void {
     this.x?.lens_batteries?.(left, right);
+  }
+
+  /** As the glasses themselves: an event for the phone (a link v2 message), as the right arm sends them. */
+  onEvent: ((msg: Uint8Array) => void) | null = null;
+  /** This lens as the glasses themselves (no glasses at hand), or following the real ones again. */
+  master(on: boolean): void {
+    if (!this.x?.lens_master) return;
+    this.x.lens_master(on ? 1 : 0, performance.now());
+    if (on && !this.live) { this.live = true; this.onLive?.(); }
+    this.start();
+  }
+  /** A touch bar's gesture, on the lens as the glasses: 1 tap, 2 double tap, 3 held, 4 let go. */
+  gesture(g: number, left: boolean): void {
+    this.x?.lens_gesture?.(g, left ? 1 : 0, performance.now());
+    this.start();
   }
 
   /** A message the phone sent the glasses. */

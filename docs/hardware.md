@@ -4,7 +4,9 @@ What glyphOS's firmware needs to know about one G1 arm (a "lens"), written down
 as facts: chips, buses, pins, register sequences, memory layout. Gathered from
 the chips' datasheets, the Renode G1 simulator's hardware models
 ([Even-G1-Simulator](https://github.com/JohnRThomas/Even-G1-Simulator)) and by
-reading the reconstructed G1 firmware. No code of that firmware is in glyphOS.
+reading JohnRThomas's reconstructed G1 firmware
+([Even-G1-Firmware](https://github.com/JohnRThomas/Even-G1-Firmware)). glyphOS's application core is written from
+scratch; its network core (`firmware/net_core/`) is his code, taken from that repository.
 
 ## The SoC
 

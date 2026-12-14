@@ -11,11 +11,5 @@
     "translateTo": "it",
     "translateFrom": "en"
   },
-  "_ai_other_choices": {
-    "chatgpt": { "provider": "openai", "key": "sk-...", "model": "gpt-5.4-mini" },
-    "claude": { "provider": "anthropic", "key": "sk-ant-...", "model": "claude-haiku-5-5" },
-    "deepseek": { "provider": "deepseek", "key": "sk-..." },
-    "at home, Ollama": { "provider": "local", "url": "http://mac.local:11434/v1", "model": "qwen2.5" },
-    "at home, Whisper": { "provider": "local", "url": "http://mac.local:8000/v1" }
-  }
+  "_ai": "Local only. chat and speech: \"device\" (the phone's own models) or \"local\" with the url of a server on your own network that speaks OpenAI's API (Ollama, LM Studio, a Whisper server). No online services, no keys."
 }

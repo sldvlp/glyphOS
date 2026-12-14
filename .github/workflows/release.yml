@@ -1,0 +1,29 @@
+# A release for every version: when release/version.txt changes on main (scripts/build.sh writes
+# it, with the packages beside it), a GitHub release vX.Y.Z is made with the update package, the
+# bridge and the tool that sends them. The installer (installer/install.py) takes the latest one.
+name: release
+on:
+  push:
+    branches: [main]
+    paths: [release/version.txt]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(cat release/version.txt)
+          # This version's part of the changelog as the release's notes.
+          awk -v v="## $V " 'index($0, v) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "glyphOS $V" > notes.md
+          cp tools/ota.py ota.py
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" release/*.zip ota.py installer/install.py --clobber
+          else
+            gh release create "v$V" release/*.zip ota.py installer/install.py --title "glyphOS $V" --notes-file notes.md
+          fi

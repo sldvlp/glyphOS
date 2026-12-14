@@ -22,6 +22,19 @@ endif()
 
 project(glyphos)
 
+# The bridge (src/bridge.c says why): updates only, a third of the size.
+#   scripts/build.sh bridge
+if(GLYPHOS_BRIDGE)
+target_sources(app PRIVATE
+  src/bridge.c
+  src/board.c
+  src/recovery.c
+  src/netlink.c
+  src/debug.c
+  src/smp_diag.c
+)
+target_include_directories(app PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR}/../shell)
+else()
 set(GX ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_sources(app PRIVATE
   src/main.c
@@ -60,3 +73,4 @@ target_include_directories(app PRIVATE src ${GX}/core ${GX}/shell)
 # The renderer is bit-exact with Glyph's TypeScript only without fused multiply-add.
 target_compile_options(app PRIVATE -ffp-contract=off)
 target_compile_definitions(app PRIVATE GX_CUSTOM_ALLOC GLYPHOS_LIST_DYNAMIC GX_MAX_RESOURCES=256)
+endif()

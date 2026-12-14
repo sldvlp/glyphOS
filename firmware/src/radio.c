@@ -153,22 +153,52 @@ int radio_link_try(const uint8_t *data, uint16_t len)
 	return err == 0 ? 0 : (err == -ENOTCONN ? -ENOTCONN : -EAGAIN);
 }
 
+/*
+ * How often the phone's connection is kept up: three paces.
+ *  - fast: the microphone on. Apple's rule is Interval Max at least Interval Min + 15 ms. Asking 15
+ *    and 15 breaks it, so iOS threw the request away without a word and the connection stayed at
+ *    30 ms with the microphone on — at 30 ms the 50 pieces a second do not fit beside the lenses'
+ *    own traffic, and 14% to 42% of what was said was lost on the way. 15 to 30 is allowed, and
+ *    iOS settles on the shortest it can give.
+ *  - usual: 30 to 50 ms, every time.
+ *  - resting: the lens asleep and nothing going on. The same interval, but the arm may skip four
+ *    turns in five when it has nothing to say (peripheral latency): the radio wakes four or five
+ *    times a second instead of twenty-five. What the arm has to say still goes at the next turn,
+ *    and what the phone says waits a quarter of a second at most. (Apple: Interval Max times
+ *    Latency + 1 within 2 s, three of those within the timeout: 250 ms and 4 s.)
+ */
+static atomic_t pace_fast, pace_rest;
+static int pace_now = 1;
+static K_MUTEX_DEFINE(pace_lock);
+
+static void pace_apply(void)
+{
+	static const struct bt_le_conn_param paces[3] = {
+		BT_LE_CONN_PARAM_INIT(24, 40, 4, 400), /* resting */
+		BT_LE_CONN_PARAM_INIT(24, 40, 0, 400), /* usual */
+		BT_LE_CONN_PARAM_INIT(12, 24, 0, 400), /* fast */
+	};
+	static const char *const names[3] = {"resting (30-50 ms, 4 skipped)", "30-50 ms", "15 ms"};
+	int want = atomic_get(&pace_fast) ? 2 : atomic_get(&pace_rest) ? 0 : 1;
+	k_mutex_lock(&pace_lock, K_FOREVER);
+	if (last_writer && want != pace_now) {
+		int err = bt_conn_le_param_update(last_writer, &paces[want]);
+		LOG_INF("connection pace: %s (%d)", names[want], err);
+		pace_now = want; /* asked once: refused, it is not asked over and over */
+	}
+	k_mutex_unlock(&pace_lock);
+}
+
 void radio_fast(bool on)
 {
-	if (!last_writer) {
-		return;
-	}
-	/*
-	 * Apple's rule is Interval Max at least Interval Min + 15 ms. Asking 15 and 15 breaks it, so
-	 * iOS threw the request away without a word and the connection stayed at 30 ms with the
-	 * microphone on — at 30 ms the 50 pieces a second do not fit beside the lenses' own traffic,
-	 * and 14% to 42% of what was said was lost on the way. 15 to 30 is allowed, and iOS settles
-	 * on the shortest it can give.
-	 */
-	const struct bt_le_conn_param fast = BT_LE_CONN_PARAM_INIT(12, 24, 0, 400);
-	const struct bt_le_conn_param usual = BT_LE_CONN_PARAM_INIT(24, 40, 0, 400);
-	int err = bt_conn_le_param_update(last_writer, on ? &fast : &usual);
-	LOG_INF("connection interval %s (%d)", on ? "15 ms" : "30-45 ms", err);
+	atomic_set(&pace_fast, on);
+	pace_apply();
+}
+
+void radio_rest(bool on)
+{
+	atomic_set(&pace_rest, on);
+	pace_apply(); /* once a second from the main loop: a compare, unless the pace changes */
 }
 
 uint16_t radio_interval(void)
@@ -178,6 +208,15 @@ uint16_t radio_interval(void)
 		return 0;
 	}
 	return info.le.interval;
+}
+
+uint16_t radio_latency(void)
+{
+	struct bt_conn_info info;
+	if (!last_writer || bt_conn_get_info(last_writer, &info)) {
+		return 0;
+	}
+	return info.le.latency;
 }
 
 bool radio_connected(void)
@@ -219,6 +258,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	if (!err) {
 		atomic_inc(&connections);
 		LOG_INF("connected");
+		pace_now = 1; /* a connection begins at the usual pace */
 		/* A phone paired before (the iPhone, for its notifications): encrypted again at once. */
 		struct bond_match m = {bt_conn_get_dst(conn), false};
 		bt_foreach_bond(BT_ID_DEFAULT, bond_seen, &m);

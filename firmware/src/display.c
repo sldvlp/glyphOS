@@ -58,6 +58,8 @@ enum {
 #define PIN_CS 11
 static const nrfx_spim_t spim = NRFX_SPIM_INSTANCE(4);
 static bool spim_on;
+static bool asleep;
+static int64_t slept_at;
 static int spi_mode;
 static uint32_t spi_hz;
 
@@ -152,6 +154,9 @@ static int write_offset(uint8_t row, uint8_t col)
 
 int display_clear(void)
 {
+	if (asleep) {
+		return 0; /* it wakes cleared */
+	}
 	int err = 0;
 	memset(tx + 5, 0, ROWS_PER_WRITE * DISPLAY_STRIDE);
 	for (int y = 0; y < PANEL_ROWS; y += ROWS_PER_WRITE) {
@@ -163,6 +168,9 @@ int display_clear(void)
 
 int display_rows(const uint8_t *fb, int first, int last)
 {
+	if (asleep) {
+		return 0; /* nothing to show it on: display_wake() first */
+	}
 	int err = 0;
 	for (int y = first; y <= last; y += ROWS_PER_WRITE) {
 		int rows = last + 1 - y < ROWS_PER_WRITE ? last + 1 - y : ROWS_PER_WRITE;
@@ -227,6 +235,9 @@ int display_brightness(uint8_t l)
 		return 0;
 	}
 	level = l;
+	if (asleep) {
+		return 0; /* kept: bring_up() sets it when the panel wakes */
+	}
 	return panel_id == JBD_ID ? apply_level(l) : 0;
 }
 
@@ -285,8 +296,62 @@ bool display_answers(void)
 	return panel_id == JBD_ID;
 }
 
+/*
+ * The panel asleep: its rails off and its pins low, as power_cycle() leaves it. A lens showing
+ * nothing was still a panel powered and scanning its 640 x 480 of black, all day: with the screen
+ * off most of the time, that was most of what the battery went on.
+ */
+void display_sleep(void)
+{
+	if (asleep || panel_id != JBD_ID) {
+		return; /* a panel that never answered is left to panel_rescue (server.c) */
+	}
+	if (spim_on) {
+		nrfx_spim_uninit(&spim);
+		spim_on = false;
+	}
+	static const uint8_t pins[] = {PIN_SCK, PIN_MOSI, PIN_CS};
+	for (size_t i = 0; i < ARRAY_SIZE(pins); i++) {
+		nrf_gpio_pin_clear(pins[i]);
+		nrf_gpio_cfg_output(pins[i]);
+	}
+	nrf_gpio_cfg_input(PIN_MISO, NRF_GPIO_PIN_PULLDOWN);
+	board_display_power(false);
+	asleep = true;
+	slept_at = k_uptime_get();
+}
+
+bool display_asleep(void) { return asleep; }
+
+/* Awake again, black, at the brightness it had: about a tenth of a second. */
+int display_wake(void)
+{
+	if (!asleep) {
+		return 0;
+	}
+	/* Off for half a second at least, as at the start: less, and the panel may not start clean. */
+	int64_t off = k_uptime_get() - slept_at;
+	if (off < 500) {
+		k_msleep((int32_t)(500 - off));
+	}
+	asleep = false;
+	nrf_gpio_cfg_default(PIN_MISO);
+	board_display_power(true);
+	uint16_t id = 0;
+	int err = spim_setup(spi_hz ? spi_hz : MHZ(32), spi_mode);
+	err |= bring_up();
+	err |= read_id(&id);
+	if (err || id != JBD_ID) {
+		/* Not as it should be: the whole start again, as when the arm starts. */
+		LOG_WRN("panel: did not wake (%d, ID 0x%04x), starting it from scratch", err, id);
+		return display_init();
+	}
+	return 0;
+}
+
 static int init(void)
 {
+	asleep = false;
 	/*
 	 * A clean start for the panel every time: the PMIC keeps its rails on
 	 * across a restart of the chip (a new firmware, a reset), so without this

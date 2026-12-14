@@ -7,6 +7,8 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/sys_heap.h>
 
+#include <zephyr/sys/byteorder.h>
+#include "ancs.h"
 #include "board.h"
 #include "buffers.h"
 #include "debug.h"
@@ -43,6 +45,10 @@ LOG_MODULE_REGISTER(server, LOG_LEVEL_INF);
 #define TOUCH_STILL_MS 1500
 #define TILT_POLL_MS 40
 #define IDLE_POLL_MS 20 /* the touch bar and gestures, while nothing moves */
+#define REST_POLL_MS 50        /* the lens asleep: the master still watches the head */
+#define REST_POLL_STILL_MS 200 /* and not a tremor for a while (on a table): four times less; the first move brings it back */
+#define STILL_POLL_AFTER_MS 20000
+#define REST_POLL_SLAVE_MS 250 /* the slave, and either arm in the case: events only */
 #define IDLE_CLOSE_MS 30000 /* the carousel, opened with the head down, goes off by itself */
 #define DASH_IDLE_MS 5000   /* the Dashboard with the head down: it follows the head */
 #define CAL_UP_PCT 80
@@ -52,7 +58,7 @@ LOG_MODULE_REGISTER(server, LOG_LEVEL_INF);
 enum { EV_TOUCH = 1, EV_HOST, EV_FOLLOW, EV_SLAVE_GESTURE, EV_PEER };
 K_MSGQ_DEFINE(events, sizeof(uint8_t), 64, 1);
 
-static uint8_t fb[DISPLAY_STRIDE * DISPLAY_H]; /* the canvas, 640 x 200 */
+static uint8_t fb[DISPLAY_STRIDE * DISPLAY_H] __aligned(4); /* the canvas, 640 x 200 */
 static uint32_t sums[DISPLAY_H];               /* a checksum per row: only changed rows are sent */
 static K_MUTEX_DEFINE(lock);                   /* the system, between the link and the server */
 
@@ -82,6 +88,9 @@ static void level_tick(int64_t now)
 static int light_err = -ENODEV;
 static bool in_case;                       /* on power: in the case, charging */
 static int64_t last_input;
+/* The screen lit for a notification (L2_PEEK), to go off again by itself. */
+static bool peeking;
+static int64_t peek_began, peek_until;
 /* For the diagnostics (debug_message): how the arm came up, and what it has seen. */
 static int touch_err = -EAGAIN, imu_err = -EAGAIN;
 static int last_tilt = 127; /* degrees; 127: never read */
@@ -99,6 +108,13 @@ static int32_t heap_free(void)
 {
 	struct sys_memory_stats st;
 	return sys_heap_runtime_stats_get(&_system_heap.heap, &st) == 0 ? (int32_t)st.free_bytes : -1;
+}
+
+/* The most of it ever in use since the start: what the heap really has to hold. */
+static int32_t heap_peak(void)
+{
+	struct sys_memory_stats st;
+	return sys_heap_runtime_stats_get(&_system_heap.heap, &st) == 0 ? (int32_t)st.max_allocated_bytes : -1;
 }
 
 static int32_t heap_size(void)
@@ -253,6 +269,23 @@ static void update_screen(int pm)
 	fb_text(all, DISPLAY_W / 2, 136, 3, 12);
 }
 
+/*
+ * The lens black for this long: its panel's power off (display_sleep). Not at once: a screen that
+ * goes off and on again (a glance down and up) keeps its panel.
+ */
+#define PANEL_REST_MS 3000
+static int64_t black_since = -1;
+
+static void panel_rest(int64_t now)
+{
+	if (black_since >= 0 && now - black_since > PANEL_REST_MS && !display_asleep()) {
+		display_sleep();
+		if (display_asleep()) {
+			LOG_INF("panel asleep");
+		}
+	}
+}
+
 /* Sends the rows of fb that changed since the last frame. */
 static void push(uint32_t c0)
 {
@@ -267,6 +300,21 @@ static void push(uint32_t c0)
 	}
 	if (first >= 0) {
 		mirror_dirty(first, last);
+		/* Nothing lit anywhere: the panel is put to sleep a moment later (panel_rest). */
+		bool black = true;
+		for (size_t i = 0; i < sizeof fb && black; i += 4) {
+			black = *(const uint32_t *)(fb + i) == 0;
+		}
+		if (!black) {
+			black_since = -1;
+			if (display_asleep()) {
+				display_wake(); /* it wakes cleared: everything again */
+				first = 0;
+				last = DISPLAY_H - 1;
+			}
+		} else if (black_since < 0) {
+			black_since = k_uptime_get();
+		}
 		display_rows(fb, first, last);
 		drawn_us = (drawn_us * 7 + k_cyc_to_us_floor32(k_cycle_get_32() - c0)) / 8;
 	}
@@ -408,6 +456,29 @@ static void power_tick(void)
 	{
 		int b = board_battery_percent(), u = (int)atomic_get(&update_pm);
 		lens_set_own(b < 0 ? 255 : (uint8_t)b, u < 0 ? 0 : (uint8_t)(1 + u / 10));
+	}
+	/*
+	 * Where the battery goes, in the arm's own log (kept across restarts): every five minutes, the
+	 * charge and how many of those seconds the screen was lit and the microphone on. With these,
+	 * "it drops by the minute" has a cause one can read.
+	 */
+	{
+		static int64_t told;
+		static int lit_s, mic_s, at = -1;
+		lit_s += gs.v.on ? 1 : 0;
+		mic_s += board_is_right() && mic_on() ? 1 : 0;
+		if (now - told >= 300000) {
+			int b = board_battery_percent();
+			LOG_INF("battery %d%% (%+d in 5 min): screen lit %d s, microphone on %d s, %s, link every %u ms%s",
+				b, at < 0 ? 0 : b - at, lit_s, mic_s, in_case ? "in the case" : "worn",
+				(unsigned)(radio_interval() * 5 / 4), radio_latency() ? ", resting" : "");
+			if (touch_notes()[0]) {
+				LOG_INF("touch bar, at the start: %s", touch_notes());
+			}
+			told = now;
+			at = b;
+			lit_s = mic_s = 0;
+		}
 	}
 	int vbus = board_vbus_present();
 	bool was = in_case;
@@ -693,10 +764,16 @@ static int64_t tilt_at, tilt_since;
  * glasses put down at an angle, nor turning over in a bag. Still for long with the screen on:
  * taken off, the screen goes off.
  */
-#define MOVE_MIN 0.0025f     /* a change of the gravity vector (unit length) that is motion: ~0.15 degrees */
+/*
+ * Motion: gravity (unit length) this far from where it last counted as moved, about 0.6 degrees.
+ * Measured from that point, not from the reading before: reading to reading it was the sensor's
+ * own noise against a slow head, and glasses lying on a table "moved" for ever, so a lens that
+ * was lit there (folded, lenses up: that reads as a head looking up) never went off.
+ */
+#define MOVE_MIN 0.012f
 #define AHEAD_RECENT_MS 10000 /* the head looked ahead (or down) this recently: it can look up now */
 #define MOVED_RECENT_MS 15000
-#define STILL_OFF_MS 120000  /* on, and not a tremor for this long: not on a head */
+#define STILL_OFF_MS 45000   /* on, and not a tremor for this long: not on a head */
 #define ROLL_MAX 0.64f       /* sideways component of gravity (unit, ~40 degrees): beyond, not worn upright */
 
 static int64_t ahead_at, moved_at;
@@ -727,10 +804,12 @@ static void poll_head(void)
 		float d = fabsf(u[0] - last_g[0]) + fabsf(u[1] - last_g[1]) + fabsf(u[2] - last_g[2]);
 		if (d > MOVE_MIN) {
 			moved_at = now;
+			memcpy(last_g, u, sizeof last_g);
 		}
+	} else {
+		memcpy(last_g, u, sizeof last_g);
+		have_last_g = true;
 	}
-	memcpy(last_g, u, sizeof last_g);
-	have_last_g = true;
 	/*
 	 * Tilting the glasses far from upright used to put the screen off and keep it off — nothing
 	 * turned it back on, not head-up, not a message, not Juno, not even "turn it on" from the app.
@@ -765,6 +844,13 @@ static void poll_head(void)
 	if (ahead && level) {
 		ahead_at = now;
 	}
+	/*
+	 * Lit, and then on its side (folded in a hand, a pocket, hung on a collar): not a head looking
+	 * up any more. It was only asked before lighting, so once lit that way it stayed lit.
+	 */
+	if (head_up && !level) {
+		up = false;
+	}
 	if (!head_up && up) {
 		/* Only a head that looked ahead a moment ago, moving, upright. */
 		/*
@@ -785,7 +871,8 @@ static void poll_head(void)
 	}
 	if (gs.v.on && !gsys_calibrating(&gs) && now - moved_at > STILL_OFF_MS && now - last_input > STILL_OFF_MS) {
 		LOG_INF("still for %d s: not worn, screen off", STILL_OFF_MS / 1000);
-		moved_at = now;
+		/* moved_at stays as it is: set to now, it read as "worn" again at once, and a lens lying
+		 * face up lit itself again a moment later, for ever. It lights once the glasses move. */
 		head_up = false;
 		k_mutex_lock(&lock, K_FOREVER);
 		gsys_screen(&gs, false, now);
@@ -811,9 +898,9 @@ static void poll_head(void)
 	head_up = up;
 	struct touch_probe tp = {0};
 	touch_probe(&tp);
-	LOG_INF("head %s (%d%s), system heap %d bytes free; touch bar: %u interrupts, signal %d, line %d, "
+	LOG_INF("head %s (%d%s), system heap %d bytes free (%d the most ever used); touch bar: %u interrupts, signal %d, line %d, "
 		"controller 0x%08x, its firmware %s",
-		up ? "up" : "down", deg, headcal_valid() ? "% of the calibrated angle" : " degrees", heap_free(),
+		up ? "up" : "down", deg, headcal_valid() ? "% of the calibrated angle" : " degrees", heap_free(), heap_peak(),
 		touch_irqs(), (int)tp.signal, (int)tp.line, tp.firmware,
 		touch_repaired() > 0 ? "written again at start" : touch_repaired() < 0 ? "NOT written (failed)" : "as it was");
 	k_mutex_lock(&lock, K_FOREVER);
@@ -965,6 +1052,36 @@ static bool debug_message(const uint8_t *msg, uint32_t len)
 		return true;
 	case L2_ANCS:
 		radio_pair_writer();
+		return true;
+	case L2_NOTIFY_ACT:
+		if (len >= 6 && board_is_right()) {
+			ancs_act(sys_get_le32(msg + 1), msg[5] != 0);
+		}
+		return true;
+	case L2_PEEK:
+		/*
+		 * A notification to read: the screen on for it, and off again after. Only a screen that
+		 * was off (one in use stays as it is), and only if nothing else happened meanwhile: the
+		 * head went up, a bar was touched (then the usual rules).
+		 */
+		if (len >= 2 && board_is_right()) {
+			k_mutex_lock(&lock, K_FOREVER);
+			int64_t t = k_uptime_get();
+			if (msg[1]) {
+				if (!gs.v.on && !in_case) {
+					peeking = true;
+					peek_began = t;
+					gsys_screen(&gs, true, t);
+				}
+				if (peeking) {
+					peek_until = t + msg[1] * 1000;
+				}
+			} else if (peeking) {
+				peek_until = t; /* over: off at the next look (the loop) */
+			}
+			publish();
+			k_mutex_unlock(&lock);
+		}
 		return true;
 	case L2_MIC:
 		/* The host says: Juno's safety (gsys_frame's 30 s) no longer turns off a microphone that
@@ -1285,6 +1402,26 @@ static void run(void *a, void *b, void *c)
 		k_mutex_lock(&lock, K_FOREVER);
 		power_tick();
 		k_mutex_unlock(&lock);
+		{
+			/*
+			 * The link rests with the lens: asleep for twenty seconds, no update coming in and the
+			 * microphone off, the radio answers the phone one turn in five (radio_rest). Awake, an
+			 * update, the microphone: every turn again, at once. (Outside the lock: it talks to
+			 * the Bluetooth stack.)
+			 */
+			static int64_t quiet_since = -1, asked;
+			static bool resting_link;
+			int64_t t = k_uptime_get();
+			bool quiet = display_asleep() && atomic_get(&update_pm) < 0 && !(board_is_right() && mic_on());
+			quiet_since = !quiet ? -1 : quiet_since < 0 ? t : quiet_since;
+			bool want = quiet && t - quiet_since > 20000;
+			/* When it changes, and once a second besides (a phone that connected since). */
+			if (want != resting_link || t - asked >= 1000) {
+				asked = t;
+				resting_link = want;
+				radio_rest(want);
+			}
+		}
 		/*
 		 * While something moves, the next frame as soon as it is due: GX_FRAME_MS after the last
 		 * one began, at once if that one took longer. Every frame draws the moment it will be seen
@@ -1293,8 +1430,18 @@ static void run(void *a, void *b, void *c)
 		static int64_t frame_began;
 		int64_t due = frame_began + GX_FRAME_MS - k_uptime_get();
 		/* Never 0: 2 ms at least, so the threads below this one (the mirror, the radio's work) run too. */
+		/*
+		 * The lens asleep and the bar not touched lately: seldom. A touch, a message from the
+		 * phone or the other arm's view wake the loop at once (they are events); only the head
+		 * is looked at by the clock, on the master, and its angle has to hold a quarter of a
+		 * second anyway. Fifty times a second all day, for nothing, was battery too.
+		 */
+		bool resting = display_asleep() && k_uptime_get() - last_input > 3000 && !gsys_calibrating(&gs);
+		int idle = !resting ? IDLE_POLL_MS
+			   : !board_is_right() || in_case ? REST_POLL_SLAVE_MS
+			   : k_uptime_get() - moved_at > STILL_POLL_AFTER_MS ? REST_POLL_STILL_MS : REST_POLL_MS;
 		k_timeout_t wait = gsys_animating(&gs) || gsys_overlay_moving(&gs) || level_at >= 0 ? K_MSEC(due > 2 ? due : 2)
-									      : K_MSEC(IDLE_POLL_MS);
+									      : K_MSEC(idle);
 		while (k_msgq_get(&events, &ev, wait) == 0) {
 			wait = K_NO_WAIT; /* the rest of the events at once */
 			k_mutex_lock(&lock, K_FOREVER);
@@ -1347,7 +1494,14 @@ static void run(void *a, void *b, void *c)
 		if (board_is_right() && gs.v.on && !head_up && !gsys_calibrating(&gs) && !gs.juno) {
 			bool in_app = gs.v.tab != 0 && !gs.v.switcher;
 			int64_t limit = gs.v.switcher ? IDLE_CLOSE_MS : DASH_IDLE_MS;
-			if (!in_app && now - last_input > limit) {
+			if (!in_app && now - last_input > limit && !peeking) {
+				gsys_screen(&gs, false, now);
+				publish();
+			}
+		}
+		if (peeking && now >= peek_until) {
+			peeking = false;
+			if (board_is_right() && gs.v.on && !head_up && last_input <= peek_began) {
 				gsys_screen(&gs, false, now);
 				publish();
 			}
@@ -1429,6 +1583,7 @@ static void run(void *a, void *b, void *c)
 		}
 		refused_shown = r;
 		publish(); /* refreshes and numbers too */
+		panel_rest(now);
 		k_mutex_unlock(&lock);
 	}
 }

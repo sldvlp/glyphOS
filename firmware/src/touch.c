@@ -8,6 +8,10 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/printk.h>
+#include <zephyr/sys/util.h>
+#include <stdarg.h>
+#include <hal/nrf_gpio.h>
 
 LOG_MODULE_REGISTER(touch, LOG_LEVEL_INF);
 
@@ -114,6 +118,36 @@ static void scan_bus(void)
 	LOG_INF("I2C devices that answer:%s", n ? list : " none");
 }
 
+/*
+ * What went wrong starting the controller, kept for as long as the arm runs: said again in the
+ * log every five minutes (server.c), because the lines of the start are long gone from the arm's
+ * small log by the time anybody reads it.
+ */
+static char notes[360];
+static size_t notes_len;
+
+void touch_note(const char *fmt, ...)
+{
+	if (notes_len + 8 >= sizeof notes) {
+		return;
+	}
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintk(notes + notes_len, sizeof notes - notes_len - 3, fmt, ap);
+	va_end(ap);
+	if (n > 0) {
+		notes_len = MIN(notes_len + (size_t)n, sizeof notes - 4);
+		notes[notes_len++] = ';';
+		notes[notes_len++] = ' ';
+		notes[notes_len] = 0;
+	}
+}
+
+const char *touch_notes(void)
+{
+	return notes;
+}
+
 static atomic_t irqs;
 
 uint32_t touch_irqs(void)
@@ -166,7 +200,12 @@ static uint32_t start(int *err)
 			k_msleep(1);
 		}
 		if (!(src & IRQ_RESET)) {
+			uint32_t fw = 0, st = 0, id = 0;
+			read32(REG_FIRMWARE, &fw);
+			read32(REG_STATE, &st);
+			read32(REG_CHIP_ID, &id);
 			LOG_WRN("touch bar: no start signal after reset %d", attempt + 1);
+			touch_note("reset %d: err %d irq 0x%x fw 0x%x state 0x%x id 0x%x", attempt + 1, *err, src, fw, st, id);
 		}
 	}
 	return src;
@@ -208,6 +247,38 @@ int touch_init(void (*irq)(void))
 	uint32_t src = start(&err);
 	if (!(src & IRQ_RESET)) {
 		/*
+		 * Before anything is written into it: its power off and on again, for real. The arm's
+		 * restarts never did that (the pin goes back to an input for a moment, the bus's
+		 * pull-ups keep feeding the chip through its pins), and a controller that browned out
+		 * instead of losing power answers its ID and runs nothing: what the right arm's does
+		 * (its registers read back different garbage at each start). The same thing kept the
+		 * panel from starting once (display.c). The bus's lines are held low meanwhile, so
+		 * nothing reaches the chip through them.
+		 */
+		LOG_WRN("touch bar: its controller does not start: power off and on again");
+		gpio_pin_set_dt(&power, 0);
+		nrf_gpio_cfg_output(NRF_GPIO_PIN_MAP(1, 2));
+		nrf_gpio_cfg_output(NRF_GPIO_PIN_MAP(1, 3));
+		nrf_gpio_pin_clear(NRF_GPIO_PIN_MAP(1, 2));
+		nrf_gpio_pin_clear(NRF_GPIO_PIN_MAP(1, 3));
+		gpio_pin_configure_dt(&irq_line, GPIO_OUTPUT_INACTIVE);
+		gpio_pin_set_raw(irq_line.port, irq_line.pin, 0);
+		k_msleep(800);
+		/* The bus back as the driver had it (its pins as inputs, the TWIM drives them when it transfers). */
+		nrf_gpio_cfg(NRF_GPIO_PIN_MAP(1, 2), NRF_GPIO_PIN_DIR_INPUT, NRF_GPIO_PIN_INPUT_CONNECT, NRF_GPIO_PIN_NOPULL, NRF_GPIO_PIN_S0D1, NRF_GPIO_PIN_NOSENSE);
+		nrf_gpio_cfg(NRF_GPIO_PIN_MAP(1, 3), NRF_GPIO_PIN_DIR_INPUT, NRF_GPIO_PIN_INPUT_CONNECT, NRF_GPIO_PIN_NOPULL, NRF_GPIO_PIN_S0D1, NRF_GPIO_PIN_NOSENSE);
+		gpio_pin_configure_dt(&irq_line, GPIO_INPUT);
+		gpio_pin_set_dt(&power, 1);
+		k_msleep(400); /* it loads its own firmware from its flash */
+		src = start(&err);
+		touch_note("after power cycle: irq 0x%x", src);
+		LOG_WRN("touch bar: after its power off and on: %s", src & IRQ_RESET ? "started" : "still not started");
+	}
+	if (!(src & IRQ_RESET) && !aw9320x_glyph_version()) {
+		LOG_WRN("touch bar: its controller does not start, and this build carries no firmware for it (firmware/vendor)");
+		touch_note("no repair: no image built in");
+	} else if (!(src & IRQ_RESET)) {
+		/*
 		 * Its own firmware does not run (the right arm's bar, since the beginning: its version
 		 * read back as garbage). Written again into the controller, the way Awinic's driver
 		 * does, then started again. Only a controller that does not start: a working one
@@ -221,6 +292,7 @@ int touch_init(void (*irq)(void))
 		repair = aw9320x_glyph_repair(aw_write, aw_read, true) ? -1 : 1;
 		LOG_WRN("touch bar: firmware %s in %d ms", repair > 0 ? "written" : "NOT written",
 			(int)(k_uptime_get() - t0));
+		touch_note("repair %d in %d ms", repair, (int)(k_uptime_get() - t0));
 		src = start(&err);
 	}
 	err |= configure();

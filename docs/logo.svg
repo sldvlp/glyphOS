@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" stroke="#3dff6e" stroke-width="9" stroke-linecap="round">
+  <!-- glyphOS: an open ring with four bars of sound in it. Also Juno's own sign. -->
+  <path d="M98 36 A46 46 0 1 0 98 84"/>
+  <path d="M42 50V70M60 36V84M78 46V74M98 54V66"/>
+</svg>

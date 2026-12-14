@@ -59,11 +59,17 @@
  *   0x81 HELLO       [version] [lens: 0 left, 1 right] [u16 LE width] [u16 LE height] [firmware version, UTF-8]
  *   0x82 TAB         [tab]                            the tab on show changed: draw it from scratch
  *   0x83 INPUT       [gesture: 1 tap, 2 double tap] in the app tab on show; for Juno: 6 the right
- *                    bar held (listening), 7 let go, 8 a tap on its panel, 9 a double tap on it
+ *                    bar held (listening), 7 let go, 8 a tap on its panel, 9 a double tap on it;
+ *                    10 the left bar held while a call rings (CALL): refuse it
  *   0x84 HEAD        [1 up, 0 down]
  *   0x85 AUDIO       [seq] [i16 LE predictor] [u8 step index] [ADPCM, 4 bits a sample, low nibble first]
  *                    the right arm's microphone: 16 kHz, 20 ms (320 samples, 160 bytes) a message
- *   0x86 NOTIFY      [len] [app] [len] [title] [len] [text] [u32 uid] [old]   an iPhone notification (ANCS;
+ *   0x33 PEEK        [seconds, 0: over]   the screen on for a notification and off again after
+ *                    (only if it was off, and unless the head goes up or a bar is touched meanwhile)
+ *   0x34 NOTIFY_ACT  [u32 uid] [1 the positive action, 0 the negative one]   on that notification of
+ *                    the iPhone's (ANCS): the negative one of a call refuses it
+ *   0x35 CALL        [1 ringing, 0 over]   while it rings, the left bar held is INPUT 10 (refuse)
+ *   0x86 NOTIFY      [len] [app] [len] [title] [len] [text] [u32 uid] [old] [category]   an iPhone notification (ANCS;
  *                    old: already in the Notification Centre when the glasses connected)
  *   0x89 NOTIFY_GONE [u32 uid]                        that notification was cleared on the iPhone
  *   0x87 FRAME       [row] [u16 LE first byte] [runs: count, byte]   rows that changed (4 bits a pixel,
@@ -106,6 +112,9 @@ enum {
 	L2_POWER_OFF = 0x30,
 	L2_HEADUP = 0x31,
 	L2_TOUCH = 0x32,
+	L2_PEEK = 0x33,
+	L2_NOTIFY_ACT = 0x34,
+	L2_CALL = 0x35,
 	L2_HELLO_GLASSES = 0x81,
 	L2_TAB = 0x82,
 	L2_INPUT = 0x83,

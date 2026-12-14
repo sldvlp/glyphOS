@@ -167,13 +167,30 @@ class Navigation {
       this.watch();
       here = await this.fix();
     } catch { /* no fix: the search still runs, just unplaced */ }
-    const found = await suggest(q, here).catch(() => [] as Place[]);
     const me: LonLat | null = here ? [here.longitude, here.latitude] : null;
-    return found
+    const reach = async (text: string) => (await suggest(text, here).catch(() => [] as Place[]))
       .map(f => ({ name: f.name, detail: f.detail ?? "", at: f.at, km: me ? Math.round(kmApart(f.at, me) * 10) / 10 : -1 }))
       .filter(f => !me || f.km <= FAR_KM)
       .sort((a, b) => a.km - b.km)
       .slice(0, 5);
+    // As said; then as it may have been meant. A name heard without its silent letter ("Azama" for
+    // "Hazama"), a venue said with its street and town ("Hazama in via Savona a Milano": the maps
+    // want "Hazama Milano"), a street said without "via" ("Savona" is a town 130 km away).
+    const said = q.replace(/\s+/g, " ").trim();
+    const bare = said.replace(/\b(?:il|lo|la|i|gli|le|un|una|locale|ristorante|bar|negozio|the|a|an)\s+/gi, "").trim();
+    const parts = bare.split(/\s+(?:in|a|ad|di|su|at|on|en|à|in der|im)\s+/i).map(x => x.trim()).filter(Boolean);
+    const tries = [said, bare, parts.join(" "), parts.length > 2 ? `${parts[0]} ${parts[parts.length - 1]}` : "", parts[0],
+      /^[aeiou]/i.test(parts[0] ?? "") ? `h${parts[0]}` : "", /^h/i.test(parts[0] ?? "") ? (parts[0] ?? "").slice(1) : "",
+      !/\b(via|viale|piazza|corso|largo|vicolo|strada|street|road|rue|calle)\b/i.test(said) && parts.length === 1 ? `via ${said}` : ""];
+    const seen = new Set<string>();
+    for (const t of tries) {
+      const k = t.toLowerCase();
+      if (t.length < 2 || seen.has(k)) continue;
+      seen.add(k);
+      const found = await reach(t);
+      if (found.length) return found;
+    }
+    return [];
   }
 
   /** Finds `place` (or goes to a place already found: the app's suggestions) and starts. The answer is for the assistant to say. */
@@ -216,9 +233,20 @@ class Navigation {
   }
 
   private watch(): void {
+    // For a look or a search: with no route to follow, the GPS goes off again by itself. Left on
+    // (it was, from the first time the Navigator's page was opened or a place was looked for) it
+    // drains the phone all day.
+    if (this.resting) clearTimeout(this.resting);
+    this.resting = setTimeout(() => {
+      this.resting = null;
+      if (this.state.active || this.state.routing) return;
+      this.stopWatch?.();
+      this.stopWatch = null;
+    }, 90_000);
     if (this.stopWatch) return;
     this.stopWatch = platform().watchPosition!(p => this.moved(p));
   }
+  private resting: ReturnType<typeof setTimeout> | null = null;
 
   private fix(): Promise<Position> {
     // Where we were a few minutes ago is good enough to start (the route follows as we move):
@@ -382,7 +410,8 @@ const PLACE_KINDS = /^(city|town|village|hamlet|municipality|state|region|county
 /** The two names answer to one another: a word of one is a word of the other ("Azama Sushi" is
  *  the "Azama" asked for; "Milano" is not). */
 export function sameName(a: string, b: string): boolean {
-  const x = words(a), y = words(b);
+  // A silent first letter is not heard: "Azama" is "Hazama".
+  const x = words(a).map(w => w.replace(/^h/, "")), y = words(b).map(w => w.replace(/^h/, ""));
   return x.length > 0 && y.length > 0 && x.some(w => y.some(v => v === w || (v.length > 4 && w.length > 4 && (v.startsWith(w) || w.startsWith(v)))));
 }
 

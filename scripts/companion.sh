@@ -4,6 +4,8 @@
 #   scripts/companion.sh            # iPhone: builds, and installs it on the iPhone plugged in
 #                                   # (no iPhone on the cable: opens Xcode, press Run there)
 #   scripts/companion.sh xcode      # iPhone: builds, opens Xcode (Run there)
+#   scripts/companion.sh store      # iPhone: the build for TestFlight and the App Store, then Xcode
+#                                   # (Product > Archive there). docs/RELEASING.md has the rest.
 #   scripts/companion.sh android    # Android: builds, opens Android Studio
 #
 # In Xcode: pick your team under Signing & Capabilities once, then a device:
@@ -13,6 +15,11 @@ cd "$(dirname "$0")/../companion"
 target="${1:-ios}"
 open_only=0
 if [ "$target" = xcode ]; then target=ios; open_only=1; fi
+# The App Store's build: no location service to keep the app awake (Apple allows it for location's
+# own sake only), a version and a build number of its own.
+store=0
+if [ "$target" = store ]; then target=ios; open_only=1; store=1; fi
+export GLYPHOS_STORE=$store
 
 # llama.cpp for the iPhone (Qwen on the phone): its release xcframework, once (about 100 MB).
 fw=native/glyph-native/ios/Frameworks
@@ -51,13 +58,19 @@ if [ "$target" = ios ]; then
   # string makes iOS kill the app the moment it asks (speech recognition: the voice apps).
   set_key() { plutil -replace "$1" -string "$2" "$plist"; }
   set_key NSBluetoothAlwaysUsageDescription "glyphOS talks to your glasses over Bluetooth."
-  set_key NSLocationWhenInUseUsageDescription "The Navigator shows the way on your glasses."
-  set_key NSLocationAlwaysAndWhenInUseUsageDescription "The Navigator, and the glasses' apps, keep going with the phone locked."
+  set_key NSLocationWhenInUseUsageDescription "The Navigator shows the way on your glasses, and the weather can follow where you are."
+  if [ "$store" = 1 ]; then
+    set_key NSLocationAlwaysAndWhenInUseUsageDescription "The Navigator keeps showing the way on your glasses with the phone locked."
+  else
+    set_key NSLocationAlwaysAndWhenInUseUsageDescription "The Navigator, and the glasses' apps, keep going with the phone locked."
+  fi
   set_key NSCalendarsFullAccessUsageDescription "The assistant puts events in your calendar when you ask."
   set_key NSCalendarsUsageDescription "The assistant puts events in your calendar when you ask."
   set_key NSRemindersFullAccessUsageDescription "The assistant sets reminders when you ask."
   set_key NSRemindersUsageDescription "The assistant sets reminders when you ask."
   set_key NSSpeechRecognitionUsageDescription "The glasses' microphone, as text, on the phone itself."
+  set_key NSMicrophoneUsageDescription "Juno hears you through the phone when the glasses are not at hand."
+  set_key NSLocalNetworkUsageDescription "Juno controls the things at home (the television) on your Wi-Fi."
   # Keep the Bluetooth link and the apps going while the phone is locked.
   set_key NSLocalNetworkUsageDescription "The assistant can use the models on your Mac, at home."
   # Plain http to the Mac at home (Ollama, Whisper): allowed on the local network only.
@@ -84,6 +97,13 @@ if [ "$target" = ios ]; then
 ENT
   fi
   proj=ios/App/App.xcodeproj/project.pbxproj
+  # The app's version is glyphOS's (one number for the glasses and the app). The App Store's build
+  # also takes a build number that only grows (the date and time), as an upload must.
+  version=$(node -p "require('./package.json').version")
+  perl -pi -e "s/MARKETING_VERSION = [^;]+;/MARKETING_VERSION = $version;/" "$proj"
+  if [ "$store" = 1 ]; then
+    perl -pi -e "s/CURRENT_PROJECT_VERSION = [^;]+;/CURRENT_PROJECT_VERSION = $(date +%y%m%d%H%M);/" "$proj"
+  fi
   if ! grep -q CODE_SIGN_ENTITLEMENTS "$proj"; then
     perl -pi -e 's|^(\s*)INFOPLIST_FILE = App/Info.plist;|$1CODE_SIGN_ENTITLEMENTS = App/App.entitlements;\n$1INFOPLIST_FILE = App/Info.plist;|' "$proj"
   fi
@@ -119,5 +139,10 @@ if [ "$target" = ios ] && [ "$open_only" = 0 ]; then
   else
     echo "no iPhone found: opening Xcode. Plug the iPhone in and press Run there."
   fi
+fi
+if [ "$store" = 1 ]; then
+  echo
+  echo "The App Store's build is ready. In Xcode: the device 'Any iOS Device (arm64)', then"
+  echo "Product > Archive, then Distribute App > App Store Connect. docs/RELEASING.md has every step."
 fi
 npx cap open "$target"

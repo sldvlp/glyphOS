@@ -33,4 +33,12 @@ int display_brightness(uint8_t level);
 /* Blanks the whole panel. */
 int display_clear(void);
 
+/*
+ * The panel's power off while the lens shows nothing, and on again (black, the same brightness,
+ * about a tenth of a second). Asleep, display_rows() does nothing: wake it first.
+ */
+void display_sleep(void);
+int display_wake(void);
+bool display_asleep(void);
+
 #endif

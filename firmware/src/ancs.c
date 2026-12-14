@@ -44,9 +44,10 @@ static const char *app_name(const char *id)
 
 /* [0x86 NOTIFY] [len] [app] [len] [title] [len] [text] [u32 LE uid] [1: it was there before we connected] */
 static bool reading_old;
+static uint8_t reading_category; /* ANCS's: 1 an incoming call, 2 a missed one, 4 social, 6 e-mail... */
 static void hand_over(void)
 {
-	uint8_t m[2 + 3 + sizeof app_id + sizeof title + sizeof message + 5] = {GLYPHOS_LINK_EVENT, L2_NOTIFY};
+	uint8_t m[2 + 3 + sizeof app_id + sizeof title + sizeof message + 6] = {GLYPHOS_LINK_EVENT, L2_NOTIFY};
 	size_t n = 2;
 	const char *parts[3] = {app_name((const char *)app_id), (const char *)title, (const char *)message};
 	for (int i = 0; i < 3; i++) {
@@ -58,6 +59,7 @@ static void hand_over(void)
 	sys_put_le32(reading_uid, m + n);
 	n += 4;
 	m[n++] = reading_old;
+	m[n++] = reading_category;
 	LOG_INF("notification: %s%s", parts[0], reading_old ? " (already there)" : "");
 	radio_link_send(m, (uint16_t)n);
 }
@@ -102,6 +104,7 @@ static void next(void)
 	memset(message, 0, sizeof message);
 	reading_uid = n.notif_uid;
 	reading_old = n.evt_flags.pre_existing;
+	reading_category = (uint8_t)n.category_id;
 	busy = true;
 	if (bt_ancs_request_attrs(client, &n, written)) {
 		busy = false;
@@ -209,4 +212,14 @@ void ancs_disconnected(struct bt_conn *conn)
 		q_len = 0;
 		busy = false;
 	}
+}
+
+int ancs_act(uint32_t uid, bool positive)
+{
+	if (!found || !client) {
+		return -ENOTCONN;
+	}
+	int err = bt_ancs_notification_action(client, uid, positive ? BT_ANCS_ACTION_ID_POSITIVE : BT_ANCS_ACTION_ID_NEGATIVE, NULL);
+	LOG_INF("notification %u: the %s action (%d)", uid, positive ? "positive" : "negative", err);
+	return err;
 }

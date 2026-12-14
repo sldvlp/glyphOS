@@ -15,18 +15,23 @@ import stocks from "../../apps/stocks/app.ts";
 import notes from "../../apps/notes/app.ts";
 import notifications from "../../apps/notifications/app.ts";
 import weather from "../../apps/weather/app.ts";
+import translate from "../../apps/translate/app.ts";
+import captions from "../../apps/captions/app.ts";
+import teleprompter from "../../apps/teleprompter/app.ts";
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>("BackgroundGeolocation");
 
 /** The apps that run on a phone (the others need a computer: `desktop: true`). */
 const APPS: { dir: string; app: App }[] = [
   { dir: "navigator", app: navigator },
-  // Translate and Transcribe: Juno does them now ("traduci", "trascrivi"), in its panel.
   { dir: "news", app: news },
   { dir: "stocks", app: stocks },
   { dir: "notes", app: notes },
   { dir: "notifications", app: notifications },
   { dir: "weather", app: weather },
+  { dir: "translate", app: translate },
+  { dir: "captions", app: captions },
+  { dir: "teleprompter", app: teleprompter },
 ];
 export const mobileApps: AppLoader = async () => APPS.filter(a => !a.app.desktop);
 
@@ -172,6 +177,11 @@ export function useMobilePlatform(): void {
         chatPiece = null;
       }
     } : undefined,
+    lanSocket: Capacitor.getPlatform() === "ios" ? lanSocket : undefined,
+    wake: Capacitor.getPlatform() === "ios" ? (host, mac) => GlyphNative.wake({ host, mac }) : undefined,
+    deviceTranslate: Capacitor.getPlatform() === "ios"
+      ? (text, from, to) => GlyphNative.translate({ text, from, to }).catch(() => ({ text: "", status: "unavailable" }))
+      : undefined,
     deviceTranscribe: native.speech ? async (wav, language, quick) => {
       // "any:it,en": whichever of those it is surest of (Juno: the user's language and English).
       const codes = (c: string) => LOCALE[c] ?? (c.includes("-") ? c : `${c}-${c.toUpperCase()}`);
@@ -190,10 +200,29 @@ export function useMobilePlatform(): void {
  * Locked phone: iOS stops the app's code after a while, Android may too. A
  * location watcher keeps it running (iOS: the background location mode;
  * Android: a foreground service with its notification), so the apps and the
- * Dashboard keep going. It costs some battery: a setting.
+ * Dashboard keep going. A setting.
+ *
+ * iPhone: the app's own watcher (GlyphNative.keepAlive), which asks for the coarsest position:
+ * the plugin's always asks for the best one, the GPS on all day, a warm phone and a flat battery.
+ *
+ * Not in the App Store's build (__STORE__): Apple allows the location service in the background
+ * for location's own sake only (the Navigator's, while it guides), not to keep an app awake. That
+ * build stays alive the way an accessory's app is meant to: it is a Bluetooth central
+ * (UIBackgroundModes bluetooth-central), and iOS wakes it for everything the glasses send.
  */
+declare const __STORE__: boolean;
+/** Whether this build may keep itself running with the location service (not the App Store's on an iPhone). */
+export const canKeepRunning = (): boolean => !(__STORE__ && Capacitor.getPlatform() === "ios");
 let keepAwakeId: string | null = null;
+let keptAlive = false;
 export async function keepRunning(on: boolean): Promise<void> {
+  if (!canKeepRunning()) return;
+  if (Capacitor.getPlatform() === "ios") {
+    if (on === keptAlive) return;
+    await GlyphNative.keepAlive({ on });
+    keptAlive = on;
+    return;
+  }
   if (on && !keepAwakeId) {
     keepAwakeId = await BackgroundGeolocation.addWatcher(
       { backgroundMessage: "glyphOS keeps your glasses running", backgroundTitle: "glyphOS", requestPermissions: true, stale: true, distanceFilter: 1000 },
@@ -263,4 +292,24 @@ export async function geocode(place: string): Promise<{ place: string; latitude:
   const j = (await r.json()) as { results?: { name: string; latitude: number; longitude: number }[] };
   const g = j.results?.[0];
   return g ? { place: g.name, latitude: g.latitude, longitude: g.longitude } : null;
+}
+
+// WebSockets to the home network through the native side (GlyphNative.lanOpen): each one's events.
+const lanOpen = new Map<number, { text(t: string): void; closed(error?: string): void }>();
+let lanListening = false;
+async function lanSocket(url: string, on: { text(t: string): void; closed(error?: string): void }) {
+  if (!lanListening) {
+    lanListening = true;
+    await (GlyphNative as any).addListener("lan", (e: { id: number; text?: string; closed?: boolean; error?: string }) => {
+      const s = lanOpen.get(e.id);
+      if (!s) return;
+      if (e.closed) { lanOpen.delete(e.id); s.closed(e.error); } else if (e.text != null) s.text(e.text);
+    });
+  }
+  const { id } = await GlyphNative.lanOpen({ url });
+  lanOpen.set(id, on);
+  return {
+    send: (text: string) => GlyphNative.lanSend({ id, text }),
+    close: () => { lanOpen.delete(id); void GlyphNative.lanClose({ id }); },
+  };
 }

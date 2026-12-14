@@ -200,7 +200,7 @@ export async function currentFacts(): Promise<StatusFacts | null> {
 /** Who listens and who answers, in words. */
 export function engines(): { speech: string; chat: string } {
   const a = config().ai;
-  const speech = { device: hasWhisper() ? "Whisper large-v3-turbo running on the phone itself (glyphOS's own recognizer, every language, offline)" : "nothing yet: Whisper, glyphOS's own recognizer, is not downloaded (Settings → Intelligence → Who listens)", local: `Whisper on the user's computer (${a.speech.url ?? ""})`, openai: "OpenAI's Whisper (cloud)" }[a.speech.provider];
+  const speech = { device: hasWhisper() ? "Whisper large-v3-turbo running on the phone itself (glyphOS's own recognizer, every language, offline)" : "nothing yet: Whisper, glyphOS's own recognizer, is not downloaded (Settings → Juno's resources → Transcription model)", local: `Whisper on the user's computer (${a.speech.url ?? ""})`, openai: "OpenAI's Whisper (cloud)" }[a.speech.provider];
   const chat = { device: "the language model on the phone itself (offline)", local: `a model on the user's computer (${a.chat.model ?? "Ollama"}, ${a.chat.url ?? ""})`, openai: `OpenAI (${a.chat.model ?? "gpt-4o-mini"})`, anthropic: `Anthropic Claude (${a.chat.model ?? "claude-haiku"})`, deepseek: "DeepSeek" }[a.chat.provider];
   return { speech, chat };
 }
@@ -210,7 +210,7 @@ const MIC: Partial<Record<Lang, { intro: string; tips: string[] }>> = {
     "Tenga premuta la barra e parli pure subito: il microfono registra dal momento in cui tocca la barra",
     "Mentre parla, nel riquadro in basso vede cosa sto sentendo: se è sbagliato, il problema è il riconoscimento",
     "Lasci la barra solo a frase finita; un tocco breve invece mi lascia in ascolto finché fa una pausa",
-    "Whisper deve essere scaricato: app glyphOS → Impostazioni → Intelligenza → Chi ascolta → Scarica (632 MB)",
+    "Whisper deve essere scaricato: app glyphOS → Impostazioni → Risorse di Juno → Modello di trascrizione → Scarica (632 MB)",
     "Mi scriva la stessa domanda nella pagina Juno dell'app: se lì rispondo bene, è la voce e non la domanda",
     "Chieda «funziona tutto?»: le dico se il braccio destro e l'app sono a posto",
   ] },
@@ -218,7 +218,7 @@ const MIC: Partial<Record<Lang, { intro: string; tips: string[] }>> = {
     "Hold the bar and speak at once: the microphone records from the moment you touch it",
     "While you speak, the panel shows what I hear: if it is wrong, recognition is the problem",
     "Let go only when you have finished; a short press instead leaves me listening until you pause",
-    "Whisper must be downloaded: glyphOS app → Settings → Intelligence → Who listens → Download (632 MB)",
+    "Whisper must be downloaded: glyphOS app → Settings → Juno's resources → Transcription model → Download (632 MB)",
     "Type the same question in the app's Juno page: if I answer well there, it is the voice, not the question",
     "Ask \"is everything working?\": I'll tell you if the right arm and the app are fine",
   ] },
@@ -226,7 +226,7 @@ const MIC: Partial<Record<Lang, { intro: string; tips: string[] }>> = {
     "Mantenga pulsada la barra y hable enseguida: el micrófono graba desde que toca la barra",
     "Mientras habla, el panel de abajo muestra lo que oigo: si está mal, el problema es el reconocimiento",
     "Suelte la barra solo al terminar la frase; un toque breve me deja escuchando hasta que haga una pausa",
-    "Whisper debe estar descargado: app glyphOS → Ajustes → Inteligencia → Quién escucha → Descargar (632 MB)",
+    "Whisper debe estar descargado: app glyphOS → Ajustes → Recursos de Juno → Modelo de transcripción → Descargar (632 MB)",
     "Escríbame la misma pregunta en la página Juno de la app: si ahí respondo bien, es la voz y no la pregunta",
     "Pregunte «¿funciona todo?»: le digo si el brazo derecho y la app están bien",
   ] },
@@ -234,7 +234,7 @@ const MIC: Partial<Record<Lang, { intro: string; tips: string[] }>> = {
     "Maintenez la barre et parlez tout de suite : le micro enregistre dès que vous la touchez",
     "Pendant que vous parlez, le panneau du bas montre ce que j'entends : si c'est faux, c'est la reconnaissance",
     "Lâchez la barre seulement à la fin de la phrase ; un toucher bref me laisse à l'écoute jusqu'à une pause",
-    "Whisper doit être téléchargé : app glyphOS → Réglages → Intelligence → Qui écoute → Télécharger (632 Mo)",
+    "Whisper doit être téléchargé : app glyphOS → Réglages → Ressources de Juno → Modèle de transcription → Télécharger (632 Mo)",
     "Écrivez-moi la même question dans la page Juno de l'app : si j'y réponds bien, c'est la voix, pas la question",
     "Demandez « tout fonctionne ? » : je vous dis si la branche droite et l'app vont bien",
   ] },
@@ -242,7 +242,7 @@ const MIC: Partial<Record<Lang, { intro: string; tips: string[] }>> = {
     "Halten Sie die Leiste und sprechen Sie gleich: das Mikrofon nimmt ab der Berührung auf",
     "Während Sie sprechen, zeigt das Feld unten, was ich höre: ist es falsch, liegt es an der Erkennung",
     "Lassen Sie die Leiste erst am Satzende los; kurzes Tippen lässt mich zuhören, bis Sie eine Pause machen",
-    "Whisper muss geladen sein: glyphOS-App → Einstellungen → Intelligenz → Wer zuhört → Laden (632 MB)",
+    "Whisper muss geladen sein: glyphOS-App → Einstellungen → Junos Ressourcen → Transkriptionsmodell → Laden (632 MB)",
     "Schreiben Sie dieselbe Frage auf der Juno-Seite der App: antworte ich dort richtig, liegt es an der Stimme",
     "Fragen Sie „funktioniert alles?“: ich sage Ihnen, ob der rechte Bügel und die App in Ordnung sind",
   ] },
@@ -250,7 +250,7 @@ const MIC: Partial<Record<Lang, { intro: string; tips: string[] }>> = {
     "Mantenha a barra premida e fale logo: o microfone grava desde que toca na barra",
     "Enquanto fala, o painel em baixo mostra o que ouço: se estiver errado, o problema é o reconhecimento",
     "Largue a barra só no fim da frase; um toque curto deixa-me a ouvir até fazer uma pausa",
-    "O Whisper tem de estar descarregado: app glyphOS → Ajustes → Inteligência → Quem ouve → Descarregar (632 MB)",
+    "O Whisper tem de estar descarregado: app glyphOS → Ajustes → Recursos da Juno → Modelo de transcrição → Descarregar (632 MB)",
     "Escreva-me a mesma pergunta na página Juno da app: se aí respondo bem, é a voz e não a pergunta",
     "Pergunte «está tudo a funcionar?»: digo-lhe se a haste direita e a app estão bem",
   ] },

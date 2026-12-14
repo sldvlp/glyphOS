@@ -9,6 +9,11 @@ import Capacitor
 import AVFoundation
 import UIKit
 import MapKit
+import CoreLocation
+import Network
+#if canImport(Translation)
+import Translation
+#endif
 import Network
 #if canImport(FoundationModels)
 import FoundationModels
@@ -37,7 +42,13 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "openPhoneApp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openDirections", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopChat", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "onWifi", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "onWifi", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keepAlive", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "translate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lanOpen", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lanSend", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lanClose", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "wake", returnType: CAPPluginReturnPromise)
     ]
 
     /// Text to the clipboard, natively: the web page's clipboard refuses once the tap is a few
@@ -196,6 +207,89 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
     /// phone's own data.
     @objc func onWifi(_ call: CAPPluginCall) {
         call.resolve(["value": Self.onWifi()])
+    }
+
+    /// A sentence from one language into another by the iPhone's own translator (Apple's, on the
+    /// phone, no network): at once, where the language model takes seconds. status: "ok";
+    /// "download" (the pair is one the iPhone translates, its languages not downloaded yet:
+    /// Settings, Apps, Translate); "unsupported"; "unavailable" (an iOS before 26); "error".
+    @objc func translate(_ call: CAPPluginCall) {
+        let text = call.getString("text") ?? ""
+        let from = call.getString("from") ?? ""
+        let to = call.getString("to") ?? ""
+        #if canImport(Translation)
+        if #available(iOS 26.0, *) {
+            Task {
+                do {
+                    let src = Locale.Language(identifier: from), dst = Locale.Language(identifier: to)
+                    let status = await LanguageAvailability().status(from: src, to: dst)
+                    guard status == .installed else {
+                        call.resolve(["text": "", "status": status == .supported ? "download" : "unsupported"])
+                        return
+                    }
+                    let session = TranslationSession(installedSource: src, target: dst)
+                    let r = try await session.translate(text)
+                    call.resolve(["text": r.targetText, "status": "ok"])
+                } catch {
+                    call.resolve(["text": "", "status": "error", "error": error.localizedDescription])
+                }
+            }
+            return
+        }
+        #endif
+        call.resolve(["text": "", "status": "unavailable"])
+    }
+
+    // ── things on the home network (the television) ─────────────────────────────────────────
+    /// A WebSocket to something on the home network that signs its own certificate (an LG
+    /// television does): the page's own WebSocket refuses those. What it says comes as "lan"
+    /// events: { id, text }, and { id, closed, error } at the end.
+    @objc func lanOpen(_ call: CAPPluginCall) {
+        guard let u = URL(string: call.getString("url") ?? ""), let host = u.host, LanSockets.local(host) else {
+            call.reject("not an address on the home network")
+            return
+        }
+        LanSockets.shared.emit = { [weak self] d in self?.notifyListeners("lan", data: d) }
+        call.resolve(["id": LanSockets.shared.open(u)])
+    }
+
+    @objc func lanSend(_ call: CAPPluginCall) {
+        LanSockets.shared.send(call.getInt("id") ?? 0, call.getString("text") ?? "") { e in
+            if let e { call.reject(e.localizedDescription) } else { call.resolve() }
+        }
+    }
+
+    @objc func lanClose(_ call: CAPPluginCall) {
+        LanSockets.shared.close(call.getInt("id") ?? 0)
+        call.resolve()
+    }
+
+    /// Wake-on-LAN: the "magic packet" (six 0xFF, the MAC sixteen times) to the device's own
+    /// address and to everybody on the network, for a television that is off to turn on.
+    @objc func wake(_ call: CAPPluginCall) {
+        let host = call.getString("host") ?? ""
+        let mac = (call.getString("mac") ?? "").split(whereSeparator: { $0 == ":" || $0 == "-" }).compactMap { UInt8($0, radix: 16) }
+        guard mac.count == 6 else { call.reject("not a MAC address"); return }
+        var packet = Data(repeating: 0xFF, count: 6)
+        for _ in 0..<16 { packet.append(contentsOf: mac) }
+        var parts = host.split(separator: ".").map(String.init)
+        var targets = [host]
+        if parts.count == 4 { parts[3] = "255"; targets.append(parts.joined(separator: ".")) }
+        for t in targets where !t.isEmpty {
+            let c = NWConnection(host: NWEndpoint.Host(t), port: 9, using: .udp)
+            c.start(queue: .global())
+            c.send(content: packet, completion: .contentProcessed { _ in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1) { c.cancel() }
+            })
+        }
+        call.resolve()
+    }
+
+    /// The phone locked, in a pocket: iOS keeps the app going while it follows the position. See
+    /// KeepAlive for why this is not the location plugin's watcher.
+    @objc func keepAlive(_ call: CAPPluginCall) {
+        KeepAlive.shared.set(call.getBool("on") ?? false)
+        call.resolve()
     }
 
     /// Drop what the model is writing: the user asked something else, and the answer nobody wants
@@ -435,6 +529,129 @@ public class GlyphNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 call.resolve(["places": places])
             }
+        }
+    }
+}
+
+/// What keeps the app running with the phone locked. iOS lets an app go on in the background
+/// while it follows the position, and that is all this is for: where the phone is does not
+/// matter here. The location plugin's watcher did the same job with the best accuracy there is,
+/// which is the GPS receiver on all day (a warm phone, and its battery gone by the evening).
+/// This asks for the coarsest position, which iOS answers from the phone masts and the Wi-Fi
+/// around, the GPS off. The Navigator, while it leads somewhere, still asks for the real one.
+final class KeepAlive: NSObject, CLLocationManagerDelegate {
+    static let shared = KeepAlive()
+    private var manager: CLLocationManager?
+
+    func set(_ on: Bool) {
+        DispatchQueue.main.async { // CLLocationManager belongs to the main thread
+            if !on {
+                self.manager?.stopUpdatingLocation()
+                self.manager = nil
+                return
+            }
+            if self.manager != nil { return }
+            let m = CLLocationManager()
+            m.delegate = self
+            m.desiredAccuracy = kCLLocationAccuracyThreeKilometers
+            m.distanceFilter = 3000
+            m.activityType = .other
+            m.pausesLocationUpdatesAutomatically = false
+            m.allowsBackgroundLocationUpdates = true
+            // With "Always" allowed there is no blue mark at the top of the screen; with "While
+            // using the app" iOS shows it whatever is asked here.
+            m.showsBackgroundLocationIndicator = false
+            if m.authorizationStatus == .notDetermined { m.requestWhenInUseAuthorization() }
+            m.startUpdatingLocation()
+            self.manager = m
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {}
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        // Allowed after the question: start again, the first start was refused.
+        if manager.authorizationStatus == .authorizedAlways || manager.authorizationStatus == .authorizedWhenInUse {
+            manager.startUpdatingLocation()
+        }
+    }
+}
+
+/// WebSockets to things on the home network (lanOpen): one session, whose only liberty is to take
+/// the certificate such a thing signs for itself, and only from an address of the home network.
+final class LanSockets: NSObject, URLSessionDelegate {
+    static let shared = LanSockets()
+    private var session: URLSession!
+    private var tasks: [Int: URLSessionWebSocketTask] = [:]
+    private var next = 1
+    private let lock = NSLock()
+    var emit: (([String: Any]) -> Void)?
+
+    override init() {
+        super.init()
+        session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+    }
+
+    static func local(_ host: String) -> Bool {
+        if host.hasSuffix(".local") || host.hasPrefix("192.168.") || host.hasPrefix("10.") { return true }
+        let p = host.split(separator: ".")
+        if p.count == 4, p[0] == "172", let b = Int(p[1]), (16...31).contains(b) { return true }
+        return false
+    }
+
+    func open(_ url: URL) -> Int {
+        lock.lock()
+        let id = next
+        next += 1
+        let t = session.webSocketTask(with: url)
+        tasks[id] = t
+        lock.unlock()
+        t.resume()
+        listen(id, t)
+        return id
+    }
+
+    private func listen(_ id: Int, _ t: URLSessionWebSocketTask) {
+        t.receive { [weak self] r in
+            guard let self else { return }
+            switch r {
+            case .success(let m):
+                if case .string(let text) = m { self.emit?(["id": id, "text": text]) }
+                self.listen(id, t)
+            case .failure(let e):
+                self.lock.lock()
+                self.tasks[id] = nil
+                self.lock.unlock()
+                self.emit?(["id": id, "closed": true, "error": e.localizedDescription])
+            }
+        }
+    }
+
+    func send(_ id: Int, _ text: String, done: @escaping (Error?) -> Void) {
+        lock.lock()
+        let t = tasks[id]
+        lock.unlock()
+        guard let t else {
+            done(NSError(domain: "glyph.lan", code: 1, userInfo: [NSLocalizedDescriptionKey: "closed"]))
+            return
+        }
+        t.send(.string(text), completionHandler: done)
+    }
+
+    func close(_ id: Int) {
+        lock.lock()
+        let t = tasks.removeValue(forKey: id)
+        lock.unlock()
+        t?.cancel(with: .normalClosure, reason: nil)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust, LanSockets.local(challenge.protectionSpace.host) {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.performDefaultHandling, nil)
         }
     }
 }

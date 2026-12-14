@@ -11,27 +11,28 @@ or on "My Mac (Designed for iPad)".
 
 ## What it does
 
-- **Occhiali**: both arms, their version, battery and panel; screen on/off,
-  brightness (or automatic), the head-up calibration.
-- **App**: the apps that run on a phone: Assistant, Navigator, Translate,
-  Transcribe, Notes, Timer, Weather, Hello (the same code as `apps/`). Mac and
-  Music need a computer: `scripts/apps.sh`.
-- **Note**: what the Notes app shows (the assistant adds to it too).
-- **Dashboard**: stocks, the news feed, calendars (.ics links), the weather's
-  place; a notification by hand.
-- **Naviga**: where to, by car, bike or on foot: the way shows on the glasses.
-- **AI**: who answers (ChatGPT, Claude, DeepSeek, a server at home such as
-  Ollama or LM Studio with Qwen, or the iPhone's own Apple Intelligence) and
-  who listens (OpenAI, a Whisper server at home, or the phone's recognizer);
-  the translator's languages. The keys stay on the phone.
-- **Altro**: keep running with the phone locked; Android's notifications on the
-  Dashboard; the log.
+- **Glasses**: both arms, their version, battery and panel; screen on and off,
+  brightness (or automatic), the head-up calibration; what the lenses show,
+  live; both touch bars as buttons.
+- **Apps**: the ones that run on a phone, each with its own page of settings:
+  Juno, Navigator, News, Stocks, Notes, Notifications, Weather, Translate,
+  Captions, Teleprompter (the same code as `apps/`). Music and Mac need a
+  computer: `scripts/apps.sh`. With no glasses connected the apps run on the
+  phone's own lens, and Juno listens with the phone's microphone.
+- **Customize the Home**: the Dashboard's layout, drag and drop, and your own
+  widgets.
+- **Settings**: the language of everything; brightness; the head-up angle;
+  Juno's resources (the language model and Whisper: on the phone, or on a
+  computer of yours at home through Ollama and a Whisper server; never an
+  online service, no keys); **Home**, optional (LG ThinQ appliances, an LG
+  television, an Iliadbox or Freebox router); keeping the apps running with
+  the phone locked; the glasses' logs.
 
 ## On the glasses
 
-Assistant, Translate, Transcribe: **hold** the bar to talk, **let go** to
-send; a **double tap** opens the carousel there. Translate and Transcribe
-also listen on their own: **tap** to start and stop.
+Juno: **hold** a bar to talk, **let go** to send. Translate and Captions
+listen from the moment they open, and stop when you leave them; a double tap
+clears the page.
 
 ## How it is made
 

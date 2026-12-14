@@ -15,12 +15,7 @@
   <div class="splash-in">
     <div class="stage">
       <div class="wm big"><span class="wm-dim">glyphOS</span><span class="wm-lit">glyphOS</span><i class="light"></i></div>
-      <svg class="splash-glasses" viewBox="0 0 120 50">
-        <circle class="lens l" cx="32" cy="27" r="20"/><circle class="lens r" cx="88" cy="27" r="20"/>
-        <path class="bridge" d="M52 23 q8-8 16 0"/>
-        <path class="arm" d="M12 25 L2 21"/><path class="arm" d="M108 25 L118 21"/>
-        <path class="hud" d="M23 28h18M79 28h18"/>
-      </svg>
+      <svg class="splash-glyph glyph" viewBox="0 0 120 120"><path class="ring" d="M98 36 A46 46 0 1 0 98 84"/><path class="b b1" d="M42 50V70"/><path class="b b2" d="M60 36V84"/><path class="b b3" d="M78 46V74"/><path class="b b4" d="M98 54V66"/></svg>
     </div>
     <div class="ver" id="splash-ver"></div>
     <!-- The setting up, before the app is let through: what it is doing, and how far. -->
@@ -34,7 +29,7 @@
 <!-- ── home: the glasses, the apps ─────────────────────────────────────── -->
 <main id="home">
   <header class="top">
-    <div class="brand"><div class="wm-row"><div class="wm">glyphOS</div><svg class="logo" viewBox="0 0 48 24"><circle cx="13" cy="13" r="8.5"/><circle cx="35" cy="13" r="8.5"/><path d="M21 11.5q3-3 6 0"/><path d="M4.5 12 L1 10.5M43.5 12 L47 10.5"/><path class="hud" d="M9 13h6M31 13h6"/></svg></div><div class="versions" id="versions"></div></div>
+    <div class="brand"><div class="wm-row"><div class="wm">glyphOS</div><svg class="logo glyph" viewBox="0 0 120 120"><path class="ring" d="M98 36 A46 46 0 1 0 98 84"/><path class="b b1" d="M42 50V70"/><path class="b b2" d="M60 36V84"/><path class="b b3" d="M78 46V74"/><path class="b b4" d="M98 54V66"/></svg></div><div class="versions" id="versions"></div></div>
     <div class="top-buttons">
     <button id="copy-debug" class="icon" aria-label="Copy the debug log"><svg viewBox="0 0 24 24"><path d="M9 9V7a3 3 0 0 1 6 0v2"/><rect x="7" y="9" width="10" height="11" rx="5"/><path d="M12 13v4M7 13H3.5M17 13h3.5M7.5 17.5 5 20M16.5 17.5 19 20M7.5 10.5 5 8M16.5 10.5 19 8"/></svg></button>
     <button id="open-settings" class="icon" aria-label="Settings">
@@ -61,6 +56,8 @@
       <span>Screen</span>
       <div class="row"><button id="wake" class="needs-glasses ghost">On</button><button id="sleep" class="needs-glasses ghost">Off</button></div>
     </div>
+    <!-- The Home on the glasses is not an app: what it shows is chosen here. -->
+    <button id="edit-home" class="ghost wide edit-home">Customize the Home</button>
   </section>
 
   <h2 class="label">Apps</h2>
@@ -91,7 +88,7 @@
     <button class="ghost wide" data-goto="News">Add or remove feeds in the News app</button>
   </div>
   <div data-edit="weather">
-    <p class="dim">The Weather app's city: <b id="weather-city"></b>. For another city, make your own widget, "Weather".</p>
+    <p class="dim">The Weather app's city: <b id="weather-city"></b>.</p>
     <button class="ghost wide" data-goto="Weather">Change it in the Weather app</button>
   </div>
   <div data-edit="calendar">
@@ -144,7 +141,7 @@
           <div class="strip" id="strip"></div>
           <div class="step">Widgets</div>
           <div class="tray" id="tray"></div>
-          <button id="widget-new" class="ghost wide new-widget">+ Make your own widget</button>
+          <button id="widget-new" class="ghost wide new-widget" hidden style="display:none">+ Make your own widget</button>
         </div>
       </section>
 
@@ -161,32 +158,68 @@
 
       <section data-panel="Translate">
         <div class="card">
-          <h2>What you will hear</h2>
-          <label>Language<select id="hear-translate"><option value="auto">Automatic</option><option value="it">Italiano</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="pt">Português</option></select></label>
-          <p class="dim">Automatic: Italian, English, French, Spanish or German, the one it is surest of. Set the language if you know it: it is heard better.</p>
-          <p class="dim">It listens as soon as it opens: what people say around you on the lenses, in their language, and under it in yours. Tap to pause.</p>
+          <h2>Translator</h2>
+          <p class="dim">Nothing to set: it recognises the language spoken and writes it in yours. Change these only if you want to.</p>
+          <label>They speak<select id="hear-translate"><option value="auto">Any language (automatic)</option><option value="it">Italiano</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="pt">Português</option></select></label>
+          <label>Translate into<select id="into-translate"><option value="">The app's language</option><option value="it">Italiano</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="pt">Português</option></select></label>
+          <p class="dim">Instant for the languages downloaded in iPhone Settings → Apps → Translate; a few seconds a sentence for the others.</p>
         </div>
       </section>
 
-      <section data-panel="Transcribe">
+      <section data-panel="Captions">
         <div class="card">
-          <h2>What you will hear</h2>
-          <label>Language<select id="hear-transcribe"><option value="auto">Automatic</option><option value="it">Italiano</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="pt">Português</option></select></label>
-          <p class="dim">Automatic: Italian, English, French, Spanish or German, the one it is surest of. Set the language if you know it: it is heard better.</p>
-          <p class="dim">The words around you, written on the lenses. Tap to start and stop.</p>
+          <h2>Live captions</h2>
+          <p class="dim">What people around you say, written on the lenses while they say it. It starts by itself when it opens and runs until you leave it. Double tap: a clean page.</p>
+          <label>They speak<select id="hear-captions"><option value="auto">Any language (automatic)</option><option value="it">Italiano</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="pt">Português</option></select></label>
+          <p class="dim">Set the language if you know it: it is heard better, and sooner.</p>
+        </div>
+      </section>
+      <section data-panel="Teleprompter">
+        <div class="card">
+          <h2>Your speech</h2>
+          <textarea id="tp-text" rows="12" placeholder="Write or paste what you will say…"></textarea>
+          <div class="row"><button id="tp-save" class="primary">Save</button><span class="dim" id="tp-count"></span></div>
+          <p class="dim">On the glasses: tap moves a line on by hand, double tap turns listening on and off.</p>
         </div>
       </section>
 
       <section data-panel="Juno">
-        <div class="card">
-          <h2>Juno</h2>
-          <p class="dim">Hold the right touch bar, anywhere, and speak: Juno answers over what is on the lenses. Or write here: the answer comes here, and on the glasses.</p>
+        <div class="card juno-card">
+          <div class="juno-head">
+            <svg class="glyph juno-glyph" viewBox="0 0 120 120" id="juno-glyph" data-state="idle"><path class="ring" d="M98 36 A46 46 0 1 0 98 84"/><path class="b b1" d="M42 50V70"/><path class="b b2" d="M60 36V84"/><path class="b b3" d="M78 46V74"/><path class="b b4" d="M98 54V66"/></svg>
+            <div><div class="juno-state" id="juno-state">Ready</div><div class="dim juno-why" id="juno-why"></div></div>
+          </div>
           <div class="chat" id="chat"></div>
-          <p class="dim build" id="ask-build"></p>
-          <form class="row ask" id="ask-form"><input id="ask-text" placeholder="Ask anything…" autocomplete="off" enterkeyhint="send"><button class="primary" id="ask-go">Send</button></form>
-          <p class="dim">Juno listens with the glasses' microphone (the right arm), never the phone's: the phone only turns the sound into words. Here you can hear what reached the phone the last time.</p>
-          <div class="row"><button id="juno-play">Play the last audio</button></div><div class="row"><button id="juno-share" class="ghost">Share</button></div><div class="row"><button id="juno-debug" class="ghost">Debug: send the log</button></div><p class="dim" id="juno-audio"></p>
+          <form class="row ask" id="ask-form"><input id="ask-text" placeholder="Ask anything…" autocomplete="off" enterkeyhint="send"><button class="primary" id="ask-go">Send</button><button type="button" class="ghost" id="ask-mic">Speak</button></form>
+          <p class="dim">Hold the right touch bar and speak, or write here. Speak: the phone's microphone, with no glasses.</p>
         </div>
+        <details class="card fold">
+          <summary>What Juno can do</summary>
+          <ul class="caps">
+            <li><b>Opens the apps and works inside them</b><span>“open the weather”, “show me Microsoft&#x27;s chart”</span></li>
+            <li><b>Takes you there, on the lenses</b><span>“take me to via Savona”, “directions to the station by bike”</span></li>
+            <li><b>The weather</b><span>“will it rain tomorrow in Como?”</span></li>
+            <li><b>The news</b><span>“today&#x27;s news”, “news about Formula 1”</span></li>
+            <li><b>The stock market</b><span>“add Nvidia to my stocks”, “how is Apple doing?”</span></li>
+            <li><b>Notes and lists</b><span>“write down…”, “read me my note about…”, “a shopping list: milk, bread”</span></li>
+            <li><b>Timers, reminders, the calendar</b><span>“a timer for 10 minutes”, “remind me to call Marco at six”</span></li>
+            <li><b>The Home on the glasses</b><span>“put the weather where the calendar is”</span></li>
+            <li><b>Translates, captions and writes down what people say</b><span>“translate”, “open the captions”, “transcribe”</span></li>
+            <li><b>The house, if you set it up</b><span>“how is the fridge?”, “put Netflix on”, “restart the router”</span></li>
+            <li><b>Looks things up on the web</b><span>“who won last night?”</span></li>
+            <li><b>Remembers what you tell it</b><span>“remember that my shoe size is 43”</span></li>
+            <li><b>Drafts mails, for you to check and send</b><span>“write a mail to Marco: I&#x27;ll be late”</span></li>
+          </ul>
+          <h2>Languages</h2>
+          <p class="langs" translate="no">Italiano · English · Español · Français · Deutsch · Português</p>
+          <p class="dim">Juno listens and answers in the language chosen in Settings; the app and the glasses follow it.</p>
+        </details>
+        <details class="card fold">
+          <summary>Audio and diagnostics</summary>
+          <p class="dim">Juno listens with the glasses' microphone (the right arm), or with the phone's when you tap Speak here. Here you can hear what reached the phone the last time.</p>
+          <div class="row"><button id="juno-play">Play the last audio</button></div><div class="row"><button id="juno-share" class="ghost">Share</button></div><div class="row"><button id="juno-debug" class="ghost">Debug: send the log</button></div><p class="dim" id="juno-audio"></p>
+          <p class="dim build" id="ask-build"></p>
+        </details>
         <div class="card">
           <h2>Memory</h2>
           <p class="dim">What you asked Juno and what it answered, with its lists and charts, and what you asked it to remember: kept, so the more you use it, the more it knows.</p>
@@ -309,24 +342,20 @@
       <div class="row"><button id="cal" class="needs-glasses primary">Start</button><button id="cal-reset" class="needs-glasses ghost">Default</button></div>
     </div>
 
-    <h2 class="label">Intelligence</h2>
+    <h2 class="label">Juno's resources</h2>
     <div id="ai-page">
       <div class="card" hidden>
-        <h2>You</h2>
         <label>You speak<select id="me">
-          <option value="it">Italian</option><option value="en">English</option><option value="es">Spanish</option>
-          <option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option>
+          <option value="it" translate="no">it</option><option value="en" translate="no">en</option><option value="es" translate="no">es</option>
+          <option value="fr" translate="no">fr</option><option value="de" translate="no">de</option><option value="pt" translate="no">pt</option>
         </select></label>
-        <p class="dim">The assistant listens in it, and answers in it.</p>
       </div>
       <div class="card">
-        <h2>Who answers</h2>
-        <label>Service<select id="chat-provider">
+        <h2>AI model</h2>
+        <p class="dim">What understands the request and answers.</p>
+        <label>Where it runs<select id="chat-provider">
           <option value="device">On this phone: free, offline</option>
-          <option value="local">At home (Ollama on your Mac)</option>
-          <option value="openai">ChatGPT (OpenAI)</option>
-          <option value="anthropic">Claude (Anthropic)</option>
-          <option value="deepseek">DeepSeek</option>
+          <option value="local">At home (Ollama on your computer)</option>
         </select></label>
         <div class="for-device">
           <label>Model<select id="device-model">
@@ -342,42 +371,63 @@
           <div class="bar" id="model-bar" hidden><div></div></div>
           <div class="row"><button id="model-dl" class="ghost">Download</button></div>
         </div>
-        <label class="for-key">API key<input id="chat-key" type="password" autocomplete="off"></label>
-        <label class="for-url">Server address<input id="chat-url" placeholder="http://gabrieles-macbook-air3.local:11434/v1" inputmode="url"></label>
+        <label class="for-url">Server address<input id="chat-url" placeholder="http://my-mac.local:11434/v1" inputmode="url"></label>
         <label class="for-model">Model (empty: the default)<input id="chat-model" placeholder="qwen2.5:3b"></label>
         <p class="dim" id="device-note"></p>
       </div>
       <div class="card">
-        <h2>Who listens</h2>
-        <label>Service<select id="speech-provider">
+        <h2>Transcription model</h2>
+        <p class="dim">What turns your voice into words. The language is found by itself.</p>
+        <label>Where it runs<select id="speech-provider">
           <option value="device">On this phone: free, offline</option>
-          <option value="local">At home (Whisper on your Mac)</option>
-          <option value="openai">OpenAI</option>
+          <option value="local">At home (Whisper on your computer)</option>
         </select></label>
-        <label class="for-key">API key (empty: ChatGPT's)<input id="speech-key" type="password" autocomplete="off"></label>
-        <label class="for-url">Server address<input id="speech-url" placeholder="http://gabrieles-macbook-air3.local:8178/v1" inputmode="url"></label>
+        <label class="for-url">Server address<input id="speech-url" placeholder="http://my-mac.local:8178/v1" inputmode="url"></label>
         <label class="for-model">Model (empty: the default)<input id="speech-model"></label>
         <div class="for-device">
           <p class="dim" id="whisper-state"></p>
           <div class="bar" id="whisper-bar" hidden><div></div></div>
           <div class="row"><button id="whisper-dl" class="ghost">Download</button></div>
         </div>
-        <p class="dim">The language is found by itself.</p>
       </div>
-      <div class="card">
-        <label hidden>Translate into<select id="to">
-          <option value="it">Italian</option><option value="en">English</option><option value="es">Spanish</option>
-          <option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option>
-          <option value="nl">Dutch</option><option value="ja">Japanese</option><option value="zh">Chinese</option>
-          <option value="ko">Korean</option><option value="ru">Russian</option><option value="ar">Arabic</option>
-        </select></label>
-        <label>Claude, for the hardest requests (optional)<input id="expert-key" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
-        <label class="switch"><input id="expert-off" type="checkbox"><span></span>And for everything while the app is off screen (the phone's own model takes minutes there)</label>
-        <label class="switch"><input id="expert-always" type="checkbox"><span></span>And for everything whenever the phone has a connection (the phone's own model answers when it has none)</label>
-        <p class="dim">With your Anthropic key, Juno hands to Claude what the phone's model cannot do well (hard reasoning, long writing, analysis), and what it fails at. Only those requests go online; everything else stays on the phone.</p>
-        <div class="row"><button id="ai-save" class="primary">Save</button><span id="ai-saved" class="dim"></span></div>
-        <p class="dim">Keys stay on this phone.</p>
-      </div>
+    </div>
+
+    <div class="card">
+      <p class="dim">Nothing here goes online: the models run on this phone, or on a computer of yours at home. No accounts, no keys.</p>
+      <label hidden>Translate into<select id="to">
+        <option value="it" translate="no">it</option><option value="en" translate="no">en</option><option value="es" translate="no">es</option>
+        <option value="fr" translate="no">fr</option><option value="de" translate="no">de</option><option value="pt" translate="no">pt</option>
+        <option value="nl" translate="no">nl</option><option value="ja" translate="no">ja</option><option value="zh" translate="no">zh</option>
+        <option value="ko" translate="no">ko</option><option value="ru" translate="no">ru</option><option value="ar" translate="no">ar</option>
+      </select></label>
+      <div class="row"><button id="ai-save" class="primary">Save</button></div>
+    </div>
+
+    <h2 class="label">Home (optional)</h2>
+    <div class="card">
+      <p class="dim">Only if you have them: Juno can read and set what is in your house. Leave a part empty and Juno knows nothing of it. What you write here stays on this phone.</p>
+    </div>
+    <details class="card fold" id="home-lg">
+      <summary>LG ThinQ appliances</summary>
+      <p class="dim">The fridge and the other appliances you have in LG's ThinQ app: Juno says how they are and sets them. The requests go from this phone to LG.</p>
+      <label>Access token<input id="key-lg" type="password" autocomplete="off" placeholder="thinqpat_…"></label>
+      <label>Account's country<input id="key-lg-country" type="text" autocomplete="off" maxlength="2" placeholder="IT"></label>
+      <p class="dim">The token is made, once, at connect-pat.lgthinq.com with your LG account.</p>
+    </details>
+    <details class="card fold" id="home-tv">
+      <summary>LG television (webOS)</summary>
+      <p class="dim">On, off, volume, channels, apps, a film or a video by its name. Juno talks to the television directly, on your home Wi-Fi only.</p>
+      <label>Address<input id="key-tv" type="text" autocomplete="off" inputmode="url" placeholder="192.168.1.20"></label>
+      <p class="dim">The address is on the television: Settings → Network → Wi-Fi → your network. The first time, say yes on its screen.</p>
+    </details>
+    <details class="card fold" id="home-router">
+      <summary>Router (Iliadbox, Freebox)</summary>
+      <p class="dim">Juno says how the line is and restarts the router when you ask, on your home Wi-Fi only.</p>
+      <label>Address<input id="key-iliad" type="text" autocomplete="off" inputmode="url" placeholder="192.168.1.254"></label>
+      <p class="dim">The first time, confirm on the box's display. To restart it, the app also needs the right to change the box's settings (the box's own page, Access management).</p>
+    </details>
+    <div class="card">
+      <div class="row"><button id="home-save" class="primary">Save</button></div>
     </div>
 
     <h2 class="label">Phone</h2>

@@ -73,6 +73,8 @@ h2, .label { font-weight: 600; font-size: 11px; letter-spacing: 0.16em; text-tra
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 18px; margin-bottom: 12px; }
 .row { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
 .row > * { flex: 1; }
+/* A field and its button: the field gets the room (its hint was cut to a few letters). */
+.row > input:not([type="checkbox"]):not([type="range"]) { flex: 2.4; min-width: 0; }
 .dim, .hint, p { color: var(--green-2); font-size: 14px; line-height: 1.45; margin: 0 0 4px; }
 .hint { color: var(--green-3); font-size: 13px; margin: 16px 4px 0; }
 
@@ -106,7 +108,7 @@ button.icon svg { width: 22px; height: 22px; fill: none; stroke: var(--green); s
 .tile { aspect-ratio: 1; border-radius: 22px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; justify-content: space-between; padding: 14px; text-align: left; font: 500 13px/1.2 Inter, sans-serif; color: var(--green); }
 .tile svg { width: 28px; height: 28px; fill: none; stroke: var(--green); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .tile.open { border-color: var(--green); box-shadow: inset 0 0 24px rgba(61,255,110,0.08); }
-.tile.open::after { content: "on the lenses"; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--green-2); margin-top: -6px; }
+.tile.open::after { content: attr(data-on); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--green-2); margin-top: -6px; }
 
 /* ── sheets and pages ───────────────────────────────────────────────────── */
 .sheet { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; }
@@ -269,7 +271,9 @@ button.danger { color: #ff8a7a; border-color: #5a2a24; margin-top: 12px; }
 .chat .a { align-self: flex-start; max-width: 90%; background: #0f1f14; border: 1px solid var(--green-4); color: var(--green); padding: 9px 13px; border-radius: 16px 16px 16px 4px; font-size: 15px; white-space: pre-wrap; }
 .chat .a.err { color: #ff8a7a; border-color: #5a2a24; }
 .chat .a.wait { color: var(--green-3); }
-.ask input { flex: 1; }
+/* The question has the whole width; Send and Speak share the line under it. */
+.ask { flex-wrap: wrap; }
+.row.ask > input#ask-text { flex: 1 1 100%; min-width: 0; }
 /* The strip along the bottom of the Dashboard: what scrolls, in order. */
 .strip { position: relative; margin-top: 10px; min-height: 48px; padding: 22px 8px 8px; border-radius: 14px; border: 1px solid var(--green-4); background: #0a140d;
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center; transition: border-color .15s, background .15s; }
@@ -320,8 +324,12 @@ button.danger { color: #ff8a7a; border-color: #5a2a24; margin-top: 12px; }
 .feed small, .quote small { color: var(--green-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed em { font-style: normal; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #000; background: var(--green); border-radius: 999px; padding: 4px 8px; white-space: nowrap; }
 .feed button, .quote button { padding: 6px 10px; font-size: 16px; line-height: 1; background: transparent; }
-.quote b { min-width: 64px; }
-.quote small { flex: 1; }
+/* A stock: its symbol over its name (cut with an ellipsis, not down to a letter), the price beside. */
+.quote { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "sym price rm" "name price rm"; column-gap: 10px; row-gap: 1px; }
+.quote b { grid-area: sym; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote small { grid-area: name; min-width: 0; }
+.quote span { grid-area: price; }
+.quote button { grid-area: rm; }
 .quote span { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .quote i { font-style: normal; margin-left: 6px; }
 .quote i.up { color: var(--green); }
@@ -354,6 +362,9 @@ button.danger { color: #ff8a7a; border-color: #5a2a24; margin-top: 12px; }
 .vis table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .vis th { text-align: left; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--green-3); border-bottom: 1px solid var(--line); padding: 4px 6px; }
 .vis td { padding: 4px 6px; border-bottom: 1px solid #0c1a10; }
+/* A value and its unit stay on one line ("139,820 km"); a table too wide for the phone scrolls sideways. */
+.vis td:not(:first-child) { white-space: nowrap; }
+.vis { overflow-x: auto; }
 .vis .bar { display: grid; grid-template-columns: 90px 1fr auto; gap: 8px; align-items: center; margin: 4px 0; }
 .vis .bar i { display: block; height: 8px; border-radius: 4px; background: var(--green); } .vis .bar i.neg { background: var(--green-3); }
 .vis svg { width: 100%; height: 80px; color: var(--green); }
@@ -387,3 +398,86 @@ button.danger { color: #ff8a7a; border-color: #5a2a24; margin-top: 12px; }
 .setup { margin-top: 26px; width: min(300px, 72vw); display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .setup-bar { width: 100%; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .14); overflow: hidden; }
 .setup-bar > i { display: block; height: 100%; width: 0; border-radius: 2px; background: currentColor; opacity: .85; transition: width .35s ease-out; }
+
+/* ── glyphOS's sign: an open ring with four bars of sound in it. The logo, and Juno's own face. ── */
+.glyph { fill: none; stroke: var(--green); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+.glyph .b { transform-box: fill-box; transform-origin: center; }
+.brand .logo.glyph { width: 24px; height: 24px; margin-top: 3px; stroke-width: 11; }
+.splash-glyph { order: -1; width: 110px; height: 110px; stroke-width: 7; filter: drop-shadow(0 0 10px rgba(61,255,110,0.55)); }
+.splash-glyph .ring { stroke-dasharray: 250; stroke-dashoffset: 250; animation: stroke 0.8s cubic-bezier(.33,1,.68,1) 0.1s forwards; }
+.splash-glyph .b { transform: scaleY(0); animation: bar-in 0.45s cubic-bezier(.22,1,.36,1) forwards, speak 1.1s ease-in-out 1.4s infinite alternate; }
+.splash-glyph .b1 { animation-delay: 0.55s, 1.4s; } .splash-glyph .b2 { animation-delay: 0.65s, 1.55s; }
+.splash-glyph .b3 { animation-delay: 0.75s, 1.7s; } .splash-glyph .b4 { animation-delay: 0.85s, 1.85s; }
+@keyframes bar-in { to { transform: scaleY(1); } }
+@keyframes speak { from { transform: scaleY(1); } to { transform: scaleY(0.45); } }
+@keyframes breathe { from { transform: scaleY(0.82); } to { transform: scaleY(1); } }
+@keyframes hear { 0% { transform: scaleY(0.35); } 50% { transform: scaleY(1.15); } 100% { transform: scaleY(0.55); } }
+@keyframes think { 0%, 100% { transform: scaleY(0.3); opacity: .45; } 30% { transform: scaleY(1); opacity: 1; } }
+@keyframes turn-ring { to { transform: rotate(360deg); } }
+
+/* Juno's page: its sign and what it is doing, the talk, the line to write on. */
+.juno-head { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; }
+.juno-glyph { width: 54px; height: 54px; flex: none; stroke-width: 8; filter: drop-shadow(0 0 6px rgba(61,255,110,0.4)); transition: opacity .3s; }
+/* Around the circle's own centre (60, 60): the open ring's box is not centred on it, and it wobbled. */
+.juno-glyph .ring { transform-box: view-box; transform-origin: 60px 60px; }
+.juno-state { font-weight: 700; font-size: 20px; letter-spacing: -0.02em; color: var(--green); }
+.juno-why { font-size: 13px; line-height: 1.35; margin-top: 2px; }
+.juno-glyph[data-state="idle"] .b { animation: breathe 2.4s ease-in-out infinite alternate; }
+.juno-glyph[data-state="idle"] .b2 { animation-delay: .3s; } .juno-glyph[data-state="idle"] .b3 { animation-delay: .6s; } .juno-glyph[data-state="idle"] .b4 { animation-delay: .9s; }
+.juno-glyph[data-state="listening"] .b { animation: hear .55s ease-in-out infinite alternate; }
+.juno-glyph[data-state="listening"] .b2 { animation-duration: .4s; } .juno-glyph[data-state="listening"] .b3 { animation-duration: .65s; } .juno-glyph[data-state="listening"] .b4 { animation-duration: .5s; }
+.juno-glyph[data-state="thinking"] .b { animation: think 1.2s ease-in-out infinite; }
+.juno-glyph[data-state="thinking"] .b2 { animation-delay: .15s; } .juno-glyph[data-state="thinking"] .b3 { animation-delay: .3s; } .juno-glyph[data-state="thinking"] .b4 { animation-delay: .45s; }
+.juno-glyph[data-state="thinking"] .ring { animation: turn-ring 2.4s linear infinite; }
+.juno-glyph[data-state="answer"] .b { animation: speak .7s ease-in-out infinite alternate; }
+.juno-glyph[data-state="answer"] .b2 { animation-delay: .12s; } .juno-glyph[data-state="answer"] .b3 { animation-delay: .24s; } .juno-glyph[data-state="answer"] .b4 { animation-delay: .36s; }
+.juno-glyph[data-state="off"] { opacity: .35; filter: none; }
+
+/* The talk: each turn its own height (they were squeezed into one another when the list was full),
+ * a table inside its bubble and never wider than it (it scrolled sideways inside a list that
+ * scrolls). New turns come up into place. */
+.juno-card .chat { max-height: 54vh; min-height: 120px; gap: 10px; padding: 2px; overscroll-behavior: contain; }
+.chat > * { flex: 0 0 auto; animation: turn-in .28s cubic-bezier(.22,1,.36,1); overflow-wrap: anywhere; }
+.chat .a:has(.vis) { max-width: 100%; width: 100%; box-sizing: border-box; }
+.vis { overflow: hidden; }
+.vis table { table-layout: fixed; }
+.vis th, .vis td { overflow-wrap: anywhere; word-break: break-word; vertical-align: top; }
+@keyframes turn-in { from { opacity: 0; transform: translateY(8px); } }
+.fold > summary { cursor: pointer; font-weight: 600; color: var(--green-2); list-style: none; }
+.fold > summary::after { content: "+"; float: right; color: var(--green-3); }
+.fold[open] > summary::after { content: "–"; }
+.fold[open] > summary { margin-bottom: 10px; }
+/* A part of Settings → Home that is filled in: a lit dot before its name. */
+.fold.set > summary::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 10px 1px 0; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+/* The app, alive: the cards and the tiles come in one after the other; what is tapped answers. */
+/* (The tiles are drawn again at every change: they come in only as the app opens, #home.entering.) */
+#home.entering > .card, #home.entering > .label, #home.entering #apps > .tile, .sheet-body > section > .card, .sheet-body > .card, .sheet-body > .label {
+  animation: card-in .45s cubic-bezier(.22,1,.36,1) both; }
+#home.entering #apps > .tile:nth-child(2), .sheet-body > .card:nth-of-type(2), .sheet-body > section > .card:nth-child(2) { animation-delay: .04s; }
+#home.entering #apps > .tile:nth-child(3), .sheet-body > .card:nth-of-type(3), .sheet-body > section > .card:nth-child(3) { animation-delay: .08s; }
+#home.entering #apps > .tile:nth-child(4), .sheet-body > .card:nth-of-type(4) { animation-delay: .12s; }
+#home.entering #apps > .tile:nth-child(5), .sheet-body > .card:nth-of-type(5) { animation-delay: .16s; }
+#home.entering #apps > .tile:nth-child(6), .sheet-body > .card:nth-of-type(6) { animation-delay: .2s; }
+#home.entering #apps > .tile:nth-child(n+7) { animation-delay: .24s; }
+@keyframes card-in { from { opacity: 0; transform: translateY(14px) scale(.985); } }
+.tile, button, .icon { transition: transform .14s cubic-bezier(.22,1,.36,1), border-color .2s, box-shadow .25s, background .2s; }
+.tile:active, button:active, .icon:active { transform: scale(.96); }
+/* (No glow that never stops: a shadow redrawn at every frame kept the phone working, and warm.) */
+#home.entering #apps > .tile.open { animation: card-in .45s cubic-bezier(.22,1,.36,1) both; }
+@keyframes lit { from { box-shadow: inset 0 0 18px rgba(61,255,110,0.05); } to { box-shadow: inset 0 0 30px rgba(61,255,110,0.14); } }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01s !important; animation-iteration-count: 1 !important; transition: none !important; } }
+
+/* What Juno can do: each thing, and how to ask for it. */
+.caps { list-style: none; margin: 0 0 14px; padding: 0; }
+.caps li { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.caps li:last-child { border-bottom: 0; }
+.caps b { display: block; font-weight: 600; color: var(--green); }
+.caps span { display: block; font-size: 13.5px; color: var(--green-3); margin-top: 2px; line-height: 1.35; }
+.langs { color: var(--green); margin: 6px 0 8px; }
+
+.edit-home { margin-top: 14px; }
+
+/* The glasses on the phone: the app's lens is them, its bars always at hand. */
+#glasses-card.on-phone .lens-view { outline: 1px solid rgba(124, 255, 124, 0.35); }
+#ask-mic.live { background: var(--green, #7cff7c); color: #000; }

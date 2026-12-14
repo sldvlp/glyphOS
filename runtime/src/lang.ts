@@ -21,7 +21,7 @@ const ROWS = `
 Assistant|Assistente|Asistente|Assistant|Assistent|Assistente
 Navigator|Navigatore|Navegador|Navigation|Navigation|Navegador
 Translate|Traduttore|Traductor|Traduction|Ubersetzer|Tradutor
-Transcribe|Trascrivi|Transcribir|Transcrire|Mitschrift|Transcrever
+Captions|Sottotitoli|Subtitulos|Sous-titres|Untertitel|Legendas
 Transcript|Trascrizione|Transcripcion|Transcription|Mitschrift|Transcricao
 Notes|Note|Notas|Notes|Notizen|Notas
 Notifications|Notifiche|Avisos|Notifications|Mitteilungen|Notificacoes
@@ -74,6 +74,7 @@ Arrived|Arrivato|Llegada|Arrive|Angekommen|Chegada
 Straight on|Dritto|Recto|Tout droit|Geradeaus|Em frente
 Roundabout|Rotonda|Rotonda|Rond-point|Kreisverkehr|Rotunda
 U-turn|Inversione|Cambio de sentido|Demi-tour|Wenden|Inversao
+their words, written here as they speak|le loro parole, scritte qui mentre parlano|sus palabras, escritas aqui mientras hablan|leurs mots, ecrits ici pendant qu'ils parlent|ihre Worte, hier mitgeschrieben|as palavras deles, escritas aqui enquanto falam
 Listening to the people around you|Ascolto chi parla intorno a te|Escuchando a la gente a tu alrededor|J'ecoute les gens autour de toi|Hore den Leuten um dich zu|A ouvir quem esta a tua volta
 Tap to listen|Tocca per ascoltare|Toca para escuchar|Touche pour ecouter|Tippen zum Zuhoren|Toca para ouvir
 Speak: the words come here|Parla: le parole arrivano qui|Habla: las palabras llegan aqui|Parle : les mots arrivent ici|Sprich: die Worte kommen hierher|Fala: as palavras aparecem aqui
@@ -170,6 +171,41 @@ Add your OpenAI key in the settings|Aggiungi la tua chiave OpenAI nelle impostaz
 Add your Anthropic key in the settings|Aggiungi la tua chiave Anthropic nelle impostazioni|Anade tu clave de Anthropic en los ajustes|Ajoute ta cle Anthropic dans les reglages|Trag deinen Anthropic-Schlussel in den Einstellungen ein|Adiciona a tua chave Anthropic nas definicoes
 Add your DeepSeek key in the settings|Aggiungi la tua chiave DeepSeek nelle impostazioni|Anade tu clave de DeepSeek en los ajustes|Ajoute ta cle DeepSeek dans les reglages|Trag deinen DeepSeek-Schlussel in den Einstellungen ein|Adiciona a tua chave DeepSeek nas definicoes
 I could not finish that.|Non sono riuscito a finire.|No he podido terminar.|Je n'ai pas pu finir.|Das konnte ich nicht abschliessen.|Nao consegui terminar.
+Agenda|Agenda|Agenda|Agenda|Agenda|Agenda
+Lists|Liste|Listas|Listes|Listen|Listas
+Stopwatch|Cronometro|Cronometro|Chronometre|Stoppuhr|Cronometro
+Focus|Focus|Enfoque|Focus|Fokus|Foco
+Break|Pausa|Pausa|Pause|Pause|Pausa
+Long break|Pausa lunga|Pausa larga|Longue pause|Lange Pause|Pausa longa
+Prompter|Suggeritore|Apuntador|Prompteur|Prompter|Ponto
+Nothing planned|Niente in programma|Nada previsto|Rien de prevu|Nichts geplant|Nada previsto
+No calendar access|Calendario non accessibile|Sin acceso al calendario|Pas d'acces au calendrier|Kein Kalenderzugriff|Sem acesso ao calendario
+allow it in the phone app: the Dashboard, Next event|lo permetta nell'app: Home, Prossimo evento|permitelo en la app: Inicio, Proximo evento|autorise-le dans l'app : Accueil, Prochain evenement|in der App erlauben: Start, Nachster Termin|permite-o na app: Inicio, Proximo evento
+next day|giorno dopo|dia siguiente|jour suivant|nachster Tag|dia seguinte
+today|oggi|hoy|aujourd'hui|heute|hoje
+start|avvia|iniciar|demarrer|Start|iniciar
+stop|ferma|parar|arreter|Stopp|parar
+lap|giro|vuelta|tour|Runde|volta
+reset|azzera|reiniciar|remettre a zero|zurucksetzen|repor
+pause|pausa|pausa|pause|Pause|pausa
+skip|salta|saltar|passer|uberspringen|saltar
+go on|riprendi|seguir|reprendre|weiter|continuar
+next note|nota dopo|nota siguiente|note suivante|nachste Notiz|nota seguinte
+slow|lento|lento|lent|langsam|lento
+normal|normale|normal|normal|normal|normal
+fast|veloce|rapido|rapide|schnell|rapido
+next|avanti|siguiente|suivant|weiter|seguinte
+done|fatto|hecho|fait|erledigt|feito
+not done|da fare|pendiente|a faire|offen|por fazer
+No lists yet|Ancora nessuna lista|Aun no hay listas|Pas encore de listes|Noch keine Listen|Ainda nao ha listas
+a note with lines that start with - is a list|una nota con righe che iniziano con - e una lista|una nota con lineas que empiezan por - es una lista|une note dont les lignes commencent par - est une liste|eine Notiz mit Zeilen, die mit - beginnen, ist eine Liste|uma nota com linhas que comecam por - e uma lista
+write what you will say as a note, in the phone app|scriva cosa dira come nota, nell'app|escribe lo que diras como nota, en la app|ecris ce que tu diras dans une note, dans l'app|schreib, was du sagen willst, als Notiz in der App|escreve o que vais dizer como nota, na app
+Focus done: take a break|Focus finito: faccia una pausa|Enfoque terminado: haz una pausa|Focus termine : fais une pause|Fokus vorbei: mach eine Pause|Foco terminado: faz uma pausa
+Break over: back to it|Pausa finita: si riparte|Pausa terminada: a seguir|Pause terminee : on reprend|Pause vorbei: weiter geht's|Pausa terminada: de volta
+Teleprompter|Teleprompter|Teleprompter|Teleprompteur|Teleprompter|Teleponto
+next line|riga dopo|linea siguiente|ligne suivante|nachste Zeile|linha seguinte
+start again|da capo|desde el principio|recommencer|von vorn|recomecar
+listen|ascolta|escuchar|ecouter|zuhoren|ouvir
 tomorrow|domani|manana|demain|morgen|amanha
 all day|tutto il giorno|todo el dia|toute la journee|ganztags|todo o dia
 `;
@@ -184,6 +220,18 @@ WIND|VENTO|VIENTO|VENT|WIND|VENTO
 TODAY|OGGI|HOY|AUJOURD'HUI|HEUTE|HOJE
 DAY|GIORNO|DIA|JOUR|TAG|DIA
 VOL|VOL|VOL|VOL|VOL|VOL
+ROUND|GIRO|RONDA|TOUR|RUNDE|RONDA
+BREAK|PAUSA|PAUSA|PAUSE|PAUSE|PAUSA
+LONG|LUNGA|LARGA|LONGUE|LANGE|LONGA
+RUNNING|IN CORSO|EN MARCHA|EN COURS|LAUFT|A CONTAR
+STOPPED|FERMO|PARADO|ARRETE|GESTOPPT|PARADO
+LAP|GIRO|VUELTA|TOUR|RUNDE|VOLTA
+WORDS|PAROLE|PALABRAS|MOTS|WORTER|PALAVRAS
+PAGES|PAGINE|PAGINAS|PAGES|SEITEN|PAGINAS
+SLOW|LENTO|LENTO|LENT|LANGSAM|LENTO
+NORMAL|NORMALE|NORMAL|NORMAL|NORMAL|NORMAL
+FAST|VELOCE|RAPIDO|RAPIDE|SCHNELL|RAPIDO
+END|FINE|FIN|FIN|ENDE|FIM
 TOMORROW|DOMANI|MANANA|DEMAIN|MORGEN|AMANHA
 NOW|ORA|AHORA|MAINTENANT|JETZT|AGORA
 MON|LUN|LUN|LUN|MO|SEG
@@ -200,6 +248,8 @@ CAR|AUTO|COCHE|VOITURE|AUTO|CARRO
 BIKE|BICI|BICI|VELO|RAD|BIKE
 WALK|PIEDI|A PIE|A PIED|ZU FUSS|A PE
 PAUSED|IN PAUSA|EN PAUSA|EN PAUSE|PAUSIERT|EM PAUSA
+Getting ready...|Mi preparo...|Preparando...|Preparation...|Wird bereit...|A preparar...
+GETTING READY|MI PREPARO|PREPARANDO|PREPARATION|WIRD BEREIT|A PREPARAR
 LISTENING|ASCOLTO|ESCUCHANDO|ECOUTE|HORE ZU|A OUVIR
 TRANSLATING...|TRADUCO...|TRADUCIENDO...|TRADUCTION...|UBERSETZE...|A TRADUZIR...
 `;

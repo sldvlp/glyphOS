@@ -71,3 +71,25 @@ async function wiki(name: string, lang: string): Promise<string | undefined> {
   const sentences = text.match(/[^.!?]+[.!?]+(\s|$)/g) ?? [text];
   return sentences.slice(0, 2).join("").trim();
 }
+
+/**
+ * The symbol to follow for what was typed in the Stocks list: a Yahoo symbol as it is ("AAPL",
+ * "ENI.MI"), a ticker as a broker shows it ("VGLA": Yahoo wants its exchange too, "VGLA.DE"), an
+ * ISIN ("IE000VAHT5T0") or a name. Among the same thing on several exchanges, the European ones
+ * first (Milan, Xetra, Amsterdam, Paris, London). Null: nothing by that name.
+ */
+const EXCHANGES = [".MI", ".DE", ".AS", ".PA", ".L", ".SW", ".F"];
+export async function resolveSymbol(typed: string, works: (symbol: string) => Promise<unknown>): Promise<string | null> {
+  const up = typed.trim().toUpperCase();
+  if (!up) return null;
+  const isin = /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(up);
+  if (!isin && await works(up).then(() => true, () => false)) return up;
+  const all = await findSymbols(up).catch(() => [] as Found[]);
+  const rank = (f: Found) => { const k = EXCHANGES.findIndex(e => f.symbol.endsWith(e)); return k < 0 ? EXCHANGES.length : k; };
+  const same = isin ? all : all.filter(f => f.symbol === up || f.symbol.startsWith(`${up}.`));
+  const pick = [...(same.length ? same : all)].sort((a, b) => rank(a) - rank(b));
+  for (const f of pick.slice(0, 4)) {
+    if (await works(f.symbol).then(() => true, () => false)) return f.symbol;
+  }
+  return null;
+}

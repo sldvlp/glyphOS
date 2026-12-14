@@ -186,6 +186,15 @@ export class Glasses {
     if (k >= 0 && this.connected) this.link.send(Uint8Array.from([L2.SELECT, k + 1, wake ? 1 : 0]));
   }
 
+  /** Sound from the microphone (or, in the simulator, made up: POST /say): Juno's when it listens, else the open app's. */
+  heard(pcm: Int16Array): void {
+    const r = this.running;
+    if (juno.audio(pcm)) return;
+    if (r?.app.audio) {
+      try { r.app.audio(pcm, r.ui); } catch (e) { console.error(e); }
+    }
+  }
+
   /** One link v2 message from the glasses. */
   async received(msg: Uint8Array): Promise<void> {
     switch (msg[0]) {
@@ -200,6 +209,7 @@ export class Glasses {
         break;
       case L2.INPUT: {
         if (msg[1] >= 6 && msg[1] <= 9) { juno.input(msg[1], this); break; }
+        if (msg[1] === 10) { juno.refuse(); break; } // the left bar held while a call rang
         const g = GESTURES[msg[1]];
         const r = this.running;
         if (g && r?.app.input) {
@@ -208,12 +218,8 @@ export class Glasses {
         break;
       }
       case L2.AUDIO: {
-        const r = this.running;
         const pcm = this.adpcm.decode(msg);
-        if (pcm && juno.audio(pcm)) break; // Juno listening: its, not the app's
-        if (pcm && r?.app.audio) {
-          try { r.app.audio(pcm, r.ui); } catch (e) { console.error(e); }
-        }
+        if (pcm) this.heard(pcm);
         break;
       }
       case L2.NOTIFY: {
@@ -230,10 +236,23 @@ export class Glasses {
         // already there when they connected.
         const key = at + 4 <= msg.length ? `ios:${new DataView(msg.buffer, msg.byteOffset + at, 4).getUint32(0, true)}` : undefined;
         if (app) this.host?.notify(app, title && text ? `${title}: ${text}` : title || text || "", key);
+        // One that just came in (not those already there on connecting): read out on the lenses,
+        // the screen lit for it. A call: who, for as long as it rings.
+        const uid = key ? Number(key.slice(4)) : -1;
+        const old = at + 4 < msg.length ? !!msg[at + 4] : false;
+        const category = at + 5 < msg.length ? msg[at + 5] : 0;
+        if (app && !old && uid >= 0) {
+          if (category === 1) juno.ringing(uid, title || text || app);
+          else juno.announce(title ? `${app} · ${title}` : app, text || title || "");
+        }
         break;
       }
       case L2.NOTIFY_GONE: {
-        if (msg.length >= 5) this.host?.forget?.(`ios:${new DataView(msg.buffer, msg.byteOffset + 1, 4).getUint32(0, true)}`);
+        if (msg.length >= 5) {
+          const uid = new DataView(msg.buffer, msg.byteOffset + 1, 4).getUint32(0, true);
+          this.host?.forget?.(`ios:${uid}`);
+          juno.gone(uid);
+        }
         break;
       }
       case L2.HEAD: {

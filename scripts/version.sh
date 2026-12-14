@@ -35,3 +35,10 @@ edit "$P" -e "s/MARKETING_VERSION = [^;]*;/MARKETING_VERSION = $v;/" \
 G="$HERE/companion/android/app/build.gradle"
 edit "$G" -e "s/versionName \"[^\"]*\"/versionName \"$v\"/" -e "s/versionCode [0-9]*/versionCode $((MA * 10000 + MI * 100 + PA))/"
 echo "glyphOS $v (was $now): firmware, app$( [ -f "$P" ] && echo ", iOS project")$( [ -f "$G" ] && echo ", Android project")"
+# The app's own lens is glyphOS too (companion/lens, WebAssembly): built again at the new version
+# where its compiler is, or the app would say one version and its lens another.
+if command -v clang >/dev/null 2>&1 && command -v wasm-ld >/dev/null 2>&1; then
+  (cd "$HERE/companion/lens" && bash build.sh >/dev/null) && echo "the app's lens: built at $v"
+else
+  echo "the app's lens was NOT rebuilt (no clang with wasm-ld here): companion/static/lens.wasm still says the old version"
+fi

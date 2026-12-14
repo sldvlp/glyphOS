@@ -150,7 +150,9 @@ static void run(void *a, void *b, void *c)
 			if (running) {
 				stop_pdm();
 				running = false;
-				LOG_INF("microphone off (%u pieces dropped, %u waits)", dropped, waited);
+				if (dropped || waited) {
+					LOG_INF("microphone off (%u pieces dropped, %u waits)", dropped, waited);
+				}
 			}
 			k_sem_take(&wake, K_FOREVER);
 			continue;
@@ -167,7 +169,7 @@ static void run(void *a, void *b, void *c)
 			dropped = 0;
 			waited = 0;
 			st = (struct adpcm){0};
-			LOG_INF("microphone on");
+			LOG_DBG("microphone on");
 		}
 		void *buf;
 		size_t size;
@@ -260,6 +262,16 @@ static struct k_thread send_thread;
 K_THREAD_STACK_DEFINE(mic_stack, 1536);
 static struct k_thread thread;
 
+static void unprime(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	if (atomic_set(&primed, 0)) {
+		LOG_INF("microphone: primed for 4 s and no Juno: off");
+		k_sem_give(&wake);
+	}
+}
+static K_WORK_DELAYABLE_DEFINE(unprime_work, unprime);
+
 int mic_init(void)
 {
 	if (!device_is_ready(dmic)) {
@@ -295,6 +307,17 @@ void mic_prime(bool on)
 		return;
 	}
 	atomic_set(&primed, on); /* a tap: what it recorded goes (send_run) */
+	/*
+	 * A finger on a bar records ahead for Juno, and Juno opens within two seconds of it or not at
+	 * all. The left bar's "finger off" comes over the arms' radio as two counters, and one lost
+	 * count left the microphone primed for good: on all day, with Juno idle ("micOn" in the app's
+	 * debug page), the battery going with it. So priming ends by itself.
+	 */
+	if (on) {
+		k_work_reschedule(&unprime_work, K_MSEC(4000));
+	} else {
+		k_work_cancel_delayable(&unprime_work);
+	}
 	k_sem_give(&wake);
 }
 

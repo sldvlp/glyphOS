@@ -172,12 +172,14 @@ function draw(ui: UI, dir = 0): void {
   } else {
     const first = Math.max(0, Math.min(sel - 1, items.length - ROWS));
     items.slice(first, first + ROWS).forEach((h, i) => {
-      const k = first + i, y = 42 + i * 44, on = k === sel;
-      if (on) s.box(30, ui.move(y - 2 + dir * 12, y - 2, 200, { curve: "outCubic" }), 580, 42, { fill: 2, border: 12, radius: 10 });
+      // 46 to a row: the headline, and what follows it small and clear under it (at 23 below,
+      // it sat on the headline's own descenders).
+      const k = first + i, y = 42 + i * 46, on = k === sel;
+      if (on) s.box(30, ui.move(y - 6 + dir * 12, y - 6, 200, { curve: "outCubic" }), 580, 46, { fill: 2, border: 12, radius: 10 });
       const lines = ui.wrap(titles[k] ?? h.title, 440);
-      s.text(lines[0] + (lines.length > 1 ? "..." : ""), 44, y + 1, { level: on ? 15 : 8 });
-      s.text(ago(h.date), 596, y + 4, { font: "small", right: true, level: on ? 9 : 5 });
-      if (lines[1]) s.text(ui.wrap(lines.slice(1).join(" "), 470, "small")[0] ?? "", 44, y + 23, { font: "small", level: on ? 9 : 5 });
+      s.text(lines[0] + (lines.length > 1 ? "..." : ""), 44, y - 2, { level: on ? 15 : 8 });
+      s.text(ago(h.date), 596, y + 2, { font: "small", right: true, level: on ? 9 : 5 });
+      if (lines[1]) s.text(ui.wrap(lines.slice(1).join(" "), 470, "small")[0] ?? "", 44, y + 22, { font: "small", level: on ? 9 : 5 });
     });
     s.hints(["tap", "next"], ["double", "open"]);
   }

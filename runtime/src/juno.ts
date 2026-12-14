@@ -10,7 +10,7 @@
  * words); a model for the rest, with the web, the notes, the calendar and the same skills as tools.
  * Typed on the phone (its Juno page), it answers there and on the glasses.
  */
-import { askExpert, chat, effortOf, expert, expertAlways, expertOffScreen, lastRoundsMs, languageName, missing, online, transcribe, translate, whisperDoing, whisperLeft, type Tool, type Turn } from "./ai.ts";
+import { chat, effortOf, lastRoundsMs, languageName, missing, transcribe, translate, whisperDoing, whisperLeft, type Tool, type Turn } from "./ai.ts";
 import { concat, level, Segmenter, whenQuiet } from "./audio.ts";
 import { loadNotes, saveNotes } from "./notes.ts";
 import { config } from "./config.ts";
@@ -41,8 +41,11 @@ import { fromText, tidy, visualText, type Visual } from "./visual.ts";
 import { captionOf, drawPanel, panelPages } from "./panel.ts";
 
 /** "Traduci", "trascrivi" (alone): Juno listens on, translating or writing down all it hears. */
-const TRANSLATE_ON = /^(?:juno[\s,]*)?(?:traduci|traduttore|traduzione|modalit[aà] traduzione|translate|translator|traduce|traductor|traduis|traduction|übersetze|übersetzen|übersetzer|traduz|tradutor)[.!]?$/i;
+// "Traduci", "inizia a tradurre", "avvia il traduttore", "start translating": the Translator.
+const TRANSLATE_ON = /^(?:juno[\s,]*)?(?:(?:inizia|comincia|avvia|apri|fai partire|parti con|start|begin|open|empieza|inicia|abre|commence|lance|ouvre|starte|beginne|öffne|começa|abre)\s+(?:a\s+|ad\s+|to\s+|à\s+|con\s+|mit\s+)?(?:il\s+|la\s+|the\s+|el\s+|le\s+|den\s+|o\s+)?)?(?:tradurre|traduci|traduttore|traduzione|modalit[aà] traduzione|translat(?:e|ing|or|ion)|traducir|traduce|traductor|traduire|traduis|traducteur|traduction|übersetze[nr]?|übersetzung|traduzir|traduz|tradutor)(?:\s+(?:per favore|please|por favor|s'il te pla[iî]t|bitte))?[.!]?$/i;
 const TRANSCRIBE_ON = /^(?:juno[\s,]*)?(?:trascrivi|trascrizione|modalit[aà] trascrizione|transcribe|transcription|transcribir|transcripción|transcris|transcrire|mitschreiben|mitschrift|transcreve|transcrição)[.!]?$/i;
+// "Sottotitoli", "apri i sottotitoli", "live captions": the Captions app.
+const CAPTIONS_ON = /^(?:juno[\s,]*)?(?:(?:inizia|avvia|apri|attiva|metti|fai partire|start|open|turn on|show|abre|activa|pon|ouvre|lance|active|mets|öffne|starte|zeig|abra|ativa|mostra)\s+)?(?:i\s+|the\s+|los\s+|les\s+|die\s+|as\s+)?(?:sottotitoli(?: dal vivo)?|(?:live )?captions|subt[ií]tulos(?: en vivo)?|sous-titres(?: en direct)?|(?:live-)?untertitel|legendas(?: ao vivo)?)[.!]?$/i;
 const MODE_SAID = {
   translate: { it: "Traduco tutto quello che sento. Tocchi per smettere.", en: "I'll translate everything I hear. Tap to stop.", es: "Traduzco todo lo que oigo. Toque para parar.", fr: "Je traduis tout ce que j'entends. Touchez pour arrêter.", de: "Ich übersetze alles, was ich höre. Tippen zum Beenden.", pt: "Traduzo tudo o que ouço. Toque para parar." },
   transcribe: { it: "Scrivo tutto quello che sento. Tocchi per smettere: lo salvo in Note.", en: "I'll write down everything I hear. Tap to stop: I'll save it in Notes.", es: "Escribo todo lo que oigo. Toque para parar: lo guardo en Notas.", fr: "J'écris tout ce que j'entends. Touchez pour arrêter : je l'enregistre dans Notes.", de: "Ich schreibe alles mit, was ich höre. Tippen zum Beenden: ich speichere es in Notizen.", pt: "Escrevo tudo o que ouço. Toque para parar: guardo nas Notas." },
@@ -73,12 +76,40 @@ const SOUND = {
  * "Sì, Le sento. Come"). Only when that is all that was said: "ciao, che tempo fa?" goes on.
  */
 /** Juno's name as Whisper hears it in each language. */
-const NAME = /\b(?:juno|giuno|iuno|yuno|jiuno|djuno|juneau|giunò|giunio|giunone|ciuno|chiuno|gjuno|junio|zuno|dsc?huno)\b/gi;
+const NAME = /\b(?:juno|giuno|giono|giono|jono|jiono|iuno|yuno|jiuno|djuno|juneau|giunò|giunio|giunone|ciuno|chiuno|gjuno|junio|zuno|dsc?huno)\b/gi;
 /**
  * Its name after a greeting, heard as anything: "ciao giorno", "ciao Giù", "ehi uno". Only right
  * after a greeting, so "che giorno è oggi" and "buongiorno" are left alone — a word on its own is
  * never taken for the name.
  */
+/*
+ * What a request is about, and the few tools that go with it. The phone's model, given all thirty
+ * tools at once, often answered from memory instead of using one ("Hazama is not a place in
+ * Milan", a headline nobody wrote): it reads the request first and says what it is about — one
+ * word — and then gets only the tools of that subject, which it does use. "other": all of them.
+ */
+const SUBJECTS: Record<string, { about: string; tools: string[] }> = {
+  places: { about: "going somewhere, directions, the way, where a venue or a street is, how far", tools: ["navigate_to", "find_place", "directions_on_phone"] },
+  stocks: { about: "shares, a company's price or chart, the Stocks app, following a company", tools: ["open_app", "company_info", "stock_watchlist"] },
+  news: { about: "the news, headlines, what happened, a news source", tools: ["todays_news", "news_about", "news_feed", "open_app"] },
+  weather: { about: "the weather, rain, temperature, the forecast, the weather's town", tools: ["get_weather", "set_weather_city", "open_app"] },
+  dashboard: { about: "the Dashboard (the Home on the glasses): its widgets, what is where, what scrolls at the bottom", tools: ["dashboard_widget", "dashboard_strip"] },
+  notes: { about: "notes, a list (the shopping, what to pack: adding to it, ticking something off), writing something down, remembering a fact, what was said before", tools: ["list_notes", "search_notes", "read_note", "create_note", "delete_note", "open_note", "list_item", "remember_fact", "search_memory"] },
+  time: { about: "a timer, a stopwatch, a reminder, a calendar event", tools: ["start_timer", "stopwatch", "add_event", "add_reminder"] },
+  apps: { about: "opening an app on the glasses or on the phone, a command inside an app, translating or transcribing what people say", tools: ["open_app", "app_command", "open_phone_app", "live_mode"] },
+  house: { about: "the house's appliances: the fridge, the freezer, their temperature, the television (turning it on, its volume, channels, opening Netflix, YouTube, Disney+, putting a film, a series or a video on)", tools: ["home_status", "fridge_temperature", "fridge_mode", "tv", "tv_watch"] },
+  internet: { about: "the internet connection, the Wi-Fi, the router or modem: whether it works, how fast, restarting it", tools: ["internet_status", "router_restart"] },
+  shortcut: { about: "running a shortcut of the iPhone's Shortcuts app by name, the robot vacuum, the lights", tools: ["run_shortcut"] },
+  mail: { about: "writing a mail or a message to someone", tools: ["draft_mail"] },
+  web: { about: "a fact to look up, a question about the world, anything to search", tools: ["web_search", "read_page", "show_card"] },
+  other: { about: "a greeting, small talk, a question about Juno or the glasses, anything else", tools: [] },
+};
+/** The question that sorts a request: only the subjects whose tools this user has (no house set up: no "house"). */
+const subjectAsk = (have: Set<string>) => "What is this request about? Answer with ONE word from this list, nothing else:\n" +
+  Object.entries(SUBJECTS).filter(([, v]) => !v.tools.length || v.tools.some(t => have.has(t))).map(([k, v]) => `${k}: ${v.about}`).join("\n");
+
+// The model writing about the person instead of to him: its own notes, shown as the answer.
+const ABOUT_USER = /\b(?:all['’]utente|l['’]utente|dell['’]utente|the user|el usuario|l['’]utilisateur|der nutzer|o usu[áa]rio|chiedimi se|chiedi(?:gli)? se|ask (?:me|him|them) (?:if|whether))\b/i;
 const GREET = "ciao|ehi|eh|hey|ei|ok|okay|senti|scusa|salve|buongiorno|buonasera|hola|hello|hi|salut|bonjour|hallo|olá|ola";
 const GREET_NAME = new RegExp(`\\b(${GREET})([\\s,]+)(?:giugno|giorno|giu|giù|gio|june|uno|unto|giunto|tuno|duno|nuno|bruno)(?![\\wàèéìòùâêîôûäëïöüñç])`, "gi");
 
@@ -146,6 +177,8 @@ const STATE_CODE: Record<State, number> = { idle: 0, listening: 1, sending: 1, t
 // Its words in the smaller reading font: four lines a page, about thirty letters more on each.
 const WIDTH = 560, LINES = 5, FONT = "read" as const;
 /** A message as the panel's pages: all of it, four lines a page (never cut). */
+const CALL_HEAD: Record<Lang, string> = { en: "INCOMING CALL", it: "CHIAMATA IN ARRIVO", es: "LLAMADA ENTRANTE", fr: "APPEL ENTRANT", de: "EINGEHENDER ANRUF", pt: "CHAMADA A CHEGAR" };
+const CALL_REFUSE: Record<Lang, string> = { en: "hold the left bar to refuse", it: "tenga premuto a sinistra per rifiutare", es: "mantenga la izquierda para rechazar", fr: "maintenez la gauche pour refuser", de: "links halten zum Ablehnen", pt: "segure a esquerda para recusar" };
 const paged = (text: string): string[][] => {
   const lines = wrap(text, WIDTH, FONT), out: string[][] = [];
   for (let i = 0; i < lines.length; i += LINES) out.push(lines.slice(i, i + LINES));
@@ -158,7 +191,7 @@ const paged = (text: string): string[][] => {
  * opened); nothing that leaves the glasses (a mail, a message), nothing deleted, never on the
  * model's own initiative: those are Juno's own commands, said in words, and asked again before.
  */
-const READ = ["web_search", "read_page", "get_weather", "list_notes", "search_notes", "read_note", "company_info", "news_about"];
+const READ = ["web_search", "read_page", "get_weather", "list_notes", "search_notes", "read_note", "company_info", "news_about", "todays_news", "find_place"];
 const DO: [RegExp, string][] = [
   [/\b(ricordami|promemoria|remind me|reminder|recuérdame|rappelle-moi|erinnere mich|lembra-me)\b/i, "add_reminder"],
   [/\b(aggiungi|metti|segna|crea|add|put|create|schedule|añade|ajoute|füge|adiciona)\b.*\b(calendario|agenda|evento|appuntamento|calendar|event|meeting|calendrier|kalender|termin)\b/i, "add_event"],
@@ -421,7 +454,7 @@ class Juno {
         this.from = g;
         // Said once and away after a few seconds (it stayed, its count going round 5-4-3 again
         // and again while the phone took longer): "Sono operativo" comes by itself when ready.
-        this.fail(deaf, whisperLeft() !== null ? "info" : "warning", 3500);
+        this.fail(deaf, whisperLeft() !== null ? "info" : "warning", 6500);
         if (whisperLeft() !== null) this.toldToWait = true;
         return;
       }
@@ -534,11 +567,9 @@ class Juno {
    * The app left the screen with a question in flight on the phone's own model: it is dropped and
    * said, not left on THINKING for ever. Coming back to a Juno stuck there, with nothing else
    * possible until it was force-closed, is worse than asking again — and the memory goes with it.
-   * A question Claude is answering is left alone: it runs in the cloud, costs the phone nothing,
-   * and comes back by itself.
    */
   leftScreen(): void {
-    if (this.state !== "thinking" || this.onCloud) return;
+    if (this.state !== "thinking") return;
     this.from?.log?.("Juno: the app left the screen: the question is dropped");
     this.asking++;
     void platform().deviceStopChat?.().catch(() => {});
@@ -546,7 +577,6 @@ class Juno {
     this.busy(false);
     this.fail(DROPPED[this.lang()], "info", 6000);
   }
-  private onCloud = false;
 
   /** The next page of the answer: false when there is none. */
   nextPage(): boolean {
@@ -770,7 +800,7 @@ class Juno {
       `You are Juno, the user's personal agent. You run inside the glyphOS app on the user's phone (${device}), and you run glyphOS, the user's own operating system on their Even Realities G1 smart glasses. glyphOS has one version for the app and the glasses' firmware together${this.appVersion ? `: this app is glyphOS ${this.appVersion}; the glasses should run the same` : ""}.`,
       `The glasses' microphone is on the right arm; the user holds a touch bar to talk to you (or writes in the app's Juno page). Speech is recognized by ${e.speech}; you answer with ${e.chat}.`,
       `glyphOS apps: ${apps.join(", ") || "none loaded"}. The glasses show two pages, the Dashboard and Status; apps open by you or from the phone.`,
-      "The glyphOS app has: Settings (language; Intelligence: who answers and who listens; Glasses: each arm's version, battery, display, touch bar, and its log to copy), a page per app, your page with the chat and your memory. There is no other privacy setting in glyphOS; on the iPhone, the microphone and speech recognition permissions are in iPhone Settings → glyphOS.",
+      "The glyphOS app has: Settings (language; Juno's resources: the AI model and the transcription model, both on this phone or on a computer at home, never online; Home: the user's own appliances, television and router, for those who have them; Glasses: each arm's version, battery, display, touch bar, and its log to copy), a page per app, your page with the chat and your memory. There is no other privacy setting in glyphOS; on the iPhone, the microphone and speech recognition permissions are in iPhone Settings → glyphOS.",
       "For anything about glyphOS, the glasses, the microphone, the app or you: answer from these facts (and suggest asking you «funziona tutto?», or Settings → Glasses), never with generic advice for other systems (Windows, Microsoft, blogs).",
       "The touch bars: the right one held talks to you, the left one held goes back (to the app's page, then the Dashboard). Never tell the user to hold a bar to restart the glasses: it does not. Something stuck: close the glyphOS app and open it again (it resets the glasses' panel and microphone).",
       "# How you work",
@@ -891,15 +921,6 @@ class Juno {
           if (r.open && app) this.toOpenLater = app.name;
           return r.answer + (r.visual ? `\n${visualText(r.visual)}` : "");
         } } satisfies Tool] : []),
-      ...(expert() ? [{ name: "ask_claude",
-        description: "Hand the whole request to Claude (a much larger model, online) when it is beyond you: hard reasoning, long or careful writing, analysis, code, expert knowledge. It answers the user directly.",
-        parameters: { type: "object", properties: { request: { type: "string", description: "the user's request, complete, with what matters from the talk" } }, required: ["request"] },
-        run: async (a: Record<string, any>) => {
-          this.doing = "claude";
-          const out = await askExpert(systemPrompt(l, new Date(), false), [{ role: "user", content: String(a.request) }]);
-          this.expertSaid = out;
-          return out;
-        } } satisfies Tool] : []),
       ...(platform().openPhoneApp ? [{
         name: "open_phone_app",
         description: "Open another app on the user's phone by name (WhatsApp, Instagram, Spotify, Maps, Mail…), when the user asks for it. Not for the glasses' own apps: those are open_app.",
@@ -937,7 +958,7 @@ class Juno {
           this.cardVisual = tidy(v);
           return "Drawn on the lenses.";
         } },
-      { name: "live_mode", description: "Start translating what people around say (translate) or writing it all down into a note (transcribe), until the user taps.",
+      { name: "live_mode", description: "translate: opens the Translator, which starts at once and writes what people around say as subtitles in the user's language, on and on until the user stops it (\"start translating\", \"translate what they say\"). transcribe: writes what is said down into a note, until the user taps. For live captions in the speaker's own language (\"open the captions\", \"subtitles\") use open_app with Captions instead.",
         parameters: { type: "object", properties: { mode: { type: "string", enum: ["translate", "transcribe"] } }, required: ["mode"] },
         run: async a => { const m = a.mode === "transcribe" ? "transcribe" : "translate"; asked(m); this.modeAsked = m; return "Starting."; } },
     ];
@@ -945,8 +966,6 @@ class Juno {
   private toOpenLater = "";
   /** What the model drew (show_card): the answer's visual. */
   private cardVisual: Visual | null = null;
-  /** What Claude answered (ask_claude): shown as it is, not retold by the small model. */
-  private expertSaid = "";
 
   /** A question, said or typed: the answer on the glasses, and to the phone. */
   async think(question: string, spoken = false): Promise<void> {
@@ -993,6 +1012,13 @@ class Juno {
       drafted.link = null;
       // "Cosa sai fare?": everything, from what each app says it adds (api.ts, JunoAbility).
       // "Cosa le avevo chiesto su Nvidia?": its memory. Then the apps' own commands, then Juno's.
+      if (CAPTIONS_ON.test(question.trim()) && this.apps().some(a => a === "Captions")) {
+        this.from?.log?.("Juno: Captions, opened and listening");
+        this.stopTimers();
+        this.hide();
+        this.target().forEach(x => x.open("Captions"));
+        return;
+      }
       if (TRANSLATE_ON.test(question.trim()) || TRANSCRIBE_ON.test(question.trim())) {
         this.startMode(TRANSLATE_ON.test(question.trim()) ? "translate" : "transcribe", l);
         return;
@@ -1043,9 +1069,23 @@ class Juno {
           t.run = async a => {
             ran.push(t.name);
             const out = await run(a);
+            this.from?.log?.(`Juno: ${t.name}(${JSON.stringify(a ?? {}).slice(0, 90)}) -> ${String(out).replace(/\s+/g, " ").slice(0, 110)}`);
             if (SAYS_ITSELF.has(t.name) && out && !/^(No |Nothing found|could not)/i.test(out)) saidByTools.push(out.split("\n")[0]);
             return out;
           };
+        }
+        // On the phone's own model: what the request is about first (SUBJECTS), then its tools only.
+        const allTools = tools.slice();
+        if (config().ai.chat.provider === "device" && !awaiting()) {
+          const t0 = Date.now();
+          const word = (await chat(subjectAsk(new Set(tools.map(t => t.name))), [...this.history.slice(-2), { role: "user", content: question }], [], undefined, undefined, "quick").catch(() => ""))
+            .toLowerCase().match(/[a-z]+/g)?.find(w => w in SUBJECTS) ?? "other";
+          const names = SUBJECTS[word].tools;
+          if (names.length) {
+            const few = tools.filter(t => names.includes(t.name));
+            if (few.length) tools.splice(0, tools.length, ...few);
+          }
+          this.from?.log?.(`Juno: about ${word} (${tools.length} tools, ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
         }
         // Off screen (the phone in a pocket, the user on another app) there is no Metal: the short
         // way round, the small model, fewer rounds — the long one takes minutes there.
@@ -1056,18 +1096,7 @@ class Juno {
           shownAt = Date.now();
           this.writing(cleanAnswer(text));
         };
-        // Claude, when there is a key and a line out: off screen, where the phone has no Metal and
-        // its own model takes minutes a round, and — if the user asked for it — whenever the phone
-        // is connected at all. The phone's own model is what answers with no line, and whenever
-        // Claude cannot. Off screen a small Claude: quick, and little spent on a pocket's question.
-        const viaClaude = online() && (expertAlways() || (!screen && expertOffScreen()));
-        this.onCloud = viaClaude;
-        let raw = viaClaude
-          ? await askExpert(system, turns, tools, progress, !screen).catch(async e => {
-              this.from?.log?.(`Juno: Claude could not (${(e as Error).message}): the phone's model`);
-              return chat(system, turns, tools, progress, show, effort);
-            })
-          : await chat(system, turns, tools, progress, show, effort);
+        let raw = await chat(system, turns, tools, progress, show, effort);
         // The small model with nothing to say (or lost): the larger one, at once. Not off screen,
         // where the larger one on the processor alone would take minutes.
         if (screen && effort === "quick" && (!cleanAnswer(raw.replace(/<\/?tool_call>/g, "")).trim() || /could not finish/i.test(raw))) {
@@ -1075,8 +1104,8 @@ class Juno {
           raw = await chat(system, turns, tools, progress, show, "deep");
         }
         const per = lastRoundsMs();
-        this.from?.log?.(`Juno: ${viaClaude ? "Claude" : effort === "quick" ? "quick" : "deep"} request${screen ? "" : ", off screen"}` +
-          `${ran.length ? `, did: ${ran.join(", ")}` : ""}${!viaClaude && per.length ? `, rounds ${per.map(x => (x / 1000).toFixed(1)).join(" + ")} s` : ""}`);
+        this.from?.log?.(`Juno: ${effort === "quick" ? "quick" : "deep"} request${screen ? "" : ", off screen"}` +
+          `${ran.length ? `, did: ${ran.join(", ")}` : ""}${per.length ? `, rounds ${per.map(x => (x / 1000).toFixed(1)).join(" + ")} s` : ""}`);
         const acted = ran.some(n => !READ.includes(n));
         const asksQuestion = (x: string) => /\?\s*$/.test(cleanAnswer(x));
         const claimed = !acted && (CLAIMS.test(raw) || (DO_VERBS.test(question) && !asksQuestion(raw))) && !textToolCall(raw, tools);
@@ -1088,19 +1117,10 @@ class Juno {
           // half done): asked once more to do it for real, or to say it cannot.
           this.from?.log?.("Juno: nothing done for a request to do something: asked again");
           const fix: Turn = { role: "user", content: `${content}\n\n(You answered "${raw.slice(0, 200)}" but called no tool, so nothing happened. Do what the user asked now, with the tools (all of it, every part). If no tool can do it, say plainly that you cannot.)` };
-          raw = await chat(system, [...this.history.slice(-6), fix], tools, progress, show, "deep");
+          raw = await chat(system, [...this.history.slice(-6), fix], allTools, progress, show, "deep");
           if (!ran.some(n => !READ.includes(n)) && !asksQuestion(raw)) raw = NOT_DONE[l];
         }
         this.from?.log?.(`Juno: answered in ${((Date.now() - asked0) / 1000).toFixed(1)} s (${size} characters asked, ${tools.length} tools${facts ? ", web" : ""})`);
-        if (this.expertSaid) { raw = this.expertSaid; this.expertSaid = ""; }
-        // The phone's model could not (nothing done, nothing to say): Claude, with the same tools,
-        // when the user gave a key.
-        if (expert() && !saidByTools.length && (raw === NOT_DONE[l] || !cleanAnswer(raw.replace(/<\/?tool_call>/g, "")).trim())) {
-          this.from?.log?.("Juno: the phone's model could not: Claude");
-          this.doing = "claude";
-          raw = await askExpert(system, turns, tools, progress).catch(() => raw);
-          if (saidByTools.length) raw = [...new Set(saidByTools)].join(" ");
-        }
         // Something was done: what the tools said they did is the answer (true by construction), and
         // a question of the model's after it ("Vuole anche…?"); its own words about it are not
         // needed ("Comprendo", with half of it done, said nothing).
@@ -1133,6 +1153,16 @@ class Juno {
         // Nothing worth showing (a scrap of a tool call): once more, without tools — on screen only,
         // where a round costs a second, not a minute.
         if (!answer && screen) answer = cleanAnswer(await chat(system, turns));
+        // Its notes to itself instead of an answer ("Chiedi all'utente se intendeva via Genova",
+        // "Chiedimi se ti riferisci a…"): said again by the model, to the person, in a sentence or two.
+        if (answer && screen && ABOUT_USER.test(answer)) {
+          this.from?.log?.("Juno: it spoke about the user, not to him: said again");
+          const again: Turn[] = [...turns, { role: "assistant", content: answer }, { role: "user", content:
+            "(That was a note to yourself, not an answer. Say it to me directly, in my language, formally, in one or two sentences: " +
+            "what you could not find or do, and the one question you need answered, if any. Never mention \"the user\".)" }];
+          const fixed = cleanAnswer(await chat(system, again).catch(() => ""));
+          answer = fixed && !ABOUT_USER.test(fixed) ? fixed : NOT_DONE[l];
+        }
         // About something else (the weather to "why is the sky blue"): not shown.
         if (answer && offTopic(question, answer)) answer = "";
         // In another language (small models drift into English): put into the right one, or not shown.
@@ -1181,7 +1211,6 @@ class Juno {
       for (const k of assistantLink.heard) k({ question, answer: tr(msg), error: true });
     } finally {
       clearTimeout(tooLong);
-      this.onCloud = false;
       if (mine === this.asking) this.busy(false);
     }
   }
@@ -1245,6 +1274,15 @@ class Juno {
   private startMode(mode: "translate" | "transcribe", l: Lang): void {
     const g = this.target()[0];
     if (!g) return;
+    // Translating is the Translator app's: it opens listening and runs on by itself, subtitle
+    // after subtitle, until the user pauses it (a tap) or leaves it. Juno's panel gets out of its way.
+    if (mode === "translate" && this.apps().some(a => a === "Translate")) {
+      this.from?.log?.("Juno: the Translator, opened and listening");
+      this.stopTimers();
+      this.hide();
+      this.target().forEach(x => x.open("Translate"));
+      return;
+    }
     this.stopTimers();
     this.mode = mode;
     this.said = null;
@@ -1383,11 +1421,11 @@ class Juno {
   private hideLater(ms?: number): void {
     if (this.hideTimer) clearTimeout(this.hideTimer);
 
-    const chars = this.page >= this.pages.length ? 180 : (this.pages[this.page] ?? []).join(" ").length;
+    const chars = this.page >= this.pages.length ? 120 : (this.pages[this.page] ?? []).join(" ").length;
     this.hideTimer = setTimeout(() => {
       if (SAID.has(this.state) && this.page + 1 < this.pageCount()) { this.page++; this.show(); this.hideLater(ms); }
       else this.hide();
-    }, ms ?? Math.min(25_000, 5000 + chars * 70));
+    }, ms ?? Math.min(14_000, 2500 + chars * 45)); // (it was 5 s + 70 ms a letter, up to 25 s: in the way long after it was read)
   }
 
   private stopTimers(): void {
@@ -1415,6 +1453,98 @@ class Juno {
     this.state = "idle";
     this.pages = [];
     this.show();
+    this.endAnnounce();
+  }
+
+  // ── the phone's notifications, as they come ─────────────────────────────
+  /** The screen was lit for a notification: to go off again when the panel goes. */
+  private peeking = false;
+  /** A call ringing: the iPhone's id of it (to refuse it), and what keeps its panel on. */
+  private call: { uid: number; timer: ReturnType<typeof setInterval> } | null = null;
+
+  /**
+   * A notification just in: who it is from and what it says, on the panel, the screen lit for it
+   * and off again right after (the glasses see to that: only a screen that was off, and not if
+   * the head went up meanwhile). Not while Juno listens or thinks, nor over a mode of its own.
+   */
+  announce(head: string, body: string): void {
+    if (this.engaged()) return;
+    const lines = [head.slice(0, 40), ...wrap(body, WIDTH, FONT)].slice(0, LINES * 2);
+    this.put(lines);
+    const ms = Math.min(9000, 3000 + lines.join(" ").length * 45);
+    this.peek(Math.ceil((ms * this.pages.length) / 1000) + 2);
+    this.hideLater(ms);
+  }
+
+  /** A call coming in: who, on the panel for as long as it rings; the left bar held refuses it. */
+  ringing(uid: number, who: string): void {
+    if (this.engaged()) return;
+    this.endCall();
+    const l = this.lang();
+    this.put([CALL_HEAD[l], who.slice(0, 40), CALL_REFUSE[l]]);
+    this.target().forEach(g => g.send(Uint8Array.of(L2.CALL, 1)));
+    this.peek(8);
+    let left = 15; // a minute at most
+    const timer = setInterval(() => {
+      if (--left <= 0 || this.state !== "info") return this.endCall(true);
+      this.peek(8);
+    }, 4000);
+    this.call = { uid, timer };
+  }
+
+  /** That notification went from the iPhone: if it was the call ringing, it is over (answered, missed). */
+  gone(uid: number): void {
+    if (this.call?.uid === uid) this.endCall(true);
+  }
+
+  /** The left bar held while it rang: refused, on the iPhone. */
+  refuse(): void {
+    const c = this.call;
+    if (!c) return;
+    const m = new Uint8Array(6);
+    m[0] = L2.NOTIFY_ACT;
+    new DataView(m.buffer).setUint32(1, c.uid, true);
+    this.target().forEach(g => g.send(m));
+    this.from?.log?.("Juno: the call, refused");
+    this.endCall(true);
+  }
+
+  private engaged(): boolean {
+    return this.state === "listening" || this.state === "sending" || this.state === "thinking" || this.mode !== null;
+  }
+
+  private put(lines: string[]): void {
+    this.stopTimers();
+    this.visual = null;
+    this.drawnPages = 0;
+    this.caption = [];
+    this.draft = [];
+    this.pages = [];
+    for (let i = 0; i < lines.length; i += LINES) this.pages.push(lines.slice(i, i + LINES));
+    this.page = 0;
+    this.state = "info";
+    this.show();
+  }
+
+  private peek(seconds: number): void {
+    this.peeking = true;
+    this.target().forEach(g => g.send(Uint8Array.of(L2.PEEK, Math.min(255, seconds))));
+  }
+
+  private endCall(hide = false): void {
+    const c = this.call;
+    if (!c) return;
+    this.call = null;
+    clearInterval(c.timer);
+    this.target().forEach(g => g.send(Uint8Array.of(L2.CALL, 0)));
+    if (hide && this.state === "info") this.hide();
+  }
+
+  private endAnnounce(): void {
+    if (this.call) this.endCall();
+    if (!this.peeking) return;
+    this.peeking = false;
+    this.target().forEach(g => g.send(Uint8Array.of(L2.PEEK, 0)));
   }
 
   private target(): JunoGlasses[] {

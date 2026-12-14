@@ -33,4 +33,7 @@ int touch_probe(struct touch_probe *p);
 /* the controller's own firmware at start: 0 fine, 1 written again, -1 writing it failed */
 int touch_repaired(void);
 
+/* What went wrong starting the controller ("" if nothing): kept, for the log to say again. */
+const char *touch_notes(void);
+
 #endif

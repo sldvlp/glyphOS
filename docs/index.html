@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>glyphOS: an open operating system for Even Realities G1</title>
+<meta name="description" content="glyphOS is an open operating system for Even Realities G1 smart glasses: its own firmware on the glasses, its own apps and its own assistant on your phone, and nothing in the cloud.">
+<meta property="og:title" content="glyphOS: an open operating system for Even Realities G1">
+<meta property="og:description" content="Its own firmware on the glasses, its own apps and assistant on your phone, and nothing in the cloud.">
+<meta property="og:image" content="https://gabrielevierti.github.io/glyphOS/media/tour.png">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="logo.svg">
+<style>
+:root {
+  --g: #3dff6e; --g2: #2bd659; --g3: #1f8f43; --g4: #123a20; --line: #10301a; --card: #050c07; --raise: #08140c;
+  --text: #c9f7d4; --dim: #7fb890; --warn: #ffb648;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+body { margin: 0; background: #000; color: var(--text); font: 17px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: var(--g); text-underline-offset: 3px; }
+h1, h2, h3 { color: var(--g); letter-spacing: -.025em; line-height: 1.12; margin: 0; }
+h1 { font-size: clamp(38px, 6.4vw, 74px); font-weight: 750; }
+h2 { font-size: clamp(28px, 4vw, 44px); font-weight: 700; }
+h3 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+p { margin: 0; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+.eyebrow { font-size: 12px; font-weight: 650; letter-spacing: .2em; text-transform: uppercase; color: var(--g3); margin-bottom: 14px; }
+.lede { font-size: clamp(18px, 2.1vw, 21px); color: var(--dim); max-width: 62ch; }
+section { padding: 92px 0; border-top: 1px solid var(--line); }
+section > .wrap > h2 + .lede { margin-top: 16px; }
+
+/* ── the bar at the top ── */
+nav { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); background: rgba(0, 0, 0, .72); border-bottom: 1px solid var(--line); }
+nav .wrap { display: flex; align-items: center; gap: 22px; height: 60px; }
+nav .name { display: flex; align-items: center; gap: 10px; margin-right: auto; font-weight: 720; font-size: 20px; letter-spacing: -.03em; color: var(--g); text-decoration: none; }
+nav a.l { color: var(--dim); font-size: 15px; text-decoration: none; }
+nav a.l:hover { color: var(--g); }
+.glyph { width: 24px; height: 24px; fill: none; stroke: var(--g); stroke-width: 10; stroke-linecap: round; }
+.glyph .b { transform-box: fill-box; transform-origin: center; animation: speak 1.3s ease-in-out infinite alternate; }
+.glyph .b2 { animation-delay: .18s; } .glyph .b3 { animation-delay: .36s; } .glyph .b4 { animation-delay: .54s; }
+@keyframes speak { from { transform: scaleY(1); } to { transform: scaleY(.42); } }
+.btn { display: inline-flex; align-items: center; gap: 9px; padding: 13px 22px; border-radius: 999px; font-weight: 650; font-size: 16px; text-decoration: none; border: 1px solid var(--g4); color: var(--g); background: transparent; transition: border-color .15s, background .15s, transform .15s; }
+.btn:hover { border-color: var(--g); transform: translateY(-1px); }
+.btn.primary { background: var(--g); color: #021006; border-color: var(--g); }
+.btn.primary:hover { background: #63ff8a; }
+nav .btn { padding: 8px 16px; font-size: 14px; }
+
+/* ── the hero ── */
+header.hero { position: relative; overflow: hidden; padding: 96px 0 64px; text-align: center; }
+header.hero::before { content: ""; position: absolute; inset: -30% -10% auto; height: 110%; background: radial-gradient(closest-side, rgba(61, 255, 110, .13), transparent 70%); pointer-events: none; }
+.hero .wrap { position: relative; }
+.hero .lede { margin: 22px auto 0; }
+.hero .cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin: 34px 0 54px; }
+.badge { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 26px; padding: 6px 14px; border: 1px solid var(--g4); border-radius: 999px; font-size: 13px; color: var(--dim); }
+.badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--g); box-shadow: 0 0 10px var(--g); }
+
+/* ── a lens: what the glasses show ── */
+.lens { position: relative; margin: 0; border-radius: 22px; overflow: hidden; background: #000; border: 1px solid var(--g4); box-shadow: 0 0 0 1px #000, 0 30px 80px -30px rgba(61, 255, 110, .28), inset 0 0 60px rgba(61, 255, 110, .035); }
+.lens video, .lens img { display: block; width: 100%; height: auto; aspect-ratio: 1336 / 456; background: #000; }
+.hero .lens { max-width: 980px; margin: 0 auto; }
+.note { margin-top: 16px; font-size: 14px; color: var(--g3); }
+.note a { color: var(--g2); }
+
+/* ── the warning ── */
+.caution { margin: 0 auto; padding: 22px 26px; border: 1px solid rgba(255, 182, 72, .45); border-radius: 18px; background: rgba(255, 182, 72, .06); color: #ffdca8; }
+.caution b { color: var(--warn); }
+.caution a { color: var(--warn); }
+section.tight { padding: 40px 0; border-top: 0; }
+
+/* ── cards ── */
+.grid { display: grid; gap: 18px; margin-top: 44px; }
+.g4 { grid-template-columns: repeat(4, 1fr); } .g3 { grid-template-columns: repeat(3, 1fr); } .g2 { grid-template-columns: repeat(2, 1fr); }
+.card, .split > *, .step { min-width: 0; }
+.card { padding: 26px; border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(180deg, var(--raise), var(--card)); }
+.card h3 { margin-bottom: 10px; }
+.card p { color: var(--dim); font-size: 16px; }
+.card .ico { width: 34px; height: 34px; margin-bottom: 18px; fill: none; stroke: var(--g); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.app { padding: 0; overflow: hidden; }
+.app .lens { border-radius: 0; border: 0; border-bottom: 1px solid var(--line); box-shadow: none; }
+.app .in { padding: 22px 24px 24px; }
+.keys { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.keys span { padding: 4px 10px; border: 1px solid var(--g4); border-radius: 999px; font-size: 12.5px; color: var(--g2); white-space: nowrap; }
+.keys span b { color: var(--g); font-weight: 650; }
+
+/* ── a film beside its words ── */
+.split { display: grid; grid-template-columns: 1.15fr 1fr; gap: 48px; align-items: center; margin-top: 56px; }
+.split.flip { grid-template-columns: 1fr 1.15fr; }
+.split.flip .lens { order: 2; }
+.split h3 { font-size: 26px; margin-bottom: 14px; }
+.split p { color: var(--dim); }
+.split ul, .list { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.split li, .list li { position: relative; padding-left: 22px; color: var(--text); font-size: 16px; }
+.split li::before, .list li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 7px; height: 7px; border-radius: 50%; background: var(--g); }
+.say { color: var(--g2); font-style: normal; }
+
+/* ── the phone ── */
+.phones { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 20px; margin-top: 48px; overflow-x: auto; padding-bottom: 14px; scroll-snap-type: x mandatory; }
+.phone { scroll-snap-align: start; }
+.phone img { display: block; width: 100%; height: auto; border-radius: 30px; border: 1px solid var(--g4); box-shadow: 0 30px 70px -40px rgba(61, 255, 110, .35); }
+.phone p { margin-top: 14px; font-size: 14.5px; color: var(--dim); }
+.phone p b { color: var(--g); font-weight: 650; }
+
+/* ── install ── */
+pre { margin: 18px 0 0; padding: 18px 20px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--g); line-height: 1.5; }
+.steps { counter-reset: step; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 40px; }
+.step { position: relative; padding: 24px 26px 24px 78px; border: 1px solid var(--line); border-radius: 20px; background: var(--card); }
+.step::before { counter-increment: step; content: counter(step); position: absolute; left: 24px; top: 22px; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--g3); border-radius: 50%; color: var(--g); font-weight: 700; }
+.step p { color: var(--dim); font-size: 16px; margin-top: 6px; }
+table { width: 100%; margin-top: 36px; border-collapse: collapse; font-size: 16px; }
+td { padding: 14px 16px; border-top: 1px solid var(--line); vertical-align: top; color: var(--dim); }
+td:first-child { width: 32%; color: var(--g); font-weight: 600; }
+.langs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 30px; }
+.langs span { padding: 9px 18px; border: 1px solid var(--g4); border-radius: 999px; color: var(--g); font-weight: 600; }
+footer { padding: 54px 0 70px; border-top: 1px solid var(--line); color: var(--g3); font-size: 14.5px; }
+footer .wrap { display: grid; gap: 12px; }
+footer a { color: var(--g2); }
+
+@media (max-width: 900px) {
+  .g4 { grid-template-columns: repeat(2, 1fr); } .g3 { grid-template-columns: 1fr 1fr; }
+  .split, .split.flip { grid-template-columns: 1fr; gap: 26px; } .split.flip .lens { order: 0; }
+  nav a.l { display: none; }
+  section { padding: 64px 0; }
+}
+@media (max-width: 600px) { .g4, .g3, .g2 { grid-template-columns: 1fr; } .step { padding-left: 24px; padding-top: 74px; } td { display: block; width: auto !important; } td:first-child { padding-bottom: 0; } td + td { border-top: 0; padding-top: 4px; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .glyph .b { animation: none; } }
+</style>
+</head>
+<body>
+
+<nav><div class="wrap">
+  <a class="name" href="#top"><svg class="glyph" viewBox="0 0 120 120" aria-hidden="true"><path d="M98 36A46 46 0 1 0 98 84"/><path class="b" d="M42 50V70"/><path class="b b2" d="M60 36V84"/><path class="b b3" d="M78 46V74"/><path class="b b4" d="M98 54V66"/></svg>glyphOS</a>
+  <a class="l" href="#glasses">On the glasses</a>
+  <a class="l" href="#apps">Apps</a>
+  <a class="l" href="#juno">Juno</a>
+  <a class="l" href="#phone">Phone</a>
+  <a class="l" href="#install">Install</a>
+  <a class="btn" href="https://github.com/gabrielevierti/glyphOS">GitHub</a>
+</div></nav>
+
+<header class="hero" id="top"><div class="wrap">
+  <div class="badge"><i></i>Open source · GPL-3.0 · for Even Realities G1</div>
+  <h1>An operating system<br>of your own, on your G1.</h1>
+  <p class="lede">glyphOS is its own firmware on the glasses, its own apps and its own assistant on your phone. Nothing runs in the cloud, and nothing needs an account.</p>
+  <div class="cta">
+    <a class="btn primary" href="#install">Install it</a>
+    <a class="btn" href="https://github.com/gabrielevierti/glyphOS">The source on GitHub</a>
+  </div>
+  <figure class="lens"><video muted loop playsinline preload="metadata" poster="media/tour.png" data-play src="media/tour.mp4" aria-label="glyphOS starting: the boot splash, the Dashboard, Status, the Weather app, the list of apps"></video></figure>
+  <p class="note">Every film on this page is glyphOS running in its own simulator: the real shell and the real apps, drawing what the lenses draw, in a made-up world. <a href="#honest">What that means.</a></p>
+</div></header>
+
+<section class="tight"><div class="wrap">
+  <div class="caution"><b>Do it at your own risk.</b> glyphOS replaces the firmware of your glasses. An update that goes wrong can brick an arm, it very likely voids your warranty, and the Even app stops working with them. I am not liable for any damage to, or bricking of, your device. glyphOS is not an Even Realities product. <a href="https://github.com/gabrielevierti/glyphOS/blob/main/DISCLAIMER.md">Read the disclaimer</a> before anything else.</div>
+</div></section>
+
+<section><div class="wrap">
+  <div class="eyebrow">What it is</div>
+  <h2>Four things, made to work as one.</h2>
+  <div class="grid g4">
+    <div class="card"><svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="7" width="8" height="7" rx="2.5"/><rect x="13.5" y="7" width="8" height="7" rx="2.5"/><path d="M10.5 10.5h3M2.5 9.5L1 8M21.5 9.5L23 8"/></svg><h3>A firmware</h3><p>Written from scratch for the G1's chip. The glasses keep each screen as a list of drawings and play its motion themselves, at up to 60 frames a second.</p></div>
+    <div class="card"><svg class="ico" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="3"/><path d="M10.5 18.5h3"/></svg><h3>A phone app</h3><p>Where the apps and the assistant run. It pairs with both arms, lays out your Dashboard, and works as glyphOS on its own when the glasses are not on.</p></div>
+    <div class="card"><svg class="ico" viewBox="0 0 24 24"><path d="M19.6 7.2A9.2 9.2 0 1 0 19.6 16.8"/><path d="M8.4 10v4M12 7.2v9.6M15.6 9.2v5.6M19.6 10.8v2.4"/></svg><h3>An assistant</h3><p>Juno. Hold a touch bar and talk. It runs the system for you and answers on the lenses, with lists, tables and charts when they say it better.</p></div>
+    <div class="card"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><h3>Yours alone</h3><p>Speech recognition and the language model run on the phone, or on a computer of yours at home. No cloud AI, no keys, no account.</p></div>
+  </div>
+</div></section>
+
+<section id="glasses"><div class="wrap">
+  <div class="eyebrow">On the glasses</div>
+  <h2>Look up. It is there.</h2>
+  <p class="lede">Raise your head and the Dashboard comes on; look down and it goes dark. Two touch bars do the rest.</p>
+
+  <div class="split">
+    <figure class="lens"><video muted loop playsinline preload="none" poster="media/dashboard.png" data-play src="media/dashboard.mp4" aria-label="The Dashboard, a notification arriving, Status and the quick settings"></video></figure>
+    <div>
+      <h3>The Dashboard and Status</h3>
+      <p>The time, large, and the widgets you place from the phone or ask Juno for. A second page says how the glasses are and holds the quick settings.</p>
+      <ul>
+        <li>Widgets: next event, notifications, weather, stocks, a chart, news, your own</li>
+        <li>A strip along the bottom that scrolls what you choose</li>
+        <li>Brightness by hand or from the light sensor; the head-up angle is yours to set</li>
+        <li>Both lenses change at the same instant: the right arm leads, the left follows by radio</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="split flip">
+    <figure class="lens"><video muted loop playsinline preload="none" poster="media/call.png" data-play src="media/call.mp4" aria-label="With the screen off, a message is shown and goes; then a call rings"></video></figure>
+    <div>
+      <h3>Notifications and calls</h3>
+      <p>The iPhone's notifications reach the glasses by themselves. A new one lights the screen, is read to you in a panel, and the screen goes dark again.</p>
+      <ul>
+        <li>A call shows who is calling</li>
+        <li>Hold the left bar while it rings to refuse it</li>
+        <li>Every notification stays in its own app, newest first</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="grid g3">
+    <div class="card"><h3>Two bars, one rule</h3><p>A tap and a double tap belong to whatever is on show. The long press never does: the right bar held is Juno, the left bar held goes back.</p></div>
+    <div class="card"><h3>Updates over Bluetooth</h3><p>Both arms at once from a computer. Both lenses show the version coming in and one bar; both restart together.</p></div>
+    <div class="card"><h3>Easier on the battery</h3><p>The panel's power goes off when the lens is dark, the idle loop slows, and the link to the phone rests with the lens. Each arm logs its charge every five minutes.</p></div>
+  </div>
+</div></section>
+
+<section id="apps"><div class="wrap">
+  <div class="eyebrow">Apps</div>
+  <h2>Nine apps, one way to use them.</h2>
+  <p class="lede">They run on the phone and draw on the lenses. Tap for the next thing, double tap to go in, hold the left bar to leave. <a href="https://github.com/gabrielevierti/glyphOS/tree/main/apps">Writing your own</a> is one TypeScript file.</p>
+  <div class="grid g2">
+    <div class="card app"><figure class="lens"><video muted loop playsinline preload="none" poster="media/navigator.png" data-play src="media/navigator.mp4" aria-label="Navigator: a route, the next turn, the arrival time"></video></figure><div class="in"><h3>Navigator</h3><p>Turn by turn from the phone's GPS, by car, bike or on foot. A head-up map that zooms with your speed, the next turn, the speed limit, your saved places.</p><div class="keys"><span><b>Say</b> “take me to via Savona”</span><span><b>Say</b> “take me home”</span></div></div></div>
+    <div class="card app"><figure class="lens"><video muted loop playsinline preload="none" poster="media/translate.png" data-play src="media/translate.mp4" aria-label="Translator: Italian, French and German spoken, English subtitles"></video></figure><div class="in"><h3>Translator</h3><p>Whatever language is spoken around you comes up in yours, as subtitles. It finds the language by itself and never pauses.</p><div class="keys"><span><b>Double tap</b> a clean page</span><span><b>Say</b> “translate”</span></div></div></div>
+    <div class="card app"><figure class="lens"><video muted loop playsinline preload="none" poster="media/captions.png" data-play src="media/captions.mp4" aria-label="Captions: what is said, written line after line"></video></figure><div class="in"><h3>Captions</h3><p>What people say, written on the lenses while they say it, in their own language. For a loud room, a lecture, or ears that miss things.</p><div class="keys"><span><b>Double tap</b> a clean page</span><span><b>Say</b> “open the captions”</span></div></div></div>
+    <div class="card app"><figure class="lens"><video muted loop playsinline preload="none" poster="media/stocks.png" data-play src="media/stocks.mp4" aria-label="Stocks: the list, five days drawn, the company"></video></figure><div class="in"><h3>Stocks</h3><p>Your list, by ticker, name or ISIN. Five days drawn, the day's and the year's range, the volume, and who the company is.</p><div class="keys"><span><b>Tap</b> next</span><span><b>Double tap</b> chart, company</span></div></div></div>
+    <div class="card app"><figure class="lens"><video muted loop playsinline preload="none" poster="media/weather.png" data-play src="media/weather.mp4" aria-label="Weather: now, the next twelve hours, the days ahead"></video></figure><div class="in"><h3>Weather</h3><p>Now and the next twelve hours, then sixteen days ahead, for the town you choose or where you are.</p><div class="keys"><span><b>Tap</b> the days ahead</span><span><b>Double tap</b> now</span></div></div></div>
+    <div class="card app"><figure class="lens"><video muted loop playsinline preload="none" poster="media/news.png" data-play src="media/news.mp4" aria-label="News: headlines, then one opened to read"></video></figure><div class="in"><h3>News</h3><p>Your feeds' headlines, translated into your language when they are not in it. Open one to read it.</p><div class="keys"><span><b>Tap</b> next headline</span><span><b>Double tap</b> read it</span></div></div></div>
+    <div class="card app"><figure class="lens"><video muted loop playsinline preload="none" poster="media/notes.png" data-play src="media/notes.mp4" aria-label="Notes: a list ticked off, a note read page by page"></video></figure><div class="in"><h3>Notes</h3><p>Your notes, a page at a time. A note with a list in it is ticked off item by item: the shopping, what to pack.</p><div class="keys"><span><b>Double tap</b> open, tick</span><span><b>Say</b> “write down…”</span></div></div></div>
+    <div class="card app"><figure class="lens"><video muted loop playsinline preload="none" poster="media/teleprompter.png" data-play src="media/teleprompter.mp4" aria-label="Teleprompter: a speech moving on line by line"></video></figure><div class="in"><h3>Teleprompter</h3><p>Write your speech on the phone and read it out loud: the text moves on as it hears you. And <b style="color:var(--g)">Notifications</b>, the ninth app: everything the phone showed, to read again.</p><div class="keys"><span><b>Tap</b> next line</span><span><b>Double tap</b> pause listening</span></div></div></div>
+  </div>
+</div></section>
+
+<section id="juno"><div class="wrap">
+  <div class="eyebrow">Juno</div>
+  <h2>Hold a bar. Ask.</h2>
+  <p class="lede">Juno is part of glyphOS, not an app in it: over the Dashboard, over any app, on the phone's own page. It answers in a panel along the bottom of the lenses, and then it is gone.</p>
+
+  <div class="split">
+    <figure class="lens"><video muted loop playsinline preload="none" poster="media/juno.png" data-play src="media/juno.mp4" aria-label="Juno answers about tomorrow's weather, the fridge, and writes a note"></video></figure>
+    <div>
+      <h3>It runs the system for you</h3>
+      <ul>
+        <li><span class="say">“Open the weather”</span>, <span class="say">“take me to the station by bike”</span></li>
+        <li><span class="say">“Add Nvidia to my stocks”</span>, <span class="say">“news about Formula 1”</span></li>
+        <li><span class="say">“Write down…”</span>, <span class="say">“add milk to the shopping list”</span></li>
+        <li><span class="say">“A timer for ten minutes”</span>, <span class="say">“remind me to call Marco at six”</span></li>
+        <li><span class="say">“Put the weather where the calendar is”</span></li>
+        <li><span class="say">“Remember that my shoe size is 43”</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="split flip">
+    <figure class="lens"><video muted loop playsinline preload="none" poster="media/juno-cards.png" data-play src="media/juno-cards.mp4" aria-label="Juno draws a table, a recipe and a bar chart over the lens"></video></figure>
+    <div>
+      <h3>It draws its answers</h3>
+      <p>When a table, a chart or a recipe says it better than a sentence, Juno draws one over the whole lens: tables, lists, bars, lines, facts side by side, a recipe with its steps.</p>
+      <ul>
+        <li>It never acts on what leaves the glasses (a mail, the phone's maps) without your yes</li>
+        <li>It says when it could not do something, instead of saying it did</li>
+        <li>It looks things up on the web when the answer needs facts</li>
+        <li>It keeps what you asked and what you told it to remember</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="grid g3">
+    <div class="card"><h3>Local, by design</h3><p>Whisper hears you on the phone itself, in every language. A small language model on the phone answers, or a larger one on a computer of yours at home through Ollama. There is no online model to switch to.</p></div>
+    <div class="card"><h3>Without the glasses</h3><p>Write to Juno on its page in the app, or tap Speak and use the phone's microphone. The apps open on the phone's own lens.</p></div>
+    <div class="card"><h3>Your house, if you want</h3><p>Optional, each on its own: LG ThinQ appliances (<span class="say">“how is the fridge?”</span>), an LG webOS television (<span class="say">“put Stranger Things on Netflix”</span>), an Iliadbox or Freebox router (<span class="say">“restart the router”</span>). Leave them empty and Juno knows nothing of them.</p></div>
+  </div>
+</div></section>
+
+<section id="phone"><div class="wrap">
+  <div class="eyebrow">The phone app</div>
+  <h2>The other half.</h2>
+  <p class="lede">Every app has its page of settings, the Dashboard is laid out by dragging, and the lens at the top shows what the glasses show, live.</p>
+  <div class="phones">
+    <figure class="phone" style="margin:0"><img loading="lazy" src="media/phone-home.png" alt="The app's home: the lens, the touch bars as buttons, the apps"><p><b>Home.</b> What the lenses show, both touch bars as buttons, your apps.</p></figure>
+    <figure class="phone" style="margin:0"><img loading="lazy" src="media/phone-juno.png" alt="Juno's page: a conversation with a table drawn in it"><p><b>Juno.</b> Write or speak; its drawings come with the answer.</p></figure>
+    <figure class="phone" style="margin:0"><img loading="lazy" src="media/phone-editor.png" alt="The Dashboard editor: shapes, boxes and widgets to drag"><p><b>Customize the Home.</b> Pick a shape, drag widgets into it.</p></figure>
+    <figure class="phone" style="margin:0"><img loading="lazy" src="media/phone-stocks.png" alt="The Stocks app's page: the list and the currency"><p><b>An app's page.</b> Here Stocks: your list, the currency.</p></figure>
+    <figure class="phone" style="margin:0"><img loading="lazy" src="media/phone-settings.png" alt="Settings: the optional Home section"><p><b>Settings.</b> The language, the models, your house.</p></figure>
+  </div>
+  <div class="langs" aria-label="Languages"><span>English</span><span>Italiano</span><span>Español</span><span>Français</span><span>Deutsch</span><span>Português</span></div>
+  <p class="note">One setting for the app, the glasses' own screens, every app and Juno.</p>
+</div></section>
+
+<section><div class="wrap">
+  <div class="eyebrow">How it works</div>
+  <h2>Small on the glasses, smart on the phone.</h2>
+  <table>
+    <tr><td>The firmware</td><td>Zephyr (nRF Connect SDK) on the G1's nRF5340, the application core written from scratch; the network core comes from <a href="https://github.com/JohnRThomas/Even-G1-Firmware">JohnRThomas's open-source G1 firmware</a>. A screen is a display list whose coordinates can be small programs of time; the glasses redraw it themselves for as long as anything in it moves, and send the panel only the rows that changed.</td></tr>
+    <tr><td>The link</td><td>One Bluetooth protocol between the glasses and whatever hosts the apps: the pages, the time, the language, gestures, the microphone's sound, notifications, and the drawing calls of the app on show.</td></tr>
+    <tr><td>The runtime</td><td>TypeScript. The same code runs in the phone app and on a computer, where apps reload on the glasses as you save them.</td></tr>
+    <tr><td>Simulators</td><td>glyphsim runs the shell in real time in a browser, both lenses; the firmware also runs in the Renode G1 simulator. The films here are made by a script (<code>tools/demo.py</code>), the same every time.</td></tr>
+    <tr><td>Checks</td><td>The core against its reference pixel for pixel, the link, the shell's pages and long presses on both lenses, every text of the app against its five translations.</td></tr>
+  </table>
+</div></section>
+
+<section id="install"><div class="wrap">
+  <div class="eyebrow">Install</div>
+  <h2>Read this part slowly.</h2>
+  <p class="lede">You need a pair of G1, a computer with Bluetooth and Python 3.10 or newer, and the willingness to lose the glasses if it goes wrong.</p>
+  <div class="steps">
+    <div class="step"><h3>Read the disclaimer and “Real glasses”</h3><p>What can go wrong, and what cannot be undone: <a href="https://github.com/gabrielevierti/glyphOS/blob/main/DISCLAIMER.md">the disclaimer</a>, then <a href="https://github.com/gabrielevierti/glyphOS#real-glasses">Real glasses</a> in the README.</p></div>
+    <div class="step"><h3>Put glyphOS on the glasses</h3><p>Glasses that still run Even's firmware go in their case with the lid open; the phone's Bluetooth off meanwhile. The installer asks before it replaces anything.</p>
+<pre># macOS, Linux
+curl -fsSL https://raw.githubusercontent.com/gabrielevierti/glyphOS/main/installer/install.sh | bash
+# Windows: download installer/install.py and installer/install.bat, then double-click install.bat</pre></div>
+    <div class="step"><h3>Build the phone app</h3><p>From the source for now: <code>scripts/companion.sh</code> (Xcode for an iPhone, Android Studio for Android). The first time it opens, it downloads Whisper and the language model over Wi-Fi.</p></div>
+    <div class="step"><h3>Or try it with no glasses at all</h3><p>The real-time simulator and the apps, on a computer:</p>
+<pre>git clone https://github.com/gabrielevierti/glyphOS && cd glyphOS
+make sim                       # both lenses, http://127.0.0.1:8341
+(cd runtime && npm install && npm start)</pre></div>
+  </div>
+
+  <div class="card" id="honest" style="margin-top:40px">
+    <h3>What has been tried, and where</h3>
+    <p style="margin-top:8px">glyphOS is one person's project. I wear it on my own G1, with an iPhone, and try each release there before I publish it. Some of what this page shows has so far only run in the simulator or against stand-ins: the README's <a href="https://github.com/gabrielevierti/glyphOS#what-is-verified-and-how">What is verified, and how</a> lists which, and one known problem with the right touch bar on my own pair.</p>
+    <p style="margin-top:12px">The films are glyphOS's shell and apps running in its simulator, in a made-up world: the weather, prices, headlines and streets are invented, speech is given to the apps as text, and Juno's replies come from a script standing in for the phone's language model, which calls the same tools a real model does. On real glasses a small model on a phone is slower than these films, and sometimes wrong.</p>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <div><b style="color:var(--g)">glyphOS</b> · © Gabriele Vierti · <a href="https://github.com/gabrielevierti/glyphOS/blob/main/LICENSE">GPL-3.0-or-later</a> · <a href="https://github.com/gabrielevierti/glyphOS">Source</a> · <a href="https://github.com/gabrielevierti/glyphOS/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/gabrielevierti/glyphOS/blob/main/DISCLAIMER.md">Disclaimer</a> · <a href="privacy.html">Privacy</a></div>
+  <div>Credits: <a href="https://github.com/JohnRThomas">JohnRThomas</a> and his open-source <a href="https://github.com/JohnRThomas/Even-G1-Firmware">firmware for the G1</a>. glyphOS took code from his repository (the network core is his); the rest of the firmware is my own work, built around what I need from the glasses. glyphOS is also tried in his G1 simulator.</div>
+  <div>Not affiliated with, endorsed by or supported by Even Realities. “Even Realities” and “G1” belong to their owner and are named only to say which glasses this runs on. LG, ThinQ, webOS, Netflix, YouTube, Iliad and Freebox belong to theirs.</div>
+  <div>Provided as is, with no warranty of any kind. Do it at your own risk.</div>
+</div></footer>
+
+<script>
+// A film plays while it is on screen, and only then (thirteen of them would otherwise load at once).
+const films = document.querySelectorAll("video[data-play]");
+if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const seen = new IntersectionObserver(entries => {
+    for (const e of entries) {
+      if (e.isIntersecting) e.target.play().catch(() => {});
+      else e.target.pause();
+    }
+  }, { threshold: 0.35 });
+  films.forEach(v => seen.observe(v));
+} else {
+  films.forEach(v => { v.controls = true; });
+}
+</script>
+</body>
+</html>

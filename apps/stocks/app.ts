@@ -125,9 +125,13 @@ function chart(s: ReturnType<UI["screen"]>, ui: UI, q: Quote): void {
   if (q.yearLow != null && q.yearHigh != null) rows.push(["52 WEEKS", `${price(q.yearLow)} - ${price(q.yearHigh)}`, 12]);
   if (q.volume) rows.push(["VOLUME", amount(q.volume), 12]);
   rows.forEach(([label, value, level], i) => {
-    const y = 44 + i * 30;
-    s.text(label, 400, y, { font: "small", level: 6 });
-    s.text(value, 600, y + 10, { font: "read", right: true, level });
+    // The label, and its value on the line under it: side by side, a long one ("313.38 - 317.26")
+    // ran into a long label ("MIN-MAX OGGI").
+    // 34 to a row: the value (the reading font, some 16 high) under its label and clear of the
+    // next one. At 31, with the value 12 under, "MIN-MAX OGGI" sat on the figures above it.
+    const y = 36 + i * 34;
+    s.text(label, 404, y, { font: "small", level: 6 });
+    s.text(value, 404, y + 14, { font: "read", level }); // under its label, from the same edge: one column
   });
 }
 
@@ -137,11 +141,11 @@ function info(s: ReturnType<UI["screen"]>, ui: UI, q: Quote, sym: string): void 
   const a = abouts.get(sym);
   const name = (typeof a === "object" ? a.name : q.longName) ?? q.name;
   const where = [typeof a === "object" ? a.industry ?? a.sector : undefined, q.exchange].filter(Boolean).join("  ·  ");
-  s.text(name, 40, 40, { font: "read", level: 15 });
-  if (where) s.text(where.toUpperCase(), 40, 60, { font: "small", level: 6 });
-  if (a === "loading" || a === undefined) s.text("...", 40, 86, { level: 6 });
+  s.text(name, 40, 38, { level: 15 });
+  if (where) s.text(where.toUpperCase(), 40, 66, { font: "small", level: 6 });
+  if (a === "loading" || a === undefined) s.text("...", 40, 92, { level: 6 });
   else if (typeof a === "object" && a.summary) {
-    ui.wrap(a.summary, 560, "read").slice(0, 5).forEach((l, i) => s.text(l, 40, 78 + i * 19, { font: "read", level: 12 }));
+    ui.wrap(a.summary, 560, "read").slice(0, 4).forEach((l, i) => s.text(l, 40, 88 + i * 20, { font: "read", level: 12 }));
   }
 }
 

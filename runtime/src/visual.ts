@@ -267,16 +267,20 @@ export function drawVisual(s: Screen, ui: UI, v: Visual, p: number, top = 46, bo
   } else if (v.kind === "bars") {
     const items = v.items.slice(p * n, (p + 1) * n);
     const max = Math.max(...v.items.map(x => Math.abs(x.value)), 1e-9);
-    const vw = Math.max(...v.items.map(x => ui.measure(`${fmt(x.value)}${v.unit ?? ""}`, "read"))) + 14;
-    const lw = Math.min(180, Math.max(...v.items.map(x => ui.measure(x.label, "read"))) + 14);
-    const bw = 592 - lw - vw;
+    // The unit after its number: a sign close ("42%", "9°"), a word after a space ("6200 steps").
+    const unit = v.unit ? (/^[%°'"]/.test(v.unit) ? v.unit : ` ${v.unit}`) : "";
+    const said = (n: number) => `${fmt(n)}${unit}`;
+    const vw = Math.max(...v.items.map(x => ui.measure(said(x.value), "read"))) + 14;
+    const lw = Math.min(180, Math.max(...v.items.map(x => ui.measure(x.label, "read"))));
+    // Label, a gap, the bar, a gap, the value: nothing over anything.
+    const bx = 40 + lw + 12, bw = 616 - vw - bx;
     items.forEach((it, i) => {
       const yy = y + i * 22;
-      s.text(clip(ui, it.label, lw - 14), 40, yy, { font: "read", level: 11 });
+      s.text(clip(ui, it.label, lw), 40, yy, { font: "read", level: 11 });
       const len = Math.max(2, Math.round((Math.abs(it.value) / max) * bw));
-      s.box(24 + lw, yy + 6, bw, 8, { fill: 2, radius: 4 });
-      s.box(24 + lw, yy + 6, len, 8, { fill: it.value < 0 ? 7 : 15, radius: 4 });
-      s.text(`${fmt(it.value)}${v.unit ?? ""}`, 616, yy, { font: "read", right: true, level: 14 });
+      s.box(bx, yy + 6, bw, 8, { fill: 2, radius: 4 });
+      s.box(bx, yy + 6, len, 8, { fill: it.value < 0 ? 7 : 15, radius: 4 });
+      s.text(said(it.value), 616, yy, { font: "read", right: true, level: 14 });
     });
   } else if (v.kind === "line") {
     const pts = v.points.filter(n => Number.isFinite(n));

@@ -107,10 +107,25 @@ actor LocalWhisper {
     /// once, which on this size takes minutes: done once in the background (below); until then,
     /// the GPU on screen and the CPU in the background, as before.
     private static var aneKey: String { "glyph.whisper.ane.\(variant)" }
-    static var aneReady: Bool { UserDefaults.standard.bool(forKey: aneKey) }
+    /// Made for the Neural Engine, by this very build of the app. iOS throws away what Core ML
+    /// compiled whenever the app is installed again, so after an update "ready" was no longer
+    /// true: the first load went looking for the Neural Engine, compiled for minutes with the
+    /// phone hot and Juno deaf ("loading the transcription…") and nothing said why. With the
+    /// build remembered, an update starts on the GPU in seconds, and the compiling is done
+    /// afterwards, behind what already works (readyNeuralEngine).
+    static var aneReady: Bool {
+        UserDefaults.standard.bool(forKey: aneKey) && UserDefaults.standard.string(forKey: aneBuildKey) == build
+    }
+    private static var aneBuildKey: String { "glyph.whisper.aneBuild.\(variant)" }
+    /// This build: its version, and when its program was written to the phone.
+    private static let build: String = {
+        let v = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        let at = (try? Bundle.main.executableURL?.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+        return "\(v).\(Int(at))"
+    }()
     /// Tries that did not finish (the app closed while it compiled) or failed: two at most (no loop
     /// of crashes at each start), until the model changes.
-    private static var aneTriesKey: String { "glyph.whisper.aneTries.\(variant)" }
+    private static var aneTriesKey: String { "glyph.whisper.aneTries.\(variant).\(build)" } // each install its own goes
 
     /// The compiling for the Neural Engine, once, while the app has nothing else for Whisper to do:
     /// the models loaded as Whisper loads them (WhisperKit's own load), so Core ML keeps what it made
@@ -131,36 +146,48 @@ actor LocalWhisper {
             return
         }
         UserDefaults.standard.set(tries + 1, forKey: Self.aneTriesKey)
-        // The one in memory away first, and the app says it is getting ready while this runs: it
-        // cannot hear until it is done, so the user is told instead of being left waiting.
-        if let old = pipe {
+        // With room for two (3 GB free: this phone has it), the one in memory goes on hearing
+        // while the other is compiled, and they are swapped when it is done: Juno is never deaf.
+        // Without the room, the one in memory goes first and the app says it is getting ready.
+        // (Tried: with 3 GB free, the one in memory kept hearing while the other compiled. On the
+        // phone the compiling then never finished: the app went down in the middle, twice, with
+        // both in memory. One Whisper at a time again: deaf for the minutes it takes, once.)
+        let roomy = false
+        if !roomy, let old = pipe {
             await old.unloadModels()
             pipe = nil
         }
         Self.flags.aneRunning = true
-        Self.flags.ready = false
-        Self.flags.preparing = true
-        Self.flags.since = Date()
+        if !roomy {
+            Self.flags.ready = false
+            Self.flags.preparing = true
+            Self.flags.since = Date()
+        }
         let started = Date()
         defer {
             Self.flags.aneRunning = false
-            Self.flags.preparing = false
+            if !roomy { Self.flags.preparing = false }
         }
         do {
             let config = WhisperKitConfig(modelFolder: f.path, computeOptions: LocalWhisper.compute(.ane), verbose: false, prewarm: false, load: true, download: false)
             let kit = try await WhisperKit(config)
+            // Not swapped in the middle of a sentence being heard.
+            while busy { try await Task.sleep(nanoseconds: 30_000_000) }
+            let before = pipe
             pipe = kit
             pipeUnit = .ane
+            if let before { await before.unloadModels() }
             Self.flags.ane = true
             Self.flags.ready = true
             UserDefaults.standard.set(true, forKey: Self.aneKey)
+            UserDefaults.standard.set(Self.build, forKey: Self.aneBuildKey)
             UserDefaults.standard.removeObject(forKey: Self.aneTriesKey)
             UserDefaults.standard.set(max(10, Int(Date().timeIntervalSince(started).rounded())), forKey: "glyph.whisper.aneSeconds")
         } catch {
             // It stays on the GPU (or the CPU in the background), as before: loaded again now.
             Self.flags.aneRefused = true
             Self.flags.aneWhy = error.localizedDescription
-            try? await load(gpu: await Self.onScreen())
+            if pipe == nil { try? await load(gpu: await Self.onScreen()) }
         }
     }
 
