@@ -401,6 +401,7 @@ glyphOS is at a good point: it is what my G1 runs, every day.
 ## Credits
 
 - [JohnRThomas](https://github.com/JohnRThomas) and his open-source firmware for the G1, [Even-G1-Firmware](https://github.com/JohnRThomas/Even-G1-Firmware), which he put on GitHub so that others could build on it. I took code from his repository to make glyphOS: the network core is his as it is; the rest of the firmware is my own work, built around what I need from the glasses. glyphOS is also tried in his [G1 simulator](https://github.com/JohnRThomas/Even-G1-Simulator) and updated with his OTA tool.
+- Special thanks to FreedomCoder on the Even Realities Discord server as well!
 - [Glyph](https://github.com/gabrielevierti/glyph) and its CFW module: the display-list protocol, the motion model, the reference renderer.
 - [g2flash](https://github.com/jimrandomh/g2flash) and [Faceclaw](https://github.com/jimrandomh/faceclaw): where that protocol comes from, on the G2.
 - Awinic's AW9320x driver (GPL-2.0-or-later): the touch bar's configuration table.
