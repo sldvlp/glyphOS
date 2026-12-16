@@ -131,6 +131,11 @@ export class Segmenter {
     return l;
   }
 
+  /** What is being said now, not yet handed on (for a provisional line while it goes on). */
+  current(): Int16Array | null {
+    return this.voiced >= 600 ? concat(this.parts, this.length) : null;
+  }
+
   flush(): void {
     if (this.voiced >= 250) this.ready(concat(this.parts, this.length));
     this.parts = [];
@@ -159,4 +164,24 @@ export function whenQuiet(lastHeard: () => number, done: () => void, quiet = 250
     else setTimeout(check, 50);
   };
   setTimeout(check, quiet);
+}
+
+/**
+ * The language being spoken, kept from one piece to the next. Whisper guessing it anew on every
+ * short piece guessed wrong often (an Italian sentence heard as Spanish, and written as Spanish
+ * words), which is most of what "it does not understand" was. Set by a piece of three words or
+ * more; dropped after twenty seconds with nothing heard, so a new speaker is found again.
+ */
+export class Spoken {
+  private lang = "";
+  private at = 0;
+  get(): string | undefined {
+    if (this.lang && Date.now() - this.at > 20_000) this.lang = "";
+    return this.lang || undefined;
+  }
+  heard(text: string, language?: string): void {
+    if (text.trim().split(/\s+/).length >= 3 && language) this.lang = language.slice(0, 2);
+    if (text.trim()) this.at = Date.now();
+  }
+  clear(): void { this.lang = ""; }
 }

@@ -2,6 +2,18 @@
 
 ## 1.1.4 (2026-12-14)
 
+- News: the news of the town you are in comes first, found by itself (the phone's position);
+  "Translating" no longer shows for headlines already in your language; the headlines and the
+  article are brighter, with more space between the article's lines;
+- Captions and the Translator understand better: they wait for the end of a sentence (a real
+  pause, or eight seconds) instead of cutting every three seconds in the middle of words; the
+  language being spoken is kept from one sentence to the next instead of guessed anew on two
+  seconds of sound; Captions shows what is being said meanwhile, dim, until its sentence is done;
+- Notes: a list written on the iPhone (whose keyboard turns "- " into "– "), or one thing per line,
+  is ticked off item by item, all of it;
+- Juno: what needs a tool (the fridge, the weather, a list) goes to the larger model, which calls
+  it; a recipe, a table or a chart has a subject of its own; "other" no longer hands the model all
+  forty tools (a prompt of 24,000 characters, and iOS closed the app);
 - **Captions**, a new app: what is said around you, written on the lenses as it is said, in its
   own language. It listens from the moment it opens; a double tap clears the page. Juno opens it
   ("open the captions", "apri i sottotitoli"). It takes the place of the old Transcribe app;

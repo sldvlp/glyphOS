@@ -136,7 +136,7 @@ export function hearNext(text: string, language?: string): void {
 }
 
 export async function transcribe(pcm: Int16Array, language?: string, quick = false): Promise<Transcript> {
-  if (scripted.length) return scripted.shift()!;
+  if (scripted.length) return quick ? { text: "" } : scripted.shift()!; // a preview takes nothing of the script
   const t = await transcribeRaw(pcm, language, quick);
   return heardNothing(t.text) ? { ...t, text: "" } : t;
 }
@@ -219,7 +219,7 @@ const DEEP = /\b(perch[eé]|come mai|spiega\w*|spiegami|confronta\w*|differenz\w
  * the news): tools, which the small model does not call well ("apri la borsa" → "Dov'è la borsa?").
  * Those go to the larger one; the small one keeps greetings, small talk and simple facts.
  */
-const ACTS = /\b(apri\w*|chiudi|metti\w*|togli\w*|aggiungi\w*|rimuovi|sostituisci|cambia\w*|imposta\w*|ricorda\w*|segna\w*|cerca\w*|trova\w*|mostra\w*|fammi|portami|naviga\w*|avvia|ferma|timer|sveglia|nota|note|mail|meteo|tempo fa|piove|borsa|titol\w*|azion\w*|notizie|notifiche|dashboard|home|calendario|promemoria|traduci|trascrivi|open|close|put|remove|add|replace|change|set|remember|search|find|show|take me|navigate|start|stop|weather|rain|stocks?|news|notifications|calendar|remind|abre|pon|quita|añade|ouvre|mets|ajoute|öffne|setze|füge|abra|põe|adiciona)\b/i;
+const ACTS = /\b(modific\w*|abbass\w*|alz\w*|accendi|spegni|frigo\w*|congelator\w*|temperatur\w*|router|modem|apri\w*|chiudi|metti\w*|togli\w*|aggiungi\w*|rimuovi|sostituisci|cambia\w*|imposta\w*|ricorda\w*|segna\w*|cerca\w*|trova\w*|mostra\w*|fammi|portami|naviga\w*|avvia|ferma|timer|sveglia|nota|note|mail|meteo|tempo fa|piove|borsa|titol\w*|azion\w*|notizie|notifiche|dashboard|home|calendario|promemoria|traduci|trascrivi|open|close|put|remove|add|replace|change|set|remember|search|find|show|take me|navigate|start|stop|weather|rain|stocks?|news|notifications|calendar|remind|abre|pon|quita|añade|ouvre|mets|ajoute|öffne|setze|füge|abra|põe|adiciona)\b/i;
 /** Something to draw (a recipe, a table, a chart, a ranking): show_card, which the larger model fills well. */
 const DRAWN = /\b(ricett\w*|ingredienti|tabell\w*|grafic\w*|classifica|elenc\w*|lista|passaggi|confronto|top \d+|recipes?|ingredients|tables?|charts?|graphs?|ranking|list|steps|receta\w*|tablas?|gr[aá]fic\w*|lista|recett\w*|tableau\w*|graphique\w*|liste|rezept\w*|tabelle\w*|diagramm\w*|receit\w*|tabela\w*)\b/i;
 export function effortOf(question: string): Effort {

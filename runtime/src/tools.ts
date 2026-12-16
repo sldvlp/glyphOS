@@ -311,7 +311,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
         const notes = await loadNotes();
         const title = String(a.list ?? "").trim(), act = String(a.action), what = String(a.item ?? "").trim();
         let n = noteNamed(notes, title);
-        const ITEM = /^(\s*[-*]\s+)(\[( |x|X)\]\s+)?(.*)$/;
+        const ITEM = /^(\s*(?:[-*–—•]\s+)?)(\[( |x|X)\]\s+)?(.*)$/; // any dash, or none (notes app: the same)
         if (!n) {
           if (act !== "add" || !what) return `No list called "${title}". The notes: ${notes.map(x => x.title).slice(0, 8).join(", ") || "none"}.`;
           n = { title: title[0].toUpperCase() + title.slice(1), tags: ["list"], body: "" };
@@ -332,7 +332,7 @@ export function assistantTools(apps: string[] = [], open?: (name: string) => voi
           if (at < 0) return `"${what}" is not on "${n.title}".`;
           const m = ITEM.exec(rows[at])!;
           if (act === "remove") rows.splice(at, 1);
-          else rows[at] = `${m[1]}[${act === "done" ? "x" : " "}] ${m[4]}`;
+          else rows[at] = `${m[1] || "- "}[${act === "done" ? "x" : " "}] ${m[4]}`;
           n.body = rows.join("\n");
         }
         await saveNotes(notes);

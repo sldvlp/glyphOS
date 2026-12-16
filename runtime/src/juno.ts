@@ -102,11 +102,17 @@ const SUBJECTS: Record<string, { about: string; tools: string[] }> = {
   shortcut: { about: "running a shortcut of the iPhone's Shortcuts app by name, the robot vacuum, the lights", tools: ["run_shortcut"] },
   mail: { about: "writing a mail or a message to someone", tools: ["draft_mail"] },
   web: { about: "a fact to look up, a question about the world, anything to search", tools: ["web_search", "read_page", "show_card"] },
-  other: { about: "a greeting, small talk, a question about Juno or the glasses, anything else", tools: [] },
+  card: { about: "something to show drawn: a recipe, a table, a chart, a ranking, a comparison, steps to follow", tools: ["show_card", "web_search"] },
+  // Not all forty tools: given all of them the phone's model read a prompt of 24,000 characters,
+  // took minutes, and iOS closed the app ("dammi la ricetta della carbonara"). A few that fit.
+  other: { about: "a greeting, small talk, a question about Juno or the glasses, anything else", tools: ["show_card", "web_search", "open_app", "app_command", "remember_fact"] },
 };
 /** The question that sorts a request: only the subjects whose tools this user has (no house set up: no "house"). */
 const subjectAsk = (have: Set<string>) => "What is this request about? Answer with ONE word from this list, nothing else:\n" +
   Object.entries(SUBJECTS).filter(([, v]) => !v.tools.length || v.tools.some(t => have.has(t))).map(([k, v]) => `${k}: ${v.about}`).join("\n");
+
+/** Something to be drawn was asked for (a recipe, a table, a chart). */
+const DRAWN_ASK = /\b(ricett\w*|tabell\w*|grafic\w*|classifica|recipes?|tables?|charts?|ranking|receta\w*|tablas?|recett\w*|tableau\w*|graphique\w*|rezept\w*|tabelle\w*|diagramm\w*|receit\w*|tabela\w*)\b/i;
 
 // The model writing about the person instead of to him: its own notes, shown as the answer.
 const ABOUT_USER = /\b(?:all['’]utente|l['’]utente|dell['’]utente|the user|el usuario|l['’]utilisateur|der nutzer|o usu[áa]rio|chiedimi se|chiedi(?:gli)? se|ask (?:me|him|them) (?:if|whether))\b/i;
@@ -1076,11 +1082,13 @@ class Juno {
         }
         // On the phone's own model: what the request is about first (SUBJECTS), then its tools only.
         const allTools = tools.slice();
+        let subjectWord = "other";
         if (config().ai.chat.provider === "device" && !awaiting()) {
           const t0 = Date.now();
-          const word = (await chat(subjectAsk(new Set(tools.map(t => t.name))), [...this.history.slice(-2), { role: "user", content: question }], [], undefined, undefined, "quick").catch(() => ""))
+          const word = subjectWord = (await chat(subjectAsk(new Set(tools.map(t => t.name))), [...this.history.slice(-2), { role: "user", content: question }], [], undefined, undefined, "quick").catch(() => ""))
             .toLowerCase().match(/[a-z]+/g)?.find(w => w in SUBJECTS) ?? "other";
-          const names = SUBJECTS[word].tools;
+          // A recipe, a table, a chart asked for: whatever the subject, show_card is among the tools.
+          const names = [...SUBJECTS[word].tools, ...(DRAWN_ASK.test(question) ? ["show_card"] : [])];
           if (names.length) {
             const few = tools.filter(t => names.includes(t.name));
             if (few.length) tools.splice(0, tools.length, ...few);
@@ -1090,7 +1098,10 @@ class Juno {
         // Off screen (the phone in a pocket, the user on another app) there is no Metal: the short
         // way round, the small model, fewer rounds — the long one takes minutes there.
         const screen = await platform().deviceOnScreen?.().catch(() => true) ?? true;
-        const effort = screen ? effortOf(question) : "quick";
+        // A subject with tools of its own (the fridge, the weather, a list) needs the model that calls
+        // them: the small one answered "the fridge is in express mode, the minimum is 0 degrees"
+        // without asking the fridge anything ("mi modifichi la temperatura del frigo a 5 gradi?").
+        const effort = !screen ? "quick" : subjectWord !== "other" ? "deep" : effortOf(question);
         const show = (text: string) => {
           if (mine !== this.asking || Date.now() - shownAt < 150) return;
           shownAt = Date.now();

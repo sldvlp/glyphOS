@@ -21,7 +21,7 @@ const page_ = (ui: UI) => { const t = turn; turn = 0; return ui.screen(t); };
 
 function paginate(ui: UI, n: Note): string[][] {
   const lines = n.body.split(/\n/)
-    .map(l => l.replace(/^\s*[-*]\s+/, "- ").replace(/\*\*|__|`/g, ""))
+    .map(l => l.replace(/^\s*[-*–—•]\s+/, "- ").replace(/\*\*|__|`/g, ""))
     .flatMap(l => (l.trim() ? ui.wrap(l, WIDTH) : []));
   const out: string[][] = [];
   for (let i = 0; i < lines.length; i += LINES) out.push(lines.slice(i, i + LINES));
@@ -38,10 +38,13 @@ function open(ui: UI, n: Note): void {
 // A note with "- " lines is a list to tick off (the shopping, what to pack): tap the next item,
 // double tap ticks it or unticks it. The ticks are kept in the note itself ("- [x] milk"), so
 // the phone and Juno see them too.
-const ITEM = /^(\s*[-*]\s+)(\[( |x|X)\]\s+)?(.*)$/;
+// Any dash or bullet (the iPhone's keyboard turns "- " into "– "), or none: in a note that is a
+// list, every line is an item (a shopping list written one thing per line).
+const ITEM = /^(\s*(?:[-*–—•]\s+)?)(\[( |x|X)\]\s+)?(.*)$/;
+const MARKED = /^\s*[-*–—•]\s+/;
 type Item = { line: number; text: string; done: boolean };
 let item = 0;
-const items = (n: Note): Item[] => n.body.split("\n").flatMap((l, line) => {
+const items = (n: Note): Item[] => !n.body.split("\n").some(l => MARKED.test(l)) && !n.tags.includes("list") ? [] : n.body.split("\n").flatMap((l, line) => {
   const m = ITEM.exec(l);
   return m && m[4].trim() ? [{ line, text: m[4].trim(), done: /x/i.test(m[3] ?? "") }] : [];
 });
@@ -139,7 +142,7 @@ export default {
         if (item + 1 < its.length) { item++; draw(ui, 1); } else { reading = null; turn = -1; draw(ui); }
       } else if (gesture === "double") {
         const it = its[item], rows = reading.body.split("\n"), m = ITEM.exec(rows[it.line])!;
-        rows[it.line] = `${m[1]}[${it.done ? " " : "x"}] ${m[4]}`;
+        rows[it.line] = `${m[1] || "- "}[${it.done ? " " : "x"}] ${m[4]}`;
         reading.body = rows.join("\n");
         await saveNotes(notes);
         draw(ui);

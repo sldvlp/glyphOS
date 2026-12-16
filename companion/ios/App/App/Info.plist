@@ -38,7 +38,7 @@
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>The Navigator, and the glasses' apps, keep going with the phone locked.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>The Navigator shows the way on your glasses.</string>
+	<string>The Navigator shows the way on your glasses, and the weather can follow where you are.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Juno hears you through the phone when the glasses are not at hand.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

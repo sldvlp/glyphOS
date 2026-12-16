@@ -4,8 +4,9 @@
  * shows the one it picked, the assistant reads them out. Fetched at most every few minutes.
  */
 import { config } from "./config.ts";
+import { platform } from "./platform.ts";
 
-export interface Feed { url: string; source: string }
+export interface Feed { url: string; source: string; /** the news where you are (localFeed) */ local?: boolean }
 export interface Headline { title: string; link: string; summary: string; date?: Date }
 
 /** The News app's feeds (the widget's own one too, if it is not among them). */
@@ -30,6 +31,32 @@ export function topicFeed(topic: string, lang = "it"): Feed {
     url: `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&hl=${lang}&gl=${region}&ceid=${region}:${lang}`,
     source: topic[0].toUpperCase() + topic.slice(1),
   };
+}
+
+/**
+ * The news where you are, without choosing it: the phone's position, the town it is in (Photon),
+ * and Google News for that town in the user's language. Asked again every half hour at most;
+ * null with no position (no GPS, refused, on a computer).
+ */
+let near: { at: number; feed: Feed | null } | null = null;
+export async function localFeed(lang = "it"): Promise<Feed | null> {
+  if (near && Date.now() - near.at < 30 * 60_000) return near.feed;
+  const watch = platform().watchPosition;
+  if (!watch) return null;
+  const fix = await new Promise<{ latitude: number; longitude: number } | null>(done => {
+    let stop: (() => void) | null = null;
+    const t = setTimeout(() => { stop?.(); done(null); }, 10_000);
+    stop = watch(p => { clearTimeout(t); setTimeout(() => stop?.(), 0); done(p); });
+  });
+  if (!fix) return near?.feed ?? null;
+  let town = "";
+  try {
+    const r = await fetch(`https://photon.komoot.io/reverse?lat=${fix.latitude}&lon=${fix.longitude}&limit=1&lang=${lang === "it" || lang === "de" || lang === "fr" ? lang : "en"}`);
+    const p = ((await r.json()) as any).features?.[0]?.properties ?? {};
+    town = p.city || p.town || p.village || p.county || "";
+  } catch { /* no town: no local news this time */ }
+  near = { at: Date.now(), feed: town ? { ...topicFeed(town, lang), local: true } : null };
+  return near.feed;
 }
 
 export function newsFeeds(): Feed[] {
@@ -113,6 +140,22 @@ export async function article(url: string): Promise<string[]> {
 const translations = new Map<string, string>();
 
 /**
+ * Not in `to`, plainly: a text whose language is not sure (a short headline) is left as it is. It
+ * used to go to the model whenever its language was not sure, so Italian headlines showed
+ * "Translating" to an Italian reader.
+ */
+function foreign(t: string, to: string, languageOf: (t: string) => string | null, notIn: (t: string, l: any) => boolean): boolean {
+  const l = languageOf(t);
+  return l ? l !== to : notIn(t, to);
+}
+
+/** Whether any of `texts` would be translated into `to` (the app shows "Translating" only then). */
+export async function needsTranslation(texts: string[], to: string): Promise<boolean> {
+  const { languageOf, notIn } = await import("./jarvis.ts");
+  return texts.some(t => t.trim() && !translations.has(`${to}|${t}`) && foreign(t, to, languageOf, notIn));
+}
+
+/**
  * Texts in `to` (a language code), by the assistant's model, several at once; each kept. A text
  * already in `to`, or one the model could not do, stays as it was.
  */
@@ -122,7 +165,7 @@ export async function translateAll(texts: string[], to: string): Promise<string[
   if (missing("chat")) return texts;
   const target = to as Parameters<typeof notIn>[1];
   const key = (t: string) => `${to}|${t}`;
-  const need = texts.filter(t => t.trim() && !translations.has(key(t)) && languageOf(t) !== to);
+  const need = texts.filter(t => t.trim() && !translations.has(key(t)) && foreign(t, to, languageOf, notIn));
   const one = async (t: string) => {
     const answer = await chat(
       `You are a translator. Translate the user's text into ${languageName(to)}. Reply with the translation only: no quotes, no notes.`,

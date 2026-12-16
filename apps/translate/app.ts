@@ -6,7 +6,7 @@
 // was actually said, in its own language, is small at the top. It never pauses: double tap clears.
 import type { App, UI } from "../../runtime/src/api.ts";
 import { languageIn, missing, transcribe, translate, translatorNeeds, hearing } from "../../runtime/src/ai.ts";
-import { Segmenter, concat } from "../../runtime/src/audio.ts";
+import { Segmenter, concat, Spoken } from "../../runtime/src/audio.ts";
 import { config } from "../../runtime/src/config.ts";
 
 const WIDTH = 560;
@@ -34,7 +34,8 @@ async function pump(): Promise<void> {
     busy = 1;
     if (view) draw(view);
     try {
-      const heard = await transcribe(speech, hearing("translate"));
+      const heard = await transcribe(speech, hearing("translate") ?? spoken.get());
+      spoken.heard(heard.text, heard.language);
       if (heard.text) {
         const to = mine();
         const lang = (heard.language ?? "").slice(0, 2);
@@ -56,11 +57,13 @@ async function pump(): Promise<void> {
     if (view) draw(view);
   }
 }
-// Short pieces, so the subtitles keep up with who is speaking: a pause, or three seconds at most.
+// Whole sentences (a real pause, or seven seconds at most): pieces of three seconds cut words in
+// half, and a sentence cut in two translates badly. The original shows at once, then its translation.
+const spoken = new Spoken(); // the language being spoken, kept between pieces (audio.ts)
 const segmenter = new Segmenter(async speech => {
   waiting.push(speech);
   void pump();
-}, 350, 3000);
+}, 650, 7000);
 
 function draw(ui: UI): void {
   const s = ui.screen().header("Translate", on ? (busy ? "TRANSLATING..." : "LISTENING") : "GETTING READY");

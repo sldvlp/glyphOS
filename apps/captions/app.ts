@@ -5,7 +5,7 @@
 // being said is the bright one; the ones before it stay above, dimmer. Double tap: a clean page.
 import type { App, UI } from "../../runtime/src/api.ts";
 import { missing, transcribe, hearing } from "../../runtime/src/ai.ts";
-import { Segmenter, concat } from "../../runtime/src/audio.ts";
+import { Segmenter, Spoken, concat } from "../../runtime/src/audio.ts";
 
 const WIDTH = 560, ROWS = 4, TOP = 50, PITCH = 30;
 let on = false;
@@ -16,6 +16,12 @@ let busy = false;
 let error = "";
 let view: UI | null = null;
 let retry: ReturnType<typeof setInterval> | null = null;
+let live = "";        // what is being said now, provisional (dim), until its piece is done
+let previewing = false;
+let tick: ReturnType<typeof setInterval> | null = null;
+const spoken = new Spoken();
+/** The language: the one set for Captions, else the one being spoken (kept between pieces). */
+const language = () => hearing("captions") ?? spoken.get();
 
 /* One piece at a time; what came meanwhile goes together (the phone recognizes one at a time). */
 const waiting: Int16Array[] = [];
@@ -25,7 +31,9 @@ async function pump(): Promise<void> {
     const speech = concat(waiting.splice(0));
     busy = true;
     try {
-      const heard = await transcribe(speech, hearing("captions"));
+      const heard = await transcribe(speech, language());
+      spoken.heard(heard.text, heard.language);
+      live = "";
       if (heard.text) {
         said.push(heard.text);
         if (said.length > 16) said.splice(0, said.length - 16);
@@ -39,15 +47,30 @@ async function pump(): Promise<void> {
     if (view) draw(view);
   }
 }
-// Short pieces, so the captions keep up with who is speaking: a pause, or three seconds at most.
+// Whole sentences: a real pause, or eight seconds at most. Pieces of three seconds cut words in
+// half and gave Whisper too little to go on; what is being said shows meanwhile, provisional
+// (preview), and is written properly when its sentence is over.
 const segmenter = new Segmenter(async speech => {
   waiting.push(speech);
   void pump();
-}, 350, 3000);
+}, 650, 8000);
+
+/** What is being said now, quickly, as a dim line under the rest (only when Whisper is free). */
+async function preview(): Promise<void> {
+  if (previewing || busy || waiting.length) return;
+  const now = segmenter.current();
+  if (!now) return;
+  previewing = true;
+  try {
+    const heard = await transcribe(now, language(), true);
+    if (!busy && !waiting.length && heard.text && on) { live = heard.text; if (view) draw(view); }
+  } catch { /* the sentence itself comes anyway */ }
+  previewing = false;
+}
 
 function draw(ui: UI): void {
   const s = ui.screen().header("Captions", on ? `LISTENING${lang ? `  ${lang.toUpperCase()}` : ""}` : "GETTING READY");
-  if (!said.length) {
+  if (!said.length && !live) {
     if (error) {
       const lines = ui.wrap(error, WIDTH).slice(0, 4);
       lines.forEach((l, i) => s.text(l, 320, 96 - lines.length * 14 + i * 28, { center: true, level: 12 }));
@@ -60,10 +83,12 @@ function draw(ui: UI): void {
   }
   // The last pieces, wrapped; the newest is the bright one and rises into place.
   const rows: { text: string; fresh: boolean }[] = [];
-  said.slice(-ROWS).forEach((t, k, all) => ui.wrap(t, WIDTH).forEach(text => rows.push({ text, fresh: k === all.length - 1 })));
+  said.slice(-ROWS).forEach((t, k, all) => ui.wrap(t, WIDTH).forEach(text => rows.push({ text, fresh: !live && k === all.length - 1 })));
+  if (live) ui.wrap(live, WIDTH).forEach(text => rows.push({ text: text, fresh: false, live: true } as never));
   rows.slice(-ROWS).forEach((r, i) => {
     const y = TOP + i * PITCH;
-    s.text(r.text, 40, r.fresh ? ui.move(y + 10, y, 220, { curve: "outCubic" }) : y, { level: r.fresh ? 15 : 7 });
+    const provisional = (r as { live?: boolean }).live;
+    s.text(r.text, 40, r.fresh ? ui.move(y + 10, y, 220, { curve: "outCubic" }) : y, { level: provisional ? 10 : r.fresh ? 15 : 7 });
   });
   if (error) s.text(ui.wrap(error, WIDTH, "small")[0] ?? "", 40, 180, { font: "small", level: 9 });
   ui.show(s);
@@ -94,16 +119,20 @@ export default {
     listen(ui, true);
     if (retry) clearInterval(retry);
     retry = setInterval(() => { if (view && !on) listen(view, true); }, 3000);
+    if (tick) clearInterval(tick);
+    tick = setInterval(() => { if (on) void preview(); }, 1200);
   },
   input(gesture, ui) {
     if (gesture === "tap") { if (!on) listen(ui, true); }
-    else if (gesture === "double") { said.length = 0; error = ""; draw(ui); } // a clean page
+    else if (gesture === "double") { said.length = 0; live = ""; error = ""; spoken.clear(); draw(ui); } // a clean page
   },
   audio(pcm) {
     if (on) segmenter.push(pcm);
   },
   stop() {
     if (retry) { clearInterval(retry); retry = null; }
+    if (tick) { clearInterval(tick); tick = null; }
+    live = "";
     if (on) { segmenter.flush(); view?.listen(false); }
     on = false;
     view = null;

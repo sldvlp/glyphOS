@@ -9,9 +9,9 @@
 import type { App, UI } from "../../runtime/src/api.ts";
 import { takeIntent } from "../../runtime/src/intent.ts";
 import { uiLang } from "../../runtime/src/lang.ts";
-import { article, headlines, newsFeeds, translateAll, type Feed, type Headline } from "../../runtime/src/news.ts";
+import { article, headlines, localFeed, needsTranslation, newsFeeds, translateAll, type Feed, type Headline } from "../../runtime/src/news.ts";
 
-const ROWS = 3, WIDTH = 560, MAX = 12;
+const ROWS = 3, WIDTH = 560, MAX = 12, PITCH = 23; // the article: brighter, more space between lines
 let feed = 0;
 let items: Headline[] = [];
 let titles: string[] = []; // the headlines as shown: translated once done (those on show first)
@@ -28,7 +28,9 @@ let translating = 0; // translations under way (the model on the phone is slow: 
 let view: UI | null = null;
 let turn: -1 | 0 | 1 = 0; // the next draw is a new page: it slides in
 
-const feeds = (): Feed[] => newsFeeds();
+// The news where you are first (found by itself: the phone's position, its town), then your feeds.
+let local: Feed | null = null;
+const feeds = (): Feed[] => (local ? [local, ...newsFeeds().filter(f => f.url !== local!.url)] : newsFeeds());
 const ago = (d?: Date) => {
   if (!d) return "";
   const m = Math.round((Date.now() - d.getTime()) / 60_000);
@@ -37,6 +39,8 @@ const ago = (d?: Date) => {
 
 /** In your language, shown while it is done. */
 async function translated(texts: string[]): Promise<string[]> {
+  // Already in your language: shown as they are, with no "Translating".
+  if (!(await needsTranslation(texts, uiLang()).catch(() => true))) return texts;
   translating++;
   if (view) draw(view);
   try { return await translateAll(texts, uiLang()); } catch { return texts; } finally { translating--; }
@@ -82,7 +86,7 @@ async function load(ui: UI, k: number, last = false): Promise<void> {
 function paginate(ui: UI): void {
   const lines = body.flatMap(p => ui.wrap(p, WIDTH, "read"));
   const top = ui.wrap(readingTitle, WIDTH).slice(0, 2);
-  const first = top.length > 1 ? 4 : 5;
+  const first = top.length > 1 ? 3 : 4;
   pages = [lines.slice(0, first)];
   for (let i = first; i < lines.length; i += 5) pages.push(lines.slice(i, i + 5));
   page = Math.min(page, pages.length - 1);
@@ -154,7 +158,7 @@ function draw(ui: UI, dir = 0): void {
       s.text(t === readingTitle.toUpperCase() ? t : `${t.trimEnd()}...`, 40, y, { font: "small", level: 7 });
       y += 22;
     }
-    (pages[page] ?? []).forEach((l, i) => s.text(l, 40, y + i * 20, { font: "read", level: 12 }));
+    (pages[page] ?? []).forEach((l, i) => s.text(l, 40, y + i * PITCH, { font: "read", level: 15 }));
     s.hints(["tap", page + 1 < pages.length ? "next" : "back"], ["double", "back"]);
     ui.show(s);
     return;
@@ -177,9 +181,11 @@ function draw(ui: UI, dir = 0): void {
       const k = first + i, y = 42 + i * 46, on = k === sel;
       if (on) s.box(30, ui.move(y - 6 + dir * 12, y - 6, 200, { curve: "outCubic" }), 580, 46, { fill: 2, border: 12, radius: 10 });
       const lines = ui.wrap(titles[k] ?? h.title, 440);
-      s.text(lines[0] + (lines.length > 1 ? "..." : ""), 44, y - 2, { level: on ? 15 : 8 });
-      s.text(ago(h.date), 596, y + 2, { font: "small", right: true, level: on ? 9 : 5 });
-      if (lines[1]) s.text(ui.wrap(lines.slice(1).join(" "), 470, "small")[0] ?? "", 44, y + 22, { font: "small", level: on ? 9 : 5 });
+      s.text(lines[0], 44, y - 2, { level: on ? 15 : 10 });
+      s.text(ago(h.date), 596, y + 2, { font: "small", right: true, level: on ? 11 : 7 });
+      // The rest of the headline under it, small (cut with "..." only if it still does not fit).
+      const rest = ui.wrap(lines.slice(1).join(" "), 470, "small");
+      if (lines[1]) s.text((rest[0] ?? "") + (rest.length > 1 ? "..." : ""), 44, y + 22, { font: "small", level: on ? 12 : 7 });
     });
     s.hints(["tap", "next"], ["double", "open"]);
   }
@@ -199,6 +205,13 @@ export default {
     const want = takeIntent("News")?.feed;
     const k = typeof want === "string" ? feeds().findIndex(f => f.url === want) : -1;
     await load(ui, k >= 0 ? k : feed);
+    // Where you are: found meanwhile; when it is, the news of your town comes first.
+    void localFeed(uiLang()).then(f => {
+      if (!f || local?.url === f.url) return;
+      const was = local;
+      local = f;
+      if (view && !reading && k < 0) void load(view, was ? feed : 0);
+    }).catch(() => {});
     ui.every(10 * 60_000, () => { if (!reading) void load(ui, feed); });
   },
   input(gesture, ui) {

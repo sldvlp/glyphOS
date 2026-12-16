@@ -21,7 +21,7 @@ import { gpsFix } from "./node-platform.ts";
 /** Half a second of "voice" and half of silence, 16 kHz: enough for an app's ear to take it as something said. */
 function utterance(): Int16Array[] {
   const out: Int16Array[] = [];
-  for (let i = 0; i < 55; i++) {
+  for (let i = 0; i < 80; i++) { // half a second of voice, a second of quiet: past any pause an app waits for
     const p = new Int16Array(320);
     if (i < 28) for (let k = 0; k < p.length; k++) p[k] = Math.round(9000 * Math.sin((i * 320 + k) / 11) * (0.6 + 0.4 * Math.sin(k / 40)));
     out.push(p);
