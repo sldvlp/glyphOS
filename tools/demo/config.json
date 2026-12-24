@@ -7,7 +7,6 @@
   "ai": {
     "chat": { "provider": "local", "url": "http://demo.invalid/v1", "model": "demo" },
     "speech": { "provider": "local", "url": "http://demo.invalid/v1" },
-    "me": "en", "translateTo": "en", "translateFrom": "it", "search": "duckduckgo",
-    "keys": { "lg": "demo", "lgCountry": "IT" }
+    "me": "en", "translateTo": "en", "translateFrom": "it", "search": "duckduckgo"
   }
 }

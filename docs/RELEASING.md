@@ -120,8 +120,7 @@ open source
 >   you are. In the background only while the Navigator is guiding.
 > - Microphone: the Speak button on Juno's page, when no glasses are connected.
 > - Calendar and Reminders: Juno adds an event or a reminder when asked.
-> - Local network: optional, to reach the user's own television, router, or a model on the user's
->   own computer at home.
+> - Local network: optional, to reach a model on the user's own computer at home.
 >
 > A video of the app with the glasses: <link>
 

@@ -100,12 +100,6 @@ function overpass(q) {
 }
 const photon = () => ({ features: [{ geometry: { coordinates: ROUTE.at(-1) }, properties: { name: "Via Savona", street: "Via Savona", city: "Milano", type: "street", osm_value: "residential", country: "Italia" } }] });
 
-// ── LG's appliances (ThinQ Connect's shapes) ─────────────────────────────────
-const lg = (path, method) => /devices$/.test(path) ? { response: [{ deviceId: "fridge-1", deviceInfo: { alias: "Fridge", modelName: "GBB92", deviceType: "DEVICE_REFRIGERATOR" } }] }
-  : /profile$/.test(path) ? { response: { property: { temperatureInUnits: [{ locationName: "FRIDGE", targetTemperatureC: { type: "range", value: { r: { min: 1, max: 7 } } } }, { locationName: "FREEZER", targetTemperatureC: { type: "range", value: { r: { min: -24, max: -14 } } } }] } } }
-  : method === "POST" ? { response: {} }
-  : { response: { temperatureInUnits: [{ locationName: "FRIDGE", targetTemperatureC: 4, unit: "C" }, { locationName: "FREEZER", targetTemperatureC: -19, unit: "C" }], doorStatus: [{ locationName: "MAIN", doorState: "CLOSE" }], refrigeration: { expressMode: false }, ecoFriendly: { ecoFriendlyMode: true } } };
-
 // ── the stand-in for the language model ──────────────────────────────────────
 const TRANSLATIONS = {
   "Buongiorno, benvenuti a Milano.": "Good morning, welcome to Milan.",
@@ -114,7 +108,6 @@ const TRANSLATIONS = {
   "Die Besprechung beginnt in zehn Minuten.": "The meeting starts in ten minutes.",
 };
 const LINES = [
-  { when: /fridge|freezer/i, call: ["home_status", {}], then: "The fridge is at 4 degrees and the freezer at minus 19, sir. The door is closed and eco mode is on." },
   { when: /planet/i, call: ["show_card", { layout: "table", title: "The largest planets", columns: ["Planet", "Diameter", "Moons"], rows: [["Jupiter", "139,820 km", "95"], ["Saturn", "116,460 km", "146"], ["Uranus", "50,724 km", "28"], ["Neptune", "49,244 km", "16"]] }], then: "Here they are, sir: Jupiter first, by a wide margin." },
   { when: /carbonara/i, call: ["show_card", { layout: "recipe", title: "Carbonara for two", ingredients: ["200 g spaghetti", "100 g guanciale", "3 egg yolks", "40 g pecorino", "black pepper"], steps: ["Crisp the guanciale in its own fat", "Beat the yolks with the pecorino and pepper", "Boil the pasta, keep a cup of its water", "Off the heat, toss it all together"] }], then: "Carbonara for two, sir. No cream, as it should be." },
   { when: /steps|walked/i, call: ["show_card", { layout: "bars", title: "Steps this week", labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], values: [6200, 8400, 7100, 10300, 9200, 12800, 4100], unit: "steps" }], then: "Saturday was your best day, sir: 12,800 steps." },
@@ -157,7 +150,6 @@ globalThis.fetch = async (input, init = {}) => {
   if (u.hostname === "photon.komoot.io") return json(photon());
   if (u.hostname === "routing.openstreetmap.de") return json(osrm());
   if (u.hostname === "overpass-api.de") return json(overpass(q.get("data") ?? ""));
-  if (u.hostname.includes("lgthinq.com")) return json(lg(u.pathname, init.method ?? "GET"));
   if (u.hostname === "demo.invalid") return json(model(JSON.parse(String(init.body ?? "{}"))));
   if (u.hostname === "www.gstatic.com") return new Response(null, { status: 204 });
   if (u.hostname.endsWith("wikipedia.org")) {

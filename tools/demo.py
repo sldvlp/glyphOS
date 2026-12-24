@@ -171,7 +171,6 @@ def teleprompter(f):
 def juno(f):
     time.sleep(1.2)
     ask("What's the weather tomorrow?"); time.sleep(6.0)
-    ask("How is the fridge?"); time.sleep(6.0)
     ask("Write down ideas for the weekend"); time.sleep(5.0)
 
 

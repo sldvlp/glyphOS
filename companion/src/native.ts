@@ -13,12 +13,6 @@ export interface GlyphNativePlugin {
   onWifi(): Promise<{ value: boolean }>;
   /** iPhone: keep the app running with the phone locked (coarse position, the GPS off). */
   keepAlive(o: { on: boolean }): Promise<void>;
-  /** A WebSocket to something on the home network (it may sign its own certificate). Events: "lan". */
-  lanOpen(o: { url: string }): Promise<{ id: number }>;
-  lanSend(o: { id: number; text: string }): Promise<void>;
-  lanClose(o: { id: number }): Promise<void>;
-  /** Wake-on-LAN to a device of the home network. */
-  wake(o: { host: string; mac: string }): Promise<void>;
   /** The iPhone's own translator (on the phone). status: ok, download, unsupported, unavailable, error. */
   translate(o: { text: string; from: string; to: string }): Promise<{ text: string; status: string; error?: string }>;
   /** A file to the share sheet (AirDrop, Files, Messages). data: base64. */

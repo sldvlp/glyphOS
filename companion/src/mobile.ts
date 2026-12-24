@@ -177,8 +177,6 @@ export function useMobilePlatform(): void {
         chatPiece = null;
       }
     } : undefined,
-    lanSocket: Capacitor.getPlatform() === "ios" ? lanSocket : undefined,
-    wake: Capacitor.getPlatform() === "ios" ? (host, mac) => GlyphNative.wake({ host, mac }) : undefined,
     deviceTranslate: Capacitor.getPlatform() === "ios"
       ? (text, from, to) => GlyphNative.translate({ text, from, to }).catch(() => ({ text: "", status: "unavailable" }))
       : undefined,
@@ -294,22 +292,3 @@ export async function geocode(place: string): Promise<{ place: string; latitude:
   return g ? { place: g.name, latitude: g.latitude, longitude: g.longitude } : null;
 }
 
-// WebSockets to the home network through the native side (GlyphNative.lanOpen): each one's events.
-const lanOpen = new Map<number, { text(t: string): void; closed(error?: string): void }>();
-let lanListening = false;
-async function lanSocket(url: string, on: { text(t: string): void; closed(error?: string): void }) {
-  if (!lanListening) {
-    lanListening = true;
-    await (GlyphNative as any).addListener("lan", (e: { id: number; text?: string; closed?: boolean; error?: string }) => {
-      const s = lanOpen.get(e.id);
-      if (!s) return;
-      if (e.closed) { lanOpen.delete(e.id); s.closed(e.error); } else if (e.text != null) s.text(e.text);
-    });
-  }
-  const { id } = await GlyphNative.lanOpen({ url });
-  lanOpen.set(id, on);
-  return {
-    send: (text: string) => GlyphNative.lanSend({ id, text }),
-    close: () => { lanOpen.delete(id); void GlyphNative.lanClose({ id }); },
-  };
-}

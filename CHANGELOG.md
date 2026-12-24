@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Removed**: the home integrations — LG ThinQ appliances (the fridge), the LG webOS television
+  and the Iliadbox/Freebox router — and the iPhone Shortcuts tool. The Settings → Home section,
+  its keys and Juno's tools for them are gone; nothing else changes.
+
 - **Cyrillic on the lenses**: the reading fonts (text, labels, Juno's words) now carry the Cyrillic
   letters — Russian with ё, Ukrainian (є і ї ґ), Belarusian and Serbian (U+0400–U+045F): 98 letters
   a font. Notifications, Dashboard lines (news, headlines), app names and Juno's answers in Cyrillic

@@ -1642,17 +1642,6 @@ async function setup(): Promise<void> {
   const ai = config().ai;
   const v = (id: string) => $<HTMLInputElement>(`#${id}`);
   v("chat-provider").value = ai.chat.provider;
-  // The house, for those who have it (Settings → Home): a part filled in opens showing so.
-  v("key-lg").value = ai.keys?.lg ?? "";
-  v("key-lg-country").value = ai.keys?.lgCountry ?? "";
-  v("key-tv").value = ai.keys?.tv ?? "";
-  v("key-iliad").value = ai.keys?.iliad ?? "";
-  const homeMarks = () => {
-    for (const [id, on] of [["home-lg", v("key-lg").value.trim()], ["home-tv", v("key-tv").value.trim()], ["home-router", v("key-iliad").value.trim()]] as const) {
-      $(`#${id}`).classList.toggle("set", !!on);
-    }
-  };
-  homeMarks();
   v("chat-url").value = ai.chat.url ?? "";
   v("chat-model").value = ai.chat.model ?? "";
   v("speech-provider").value = ai.speech.provider;
@@ -1966,13 +1955,7 @@ async function setup(): Promise<void> {
     const chatProvider = v("chat-provider").value === "local" ? "local" as const : "device" as const;
     const speechProvider = v("speech-provider").value === "local" ? "local" as const : "device" as const;
     const k = config().ai.keys ?? {};
-    // The television's key and the router's go with their address: another address, another device.
-    const tvAddr = v("key-tv").value.trim() || undefined, box = v("key-iliad").value.trim() || undefined;
     const keys = {
-      lg: v("key-lg").value.trim() || undefined,
-      lgCountry: v("key-lg-country").value.trim().toUpperCase() || undefined,
-      tv: tvAddr, tvKey: tvAddr === k.tv ? k.tvKey : undefined, tvMac: tvAddr === k.tv ? k.tvMac : undefined,
-      iliad: box, iliadToken: box === k.iliad || (!box && !k.iliad) ? k.iliadToken : undefined,
       aircon: k.aircon,
     };
     if (chatProvider === "local" && !v("chat-url").value.trim()) { toast("Write your server's address"); return; }
@@ -1998,11 +1981,9 @@ async function setup(): Promise<void> {
         me: $<HTMLSelectElement>("#me").value,
       },
     });
-    homeMarks();
     toast("Saved");
   };
   $("#ai-save").onclick = () => void saveAi();
-  $("#home-save").onclick = () => void saveAi();
 
   // Locked phone: on unless the user turns it off (the glasses are worn with the phone in a
   // pocket: the apps and the Dashboard have to keep going).

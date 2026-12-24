@@ -205,7 +205,6 @@
             <li><b>Timers, reminders, the calendar</b><span>“a timer for 10 minutes”, “remind me to call Marco at six”</span></li>
             <li><b>The Home on the glasses</b><span>“put the weather where the calendar is”</span></li>
             <li><b>Translates, captions and writes down what people say</b><span>“translate”, “open the captions”, “transcribe”</span></li>
-            <li><b>The house, if you set it up</b><span>“how is the fridge?”, “put Netflix on”, “restart the router”</span></li>
             <li><b>Looks things up on the web</b><span>“who won last night?”</span></li>
             <li><b>Remembers what you tell it</b><span>“remember that my shoe size is 43”</span></li>
             <li><b>Drafts mails, for you to check and send</b><span>“write a mail to Marco: I&#x27;ll be late”</span></li>
@@ -401,33 +400,6 @@
         <option value="ko" translate="no">ko</option><option value="ru" translate="no">ru</option><option value="ar" translate="no">ar</option>
       </select></label>
       <div class="row"><button id="ai-save" class="primary">Save</button></div>
-    </div>
-
-    <h2 class="label">Home (optional)</h2>
-    <div class="card">
-      <p class="dim">Only if you have them: Juno can read and set what is in your house. Leave a part empty and Juno knows nothing of it. What you write here stays on this phone.</p>
-    </div>
-    <details class="card fold" id="home-lg">
-      <summary>LG ThinQ appliances</summary>
-      <p class="dim">The fridge and the other appliances you have in LG's ThinQ app: Juno says how they are and sets them. The requests go from this phone to LG.</p>
-      <label>Access token<input id="key-lg" type="password" autocomplete="off" placeholder="thinqpat_…"></label>
-      <label>Account's country<input id="key-lg-country" type="text" autocomplete="off" maxlength="2" placeholder="IT"></label>
-      <p class="dim">The token is made, once, at connect-pat.lgthinq.com with your LG account.</p>
-    </details>
-    <details class="card fold" id="home-tv">
-      <summary>LG television (webOS)</summary>
-      <p class="dim">On, off, volume, channels, apps, a film or a video by its name. Juno talks to the television directly, on your home Wi-Fi only.</p>
-      <label>Address<input id="key-tv" type="text" autocomplete="off" inputmode="url" placeholder="192.168.1.20"></label>
-      <p class="dim">The address is on the television: Settings → Network → Wi-Fi → your network. The first time, say yes on its screen.</p>
-    </details>
-    <details class="card fold" id="home-router">
-      <summary>Router (Iliadbox, Freebox)</summary>
-      <p class="dim">Juno says how the line is and restarts the router when you ask, on your home Wi-Fi only.</p>
-      <label>Address<input id="key-iliad" type="text" autocomplete="off" inputmode="url" placeholder="192.168.1.254"></label>
-      <p class="dim">The first time, confirm on the box's display. To restart it, the app also needs the right to change the box's settings (the box's own page, Access management).</p>
-    </details>
-    <div class="card">
-      <div class="row"><button id="home-save" class="primary">Save</button></div>
     </div>
 
     <h2 class="label">Phone</h2>

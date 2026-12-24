@@ -97,9 +97,6 @@ const SUBJECTS: Record<string, { about: string; tools: string[] }> = {
   notes: { about: "notes, a list (the shopping, what to pack: adding to it, ticking something off), writing something down, remembering a fact, what was said before", tools: ["list_notes", "search_notes", "read_note", "create_note", "delete_note", "open_note", "list_item", "remember_fact", "search_memory"] },
   time: { about: "a timer, a stopwatch, a reminder, a calendar event", tools: ["start_timer", "stopwatch", "add_event", "add_reminder"] },
   apps: { about: "opening an app on the glasses or on the phone, a command inside an app, translating or transcribing what people say", tools: ["open_app", "app_command", "open_phone_app", "live_mode"] },
-  house: { about: "the house's appliances: the fridge, the freezer, their temperature, the television (turning it on, its volume, channels, opening Netflix, YouTube, Disney+, putting a film, a series or a video on)", tools: ["home_status", "fridge_temperature", "fridge_mode", "tv", "tv_watch"] },
-  internet: { about: "the internet connection, the Wi-Fi, the router or modem: whether it works, how fast, restarting it", tools: ["internet_status", "router_restart"] },
-  shortcut: { about: "running a shortcut of the iPhone's Shortcuts app by name, the robot vacuum, the lights", tools: ["run_shortcut"] },
   mail: { about: "writing a mail or a message to someone", tools: ["draft_mail"] },
   web: { about: "a fact to look up, a question about the world, anything to search", tools: ["web_search", "read_page", "show_card"] },
   card: { about: "something to show drawn: a recipe, a table, a chart, a ranking, a comparison, steps to follow", tools: ["show_card", "web_search"] },
@@ -806,7 +803,7 @@ class Juno {
       `You are Juno, the user's personal agent. You run inside the glyphOS app on the user's phone (${device}), and you run glyphOS, the user's own operating system on their Even Realities G1 smart glasses. glyphOS has one version for the app and the glasses' firmware together${this.appVersion ? `: this app is glyphOS ${this.appVersion}; the glasses should run the same` : ""}.`,
       `The glasses' microphone is on the right arm; the user holds a touch bar to talk to you (or writes in the app's Juno page). Speech is recognized by ${e.speech}; you answer with ${e.chat}.`,
       `glyphOS apps: ${apps.join(", ") || "none loaded"}. The glasses show two pages, the Dashboard and Status; apps open by you or from the phone.`,
-      "The glyphOS app has: Settings (language; Juno's resources: the AI model and the transcription model, both on this phone or on a computer at home, never online; Home: the user's own appliances, television and router, for those who have them; Glasses: each arm's version, battery, display, touch bar, and its log to copy), a page per app, your page with the chat and your memory. There is no other privacy setting in glyphOS; on the iPhone, the microphone and speech recognition permissions are in iPhone Settings → glyphOS.",
+      "The glyphOS app has: Settings (language; Juno's resources: the AI model and the transcription model, both on this phone or on a computer at home, never online; Glasses: each arm's version, battery, display, touch bar, and its log to copy), a page per app, your page with the chat and your memory. There is no other privacy setting in glyphOS; on the iPhone, the microphone and speech recognition permissions are in iPhone Settings → glyphOS.",
       "For anything about glyphOS, the glasses, the microphone, the app or you: answer from these facts (and suggest asking you «funziona tutto?», or Settings → Glasses), never with generic advice for other systems (Windows, Microsoft, blogs).",
       "The touch bars: the right one held talks to you, the left one held goes back (to the app's page, then the Dashboard). Never tell the user to hold a bar to restart the glasses: it does not. Something stuck: close the glyphOS app and open it again (it resets the glasses' panel and microphone).",
       "# How you work",
@@ -1098,9 +1095,9 @@ class Juno {
         // Off screen (the phone in a pocket, the user on another app) there is no Metal: the short
         // way round, the small model, fewer rounds — the long one takes minutes there.
         const screen = await platform().deviceOnScreen?.().catch(() => true) ?? true;
-        // A subject with tools of its own (the fridge, the weather, a list) needs the model that calls
-        // them: the small one answered "the fridge is in express mode, the minimum is 0 degrees"
-        // without asking the fridge anything ("mi modifichi la temperatura del frigo a 5 gradi?").
+        // A subject with tools of its own (the weather, stocks, a list) needs the model that calls
+        // them: the small one answered "the forecast says rain" without asking the weather tool
+        // anything ("domani piove a Como?").
         const effort = !screen ? "quick" : subjectWord !== "other" ? "deep" : effortOf(question);
         const show = (text: string) => {
           if (mine !== this.asking || Date.now() - shownAt < 150) return;

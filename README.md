@@ -15,7 +15,6 @@
 - **On the phone** (iPhone, Android): the apps and Juno. Navigator, Weather, News, Stocks, Notes, Notifications, the Translator, live Captions, the Teleprompter. Every app also runs on the phone alone, with no glasses.
 - **Juno**, the assistant: hold a touch bar and talk. It opens and drives the apps, answers with lists, tables and charts on the lenses, remembers what you tell it.
 - **Local only**: speech recognition (Whisper) and the language model run on the phone, or on a computer of yours at home. No accounts, no keys, no cloud AI.
-- **Your house, if you want**: LG ThinQ appliances, an LG webOS television, an Iliadbox or Freebox router. Optional, each on its own, and Juno knows nothing of what you leave empty.
 - **Six languages**, everywhere: English, Italian, Spanish, French, German, Portuguese.
 
 glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the application core written from scratch, the network core (Bluetooth controller and the radio link between the two arms) taken from [JohnRThomas](https://github.com/JohnRThomas)'s open-source firmware for the G1 ([Even-G1-Firmware](https://github.com/JohnRThomas/Even-G1-Firmware)) so that it stays compatible with what is on the glasses. Its heart is the same idea as [Glyph CFW](https://github.com/gabrielevierti/glyph/blob/main/docs/CFW.md): a screen is a **display list**, a list of drawing calls whose coordinates can be small programs of time. The glasses keep the list and redraw it themselves, frame by frame, for as long as anything in it moves. A slide, a scroll, a bar filling up: sent once, played on the lens, at up to 60 frames a second.
@@ -140,7 +139,6 @@ The code: [`runtime/src/juno.ts`](runtime/src/juno.ts) (listening, the panel, th
 | Timers, reminders, the calendar | “a timer for 10 minutes”, “remind me to call Marco at six” |
 | The Home on the glasses | “put the weather where the calendar is” |
 | Translates, captions and writes down what people say | “translate”, “open the captions”, “transcribe” |
-| The house, if you set it up (Settings → Home) | “how is the fridge?”, “put Netflix on”, “restart the router” |
 | Looks things up on the web | “who won last night?” |
 | Remembers what you tell it | “remember that my shoe size is 43” |
 | Drafts mails, for you to check and send | “write a mail to Marco: I'll be late” |
@@ -158,7 +156,6 @@ The code: [`runtime/src/juno.ts`](runtime/src/juno.ts) (listening, the panel, th
 | Timer, promemoria, calendario | “un timer di 10 minuti”, “ricordami di chiamare Marco alle sei” |
 | La Home sugli occhiali | “metti il meteo al posto del calendario” |
 | Traduce, sottotitola e trascrive quello che dicono | “traduci”, “apri i sottotitoli”, “trascrivi” |
-| La casa, se l'ha impostata (Impostazioni → Casa) | “com'è il frigo?”, “metti Netflix”, “riavvia il router” |
 | Cerca sul web | “chi ha vinto ieri sera?” |
 | Ricorda quello che gli dici | “ricorda che porto il 43 di scarpe” |
 | Prepara le mail, da controllare e inviare | “scrivi una mail a Marco: arrivo tardi” |
@@ -319,8 +316,8 @@ Said plainly, because this is firmware for something you wear on your face.
 | Every text of the phone app translated into the five other languages | `make check-i18n` |
 | Firmware builds from scratch | `scripts/build.sh` in an empty workspace |
 | Every app and Juno's tools, drawn as the glasses draw them | glyphsim + the runtime in a made-up world (`python3 tools/demo.py`: the films on the site) |
-| **On real G1 glasses** (mine, with an iPhone) | the boot, the pages and the apps, Juno by voice, both lenses in step, the head-up angle, updates over Bluetooth from a Mac, the LG fridge through Juno |
-| **Not yet tried on real glasses or a real phone** | what 1.1.4 adds (Captions, the link resting with the lens); the notification read on the lenses, a call shown and refused; the television and the router; the phone's own microphone; Apple's on-device translation. They work in the simulator or against stand-ins. |
+| **On real G1 glasses** (mine, with an iPhone) | the boot, the pages and the apps, Juno by voice, both lenses in step, the head-up angle, updates over Bluetooth from a Mac |
+| **Not yet tried on real glasses or a real phone** | what 1.1.4 adds (Captions, the link resting with the lens); the notification read on the lenses, a call shown and refused; the phone's own microphone; Apple's on-device translation. They work in the simulator or against stand-ins. |
 | **Battery** | less is kept on than before (the panel's power off when dark, the idle loop slower, the serial port off, the link resting), but I have no measured figure to give yet. Each arm writes its charge and what was on to its log every five minutes. |
 
 **Known problems.** On my pair the **right touch bar** does not register touches under glyphOS (it did under Even's firmware): its controller answers but never finishes starting. The left bar does everything meanwhile (held on the Dashboard it is Juno), and the phone app has both bars as buttons. If yours works, or does not, [tell me](https://github.com/gabrielevierti/glyphOS/issues).

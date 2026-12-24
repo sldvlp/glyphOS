@@ -78,8 +78,8 @@ export interface Config {
 export interface AiConfig {
   chat: { provider: "local" | "device"; model?: string; url?: string };
   speech: { provider: "local" | "device"; model?: string; url?: string; language?: string };
-  /** The house, for those who have it (home.ts, tv.ts, net.ts): nothing here, and Juno has none of it. */
-  keys?: { /** LG ThinQ's personal access token, and the account's country ("IT"): the house (home.ts). */ lg?: string; lgCountry?: string; /** The LG television: its address on the home network, the key it gave when it let this in, its MAC (to wake it). */ tv?: string; tvKey?: string; tvMac?: string; /** The Iliadbox: its address (unset: 192.168.1.254) and the token it gave when it let this in. */ iliad?: string; iliadToken?: string; /** The air conditioners: "Living room=192.168.1.40, Bedroom=192.168.1.41". */ aircon?: string };
+  /** Keys for the services Juno uses, each optional: with nothing here everything runs on this phone. */
+  keys?: { /** The air conditioners: "Living room=192.168.1.40, Bedroom=192.168.1.41". */ aircon?: string };
   /** The translator's language ("it", "en"...); and the one to translate into when you speak it. */
   translateTo: string;
   /** The language the user speaks to the assistant ("it"): heard in it, answered in it. */

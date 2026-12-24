@@ -24,9 +24,8 @@ or on "My Mac (Designed for iPad)".
 - **Settings**: the language of everything; brightness; the head-up angle;
   Juno's resources (the language model and Whisper: on the phone, or on a
   computer of yours at home through Ollama and a Whisper server; never an
-  online service, no keys); **Home**, optional (LG ThinQ appliances, an LG
-  television, an Iliadbox or Freebox router); keeping the apps running with
-  the phone locked; the glasses' logs.
+  online service, no keys); keeping the apps running with the phone locked;
+  the glasses' logs.
 
 ## On the glasses
 
