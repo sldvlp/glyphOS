@@ -15,7 +15,7 @@ import android.speech.SpeechRecognizer;
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.mlkit.genai.prompt.FeatureStatus;
+import com.google.mlkit.genai.common.FeatureStatus;
 import com.google.mlkit.genai.prompt.GenerateContentRequest;
 import com.google.mlkit.genai.prompt.GenerateContentResponse;
 import com.google.mlkit.genai.prompt.Generation;

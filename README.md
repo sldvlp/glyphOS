@@ -293,10 +293,12 @@ scripts/version.sh patch    # 0.5.1   (each part one digit: 0.5.9 -> 0.6.0; or m
 
 ```sh
 make test-link   # link: writes -> messages -> frames
+make test-text   # text: UTF-8 read letter by letter, the fonts' letters (Latin-1, Cyrillic)
+make check-fonts # the two font outputs agree, and hold the Cyrillic letters
 make test        # core vs Glyph CFW (needs ../glyph and Node)
 make splash      # docs/splash.gif
 make shell       # docs/shell.gif
-make fonts       # shell/fonts_inter.c from Inter
+make fonts       # shell/fonts_inter.c from Inter ($INTER_DIR says where Inter is)
 make sim         # glyphsim
 ```
 
@@ -312,6 +314,7 @@ Said plainly, because this is firmware for something you wear on your face.
 |---|---|
 | Core = Glyph CFW, value for value, pixel for pixel | `make test` |
 | Link: writes reassembled, applied, drawn | `make test-link` |
+| Text: UTF-8 read letter by letter, Latin-1 and Cyrillic held and drawn whole | `make test-text`, `make check-cyrillic`, `make check-fonts` |
 | The shell: pages, the list of apps, the long presses, both lenses the same | `make check-home`, `make check-paging` (glyphsim, both lenses compared) |
 | Every text of the phone app translated into the five other languages | `make check-i18n` |
 | Firmware builds from scratch | `scripts/build.sh` in an empty workspace |

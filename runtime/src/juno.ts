@@ -32,7 +32,7 @@ const FACTS: Record<Lang, string> = {
   de: "Ergebnisse aus dem Web (antworte daraus, kurz; wenn sie es nicht sagen, sag es und erfinde nichts):",
   pt: "Resultados da web (responde a partir deles, em breve; se não disserem, diz e não inventes):",
 };
-import { ascii, latin1, wrap } from "./ui.ts";
+import { ascii, utf8, wrap } from "./ui.ts";
 import type { App } from "./api.ts";
 import { appName, isHelp, sky, type Done } from "./jarvis.ts";
 import { facts, recall, remember, tagsFor } from "./memory.ts";
@@ -1598,7 +1598,7 @@ class Juno {
     lines.forEach((x, i) => {
       if (i) parts.push(10);
       if (x.startsWith("\u0001")) { parts.push(1); x = x.slice(1); }
-      parts.push(...latin1(ascii(x).slice(0, 78)));
+      parts.push(...utf8(ascii(x), 78)); // UTF-8, at a whole letter (the glasses' line holds 79 bytes)
     });
     const text = Uint8Array.from(parts);
     const msg = new Uint8Array(5 + text.length);

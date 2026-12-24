@@ -64,8 +64,9 @@ static int glyph_id(struct gx_glyphs *g, const struct gx_font *f, uint16_t code,
 uint16_t gx_next_char(const char **s)
 {
 	const unsigned char *p = (const unsigned char *)*s;
-	/* UTF-8 for Latin-1 (two bytes, C2/C3 then a continuation): the letter it stands for. */
-	if ((p[0] == 0xC2 || p[0] == 0xC3) && (p[1] & 0xC0) == 0x80) {
+	/* UTF-8 for what is not ASCII (two bytes, C2..DF then a continuation): the letter it
+	 * stands for, Latin-1 (è, «) or Cyrillic (П, ё), as text from the phone's notifications comes. */
+	if (p[0] >= 0xC2 && p[0] <= 0xDF && (p[1] & 0xC0) == 0x80) {
 		*s += 2;
 		return (uint16_t)(((p[0] & 0x1F) << 6) | (p[1] & 0x3F));
 	}

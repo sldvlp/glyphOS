@@ -6,3 +6,7 @@ android/app/src/main/assets/public/
 android/.gradle/
 android/build/
 android/app/build/
+
+# The Android project itself is generated: scripts/companion.sh android
+/android/
+native/glyph-native/android/build/

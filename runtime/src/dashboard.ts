@@ -12,7 +12,7 @@
  *
  * Nothing here needs an account or a key.
  */
-import { ascii } from "./ui.ts";
+import { ascii, utf8 } from "./ui.ts";
 import { tr, uiLang } from "./lang.ts";
 
 export const SECTION = { calendar: 0, notifications: 1, stocks: 2, news: 3, weather: 4, layout: 5, chart: 6, custom: 7, ticker: 8, info: 9 } as const;
@@ -20,6 +20,7 @@ type Section = keyof typeof SECTION;
 const DASH = 0x05;
 const MAX_LINES = 8;
 const MAX_TEXT = 96;
+const DASH_MAX = 96; // the glasses' line: DASH_TEXT in shell/shell.h, in bytes (UTF-8: 2 a Cyrillic letter)
 
 import { platform } from "./platform.ts";
 import { config, DEFAULT_CONFIG, type Config, type CustomWidget, type DashPlace } from "./config.ts";
@@ -144,7 +145,7 @@ export class Dashboard {
     const { total, lines } = this.lines[section];
     const out = [DASH, SECTION[section], total, lines.length];
     for (const l of lines) {
-      const b = Array.from(l, c => c.charCodeAt(0) & 0xff); // ASCII (clean)
+      const b = utf8(l, DASH_MAX); // UTF-8, at a whole letter: the glasses read it (DASH_TEXT in shell.h)
       out.push(b.length, ...b);
     }
     return Uint8Array.from(out);

@@ -56,8 +56,8 @@ function render(text: string, font: Font): { levels: Uint8Array; width: number; 
 const curves = new Set(["smoothstep", "inQuad", "outQuad", "inOutQuad", "inCubic", "outCubic", "inOutCubic"]);
 
 /**
- * Text as the glasses' fonts have it: ASCII and Latin-1 (è, à, ñ, ü, ç, ß, « », °), one byte a
- * letter; any other accent dropped (ő → o), quotes and dashes made simple; line breaks kept.
+ * Text as the glasses' fonts have it: ASCII, Latin-1 (è, à, ñ, ü, ç, ß, « », °) and Cyrillic
+ * (А–я, ё, є…); any other accent dropped (ő → o), quotes and dashes made simple; line breaks kept.
  */
 export function ascii(text: string): string {
   return text
@@ -65,12 +65,20 @@ export function ascii(text: string): string {
     .replace(/[‘’´‚]/g, "'").replace(/[“”„]/g, '"')
     .replace(/[–—]/g, "-").replace(/…/g, "...").replace(/\s?€/g, " EUR").replace(/\s*[→⇒➜]\s*/g, " > ").replace(/\s*[←⇐]\s*/g, " < ").replace(/[\u00a0\u202f]/g, " ").replace(/\u00ad/g, "")
     .normalize("NFC")
-    .replace(/[^\n\x20-\x7e\u00a1-\u00ff]/gu, c => c.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, ""));
+    .replace(/[^\n\x20-\x7e\u00a1-\u00ff\u0400-\u045f\u0490-\u0491]/gu, c => c.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, ""));
 }
 
-/** The text as the bytes the glasses read: one byte a letter (Latin-1, after ascii()). */
-export function latin1(text: string): Uint8Array {
-  return Uint8Array.from(ascii(text), c => c.charCodeAt(0) & 0xff);
+/** The text as the bytes the glasses read: UTF-8, as the fonts' lookup takes it (one byte up to
+ * U+00FF, two beyond: Cyrillic). With `maxBytes`, cut to that many bytes, at a whole letter and
+ * never half a Cyrillic one.
+ */
+export function utf8(text: string, maxBytes?: number): Uint8Array {
+  const b = new TextEncoder().encode(text);
+  if (maxBytes === undefined || b.length <= maxBytes) return b;
+  let n = maxBytes;
+  while (n > 0 && (b[n - 1] & 0xC0) === 0x80) n--; // the cut letter's tail bytes
+  if (n > 0 && (b[n - 1] & 0xC0) === 0xC0) n--; // and its first byte
+  return b.subarray(0, n);
 }
 
 export function wrap(text: string, width: number, font: Font = "text"): string[] {

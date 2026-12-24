@@ -1072,6 +1072,19 @@ void gsys_gesture_arm(struct gsys *s, enum gesture g, bool left, int64_t now)
 	}
 }
 
+/* Bytes cut to a limit (a screen's or a buffer's): back off to the last whole letter, so a
+ * UTF-8 letter (Cyrillic, two bytes) is never left half way. Only at a real cut. */
+static size_t utf8_keep(const uint8_t *b, size_t n)
+{
+	while (n > 0 && (b[n - 1] & 0xC0) == 0x80) { /* the last letter's continuation bytes */
+		n--;
+	}
+	if (n > 0 && (b[n - 1] & 0xC0) == 0xC0) { /* and its first byte */
+		n--;
+	}
+	return n;
+}
+
 bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now)
 {
 	if (!len) {
@@ -1104,7 +1117,10 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 			if (at + n > len) {
 				break;
 			}
-			size_t k = n > GSYS_NAME_MAX ? GSYS_NAME_MAX : n;
+			size_t k = n;
+			if (k > GSYS_NAME_MAX) {
+				k = utf8_keep(m + at, GSYS_NAME_MAX); /* a cut name ends at a whole letter (UTF-8) */
+			}
 			memcpy(s->names[s->apps], m + at, k);
 			s->names[s->apps][k] = 0;
 			s->apps++;
@@ -1146,12 +1162,16 @@ bool gsys_host_message(struct gsys *s, const uint8_t *m, size_t len, int64_t now
 			if (at + n > len) {
 				break;
 			}
-			size_t k = n > DASH_TEXT ? DASH_TEXT : n;
+			size_t k = n;
+			if (k > DASH_TEXT) {
+				k = utf8_keep(m + at, DASH_TEXT); /* a cut line ends at a whole letter (UTF-8) */
+			}
 			char *line = s->dash.line[sec][s->dash.count[sec]++];
 			for (size_t j = 0; j < k; j++) {
 				uint8_t c = m[at + j];
-				/* Latin-1 as it comes ("capacità" was shown as "capacit?"): only what is not a letter goes. */
-				line[j] = (char)((c >= 32 && c < 127) || c >= 0xa0 ? c : '?');
+				/* Text as it comes, UTF-8 and all ("capacità", "Привет"): only what is not a
+				 * letter at all (control bytes) goes. */
+				line[j] = (char)((c >= 32 && c < 127) || c >= 0x80 ? c : '?');
 			}
 			line[k] = 0;
 			at += n;

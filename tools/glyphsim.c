@@ -747,8 +747,102 @@ static int check_home(void)
 	return bad ? 1 : 0;
 }
 
+/* Every letter of `s`, read as the glasses do, is one of the Cyrillic letters. */
+static bool clean_cyrillic(const char *s)
+{
+	for (const char *p = s; *p;) {
+		uint16_t c = gx_next_char(&p);
+		if (!((c >= 0x400 && c <= 0x45F) || c == 0x490 || c == 0x491 || c == ' ' || c == ',')) {
+			return false;
+		}
+	}
+	return *s != 0;
+}
+
+/* --check-cyrillic: the host speaks UTF-8 with Cyrillic letters, the glasses keep and draw them. */
+static int check_cyrillic(void)
+{
+	boot_ms = now_ms();
+	lens_init(&lenses[MASTER], MASTER);
+	lens_init(&lenses[SLAVE], SLAVE);
+	while (lenses[MASTER].booting || lenses[SLAVE].booting) {
+		int64_t now = now_ms();
+		frame(&lenses[MASTER], now);
+		frame(&lenses[SLAVE], now);
+		usleep(GX_FRAME_MS * 1000);
+	}
+	head(true);
+	struct gsys *g = &lenses[MASTER].sys, *l = &lenses[SLAVE].sys;
+	int bad = 0;
+	/* "Привет, мир" in UTF-8 (two bytes a letter). */
+	static const char hello[] = "\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82, \xd0\xbc\xd0\xb8\xd1\x80";
+	/* A Dashboard notification line, and one 120 bytes long: cut at DASH_TEXT it must end at a
+	 * whole letter, never half. */
+	uint8_t dash[5 + sizeof hello - 1];
+	memcpy(dash, (uint8_t[]){ 0x05, 1, 1, 1, sizeof hello - 1 }, 5);
+	memcpy(dash + 5, hello, sizeof hello - 1);
+	gsys_host_message(g, dash, sizeof dash, now_ms());
+	gsys_host_message(l, dash, sizeof dash, now_ms());
+	EXPECT("a Dashboard line in Cyrillic is kept whole", !strcmp(g->dash.line[1][0], hello) &&
+	       clean_cyrillic(g->dash.line[1][0]));
+	uint8_t long_dash[5 + 120] = { 0x05, 3, 1, 1, 120 };
+	for (int i = 0; i < 60; i++) { /* "ю" a letter, two bytes */
+		long_dash[5 + 2 * i] = 0xD1;
+		long_dash[5 + 2 * i + 1] = 0x8E;
+	}
+	gsys_host_message(g, long_dash, sizeof long_dash, now_ms());
+	gsys_host_message(l, long_dash, sizeof long_dash, now_ms());
+	size_t kept = strlen(g->dash.line[3][0]);
+	EXPECT("a cut Dashboard line ends at a whole letter", kept > 90 && kept <= DASH_TEXT && clean_cyrillic(g->dash.line[3][0]));
+	/* App names: one 20 bytes exactly, one 32 bytes cut at 20, in the middle of a letter. */
+	static const char name1[] = "\xd0\x9f\xd1\x80\xd0\xb8\xd0\xbb\xd0\xbe\xd0\xb6\xd0\xb5\xd0\xbd\xd0\xb8\xd0\xb5"; /* Приложение */
+	static const char name2[] = "\xd0\x9f\xd1\x80\xd0\xb8\xd0\xbb\xd0\xbe\xd0\xb6\xd0\xb5\xd0\xbd\xd0\xb8\xd0\xbf\xd1\x80"
+	                            "\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82"; /* ПриложениеПривет */
+	uint8_t tabs[24 + 32] = { 0x02, 2, sizeof name1 - 1 };
+	memcpy(tabs + 3, name1, sizeof name1 - 1);
+	tabs[23] = sizeof name2 - 1;
+	memcpy(tabs + 24, name2, sizeof name2 - 1);
+	gsys_host_message(g, tabs, sizeof tabs, now_ms());
+	gsys_host_message(l, tabs, sizeof tabs, now_ms());
+	EXPECT("an app name kept whole (20 bytes)", !strcmp(g->names[0], "Приложение") && clean_cyrillic(g->names[0]));
+	size_t name = strlen(g->names[1]);
+	EXPECT("a cut app name ends at a whole letter", name > 0 && name <= GSYS_NAME_MAX && name != GSYS_NAME_MAX - 1 &&
+	       clean_cyrillic(g->names[1]));
+	/* Juno answers in Cyrillic: the panel keeps the letters (and draws them: the frames below). */
+	size_t hl = sizeof hello - 1;
+	uint8_t answer[5 + hl];
+	answer[0] = 0x0D;
+	answer[1] = 3;
+	answer[2] = 0;
+	answer[3] = 0;
+	answer[4] = 1;
+	memcpy(answer + 5, hello, hl);
+	gsys_host_message(g, answer, sizeof answer, now_ms());
+	gsys_host_message(l, answer, sizeof answer, now_ms());
+	EXPECT("Juno's answer in Cyrillic: kept whole", g->juno == 3 && g->juno_n == 1 &&
+	       !strcmp(g->juno_lines[0], hello) && l->juno_n == 1);
+	for (int i = 0; i < 60; i++) { /* the panel and the Dashboard draw: no crash, no black lens */
+		int64_t now = now_ms();
+		frame(&lenses[MASTER], now);
+		follow();
+		frame(&lenses[SLAVE], now);
+		usleep(GX_FRAME_MS * 1000);
+	}
+	int lit = 0;
+	for (size_t i = 0; i < sizeof lenses[MASTER].fb; i++) {
+		lit += lenses[MASTER].fb[i] != 0;
+	}
+	EXPECT("the lens is on, drawing it", lit > 0);
+	shot("cyrillic");
+	return bad ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "--check-cyrillic")) {
+		setvbuf(stdout, NULL, _IOLBF, 0);
+		return check_cyrillic();
+	}
 	if (argc > 1 && !strcmp(argv[1], "--check-home")) {
 		setvbuf(stdout, NULL, _IOLBF, 0);
 		return check_home();

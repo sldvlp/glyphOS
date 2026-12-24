@@ -5,35 +5,64 @@ glyphOS's fonts: Inter (SIL Open Font License) rendered to 4-bit glyphs, as C.
 
     python3 tools/mkfont.py shell/fonts_inter.c [runtime/fonts/inter.json]
 
-Each font is a table of glyphs (printable ASCII, most with Latin-1's too), all as tall as the font, packed
-two pixels a byte with the left pixel in the high nibble (the core's image
-format), and a lookup for struct gx_font.
+Each font is a table of glyphs (printable ASCII, most with Latin-1's and the Cyrillic
+letters too), all as tall as the font, packed two pixels a byte with the left pixel in the
+high nibble (the core's image format), and a lookup for struct gx_font.
 """
+import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
-FONT_DIR = "/usr/share/fonts/opentype/inter/"
+# Where Inter lives: $INTER_DIR first, then the usual places (Linux, macOS, the Mac's user fonts).
+FONT_DIRS = [
+    os.environ.get("INTER_DIR", ""),
+    "/usr/share/fonts/opentype/inter",
+    "/Library/Fonts",
+    os.path.expanduser("~/Library/Fonts"),
+]
+
+
+def font_file(file):
+    for d in FONT_DIRS:
+        if d and os.path.exists(os.path.join(d, file)):
+            return os.path.join(d, file)
+    raise SystemExit(f"{file} not found: put Inter in one of {FONT_DIRS}, or set INTER_DIR")
+
+
+_fonts = {}
+
+
+def truetype(file, size):
+    key = (file, size)
+    if key not in _fonts:
+        _fonts[key] = ImageFont.truetype(font_file(file), size)
+    return _fonts[key]
+
 
 # name, file, size in px, height of the glyph box, baseline row, chars, id, spacing
 # Printable ASCII and the rest of Latin-1: the accented letters (è, à, ñ, ü, ç, ß...), « » ¿ ¡ °.
 LATIN = [chr(c) for c in range(32, 127)] + [chr(c) for c in range(0xA1, 0x100) if c != 0xAD]
+# Cyrillic: the letters of Russian (with ё), Ukrainian, Belarusian and Serbian (U+0400–U+045F),
+# plus the Ukrainian Ґ ґ. The glasses read these as UTF-8 (two bytes), as Latin-1 letters do.
+CYRILLIC = [chr(c) for c in range(0x0400, 0x0460)] + [chr(0x0490), chr(0x0491)]
+ALL = LATIN + CYRILLIC
 
 FONTS = [
-    ("text", "Inter-Regular.otf", 21, 26, 20, LATIN, 1, 1),
+    ("text", "Inter-Regular.otf", 21, 26, 20, ALL, 1, 1),
     ("digits", "Inter-Light.otf", 50, 39, 37, list("0123456789:-. %"), 2, 3),
     # Labels: small capitals, spaced out (UPTIME, BATTERY...). All of ASCII, for the runtime too.
-    ("small", "Inter-SemiBold.otf", 13, 16, 13, LATIN, 3, 2),
+    ("small", "Inter-SemiBold.otf", 13, 16, 13, ALL, 3, 2),
     # The clock on Home: InterDisplay Light, big.
     ("clock", "InterDisplay-Light.otf", 100, 76, 74, list("0123456789:"), 4, 2),
     # Reading: Juno's words, smaller than "text" (five lines where three were, more on each).
-    ("read", "Inter-Regular.otf", 15, 19, 14, LATIN, 5, 1),
+    ("read", "Inter-Regular.otf", 15, 19, 14, ALL, 5, 1),
 ]
 
 
 def render(file, size, box_h, baseline, ch):
     """One glyph, box_h rows tall, with the font's baseline on row `baseline`. An accent that would
     stick out above the box (È, Â, Å) is brought down, into the gap over the letter."""
-    font = ImageFont.truetype(FONT_DIR + file, size)
+    font = truetype(file, size)
     w = max(1, int(round(font.getlength(ch))))
     pad = 6
     tall = Image.new("L", (w, box_h + pad), 0)

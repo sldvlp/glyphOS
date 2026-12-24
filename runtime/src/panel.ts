@@ -9,7 +9,7 @@
  */
 import type { Coord, Font, Screen, TextOptions, UI } from "./api.ts";
 import { tr } from "./lang.ts";
-import { ascii, latin1, measure, wrap } from "./ui.ts";
+import { ascii, measure, utf8, wrap } from "./ui.ts";
 import { drawVisual, pageSize, visualPages, type Visual } from "./visual.ts";
 
 /** The panel, as the firmware draws it (JUNO_X0/X1, JUNO_BOTTOM in shell/system.c). */
@@ -45,7 +45,7 @@ class PanelScreen implements Screen {
     let at = this.at(x);
     if (options.center) at -= Math.round(w / 2);
     else if (options.right) at -= w;
-    const bytes = [...latin1(t)].slice(0, 80);
+    const bytes = utf8(t, 80); // UTF-8, at a whole letter (the panel's line holds 88)
     this.ops.push([1, at & 255, at >> 8, this.at(y), font === "small" ? 1 : font === "text" ? 2 : 0, level, bytes.length, ...bytes]);
     return this;
   }

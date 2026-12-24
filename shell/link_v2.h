@@ -10,7 +10,7 @@
  *   0x02 TABS        [count] { [len] [name, UTF-8] }   the app tabs, in order (the carousel)
  *   0x03 TIME        [u32 LE: seconds since 1970, local time]
  *   0x04 SELECT      [tab]                            0 the glasses' pages, 1.. the apps
- *   0x05 DASH        [section] [total] [count] { [len] [line, ASCII] }
+ *   0x05 DASH        [section] [total] [count] { [len] [line, UTF-8] }
  *                    the Dashboard's lines (shell.h): 0 calendar, 1 notifications,
  *                    2 stocks, 3 news; total: how many there are in all
  *   0x06 BEGIN       [tab] [flags]   the host starts drawing this tab: what the last app left goes;

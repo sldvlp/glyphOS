@@ -9,6 +9,7 @@ tools/preview
 *.raw
 .DS_Store
 tests/test_link
+tests/test_text
 tools/shell_preview
 work/
 out/

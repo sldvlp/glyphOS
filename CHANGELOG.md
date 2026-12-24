@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Cyrillic on the lenses**: the reading fonts (text, labels, Juno's words) now carry the Cyrillic
+  letters — Russian with ё, Ukrainian (є і ї ґ), Belarusian and Serbian (U+0400–U+045F): 98 letters
+  a font. Notifications, Dashboard lines (news, headlines), app names and Juno's answers in Cyrillic
+  are drawn as they come: the glasses read UTF-8 for those letters too (as they do for Latin-1 ones),
+  and a text cut at a byte limit (a tab name, a Dashboard line) cuts at a whole letter, never half
+  one. `tools/mkfont.py` takes `$INTER_DIR` where Inter is, on any system.
+
 ## 1.1.4 (2026-12-14)
 
 - News: the news of the town you are in comes first, found by itself (the phone's position);
