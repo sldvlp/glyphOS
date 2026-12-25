@@ -44,8 +44,9 @@ audio) and the apps in `../apps`, bundled by esbuild into `www/`.
 
 `native/glyph-native` is the app's own plugin: on iPhone, Apple's on-device
 model (iOS 26, Apple Intelligence) and speech recognizer; on Android, Gemini
-Nano (ML Kit's Prompt API), the speech recognizer (Android 13+) and the
-notification listener.
+Nano (ML Kit's Prompt API), GigaAM v4 on the phone (Sber's model, Russian and
+English, 242 MB, downloaded once and run offline by sherpa-onnx; the phone's
+own recognizer, Android 13+, for the rest), and the notification listener.
 
 iPhone notifications come from the glasses: the right arm, paired with the
 iPhone (More: "Attiva"), reads them (ANCS) and the app puts them on the

@@ -35,6 +35,7 @@ public class GlyphNativePlugin extends Plugin {
                 notifyListeners("notificationRemoved", o);
             }
         };
+        Whisper.prepare(getContext()); // downloaded on the phone: in memory before anyone asks (the method guards itself)
     }
 
     /** The notifications already in the phone's list: sent again as "notification" events. */
@@ -49,10 +50,39 @@ public class GlyphNativePlugin extends Plugin {
         OnDevice.modelStatus(getContext(), chat -> {
             JSObject o = new JSObject();
             o.put("chat", chat);
-            o.put("speech", OnDevice.canTranscribe(getContext()));
+            // GigaAM can always be brought in (Whisper.java); the phone's own recognizer covers the
+            // rest on Android 13+. "speech" here only picks whether the app can hear at all.
+            o.put("speech", true);
             o.put("notifications", true);
             call.resolve(o);
         });
+    }
+
+    // ── Whisper, glyphOS's own recognizer (Whisper.java: GigaAM v4 on the phone) ──
+
+    @PluginMethod
+    public void whisperStatus(PluginCall call) {
+        Whisper.prepare(getContext()); // downloaded but not in memory yet: load it in the background
+        call.resolve(Whisper.status(getContext()));
+    }
+
+    @PluginMethod
+    public void whisperDownload(PluginCall call) {
+        boolean wifiOnly = Boolean.TRUE.equals(call.getBoolean("wifiOnly", false));
+        Whisper.download(getContext(), wifiOnly, fraction -> {
+            JSObject p = new JSObject();
+            p.put("fraction", fraction);
+            notifyListeners("whisperProgress", p);
+        }, new Whisper.Done() {
+            @Override public void ok() { JSObject o = new JSObject(); o.put("done", true); call.resolve(o); }
+            @Override public void fail(String why) { call.reject(why); }
+        });
+    }
+
+    @PluginMethod
+    public void whisperDelete(PluginCall call) {
+        Whisper.delete(getContext());
+        call.resolve();
     }
 
     @PluginMethod
@@ -63,10 +93,37 @@ public class GlyphNativePlugin extends Plugin {
         });
     }
 
+    /**
+     * Speech to text: glyphOS's own recognizer, GigaAM v4 on the phone (Whisper.java), when it is
+     * there and it hears the language asked (Russian, English, or "any"); the phone's own recognizer
+     * for the other languages, and while GigaAM is not downloaded (Settings → Intelligence → Who listens).
+     */
     @PluginMethod
     public void transcribe(PluginCall call) {
         byte[] wav = Base64.decode(call.getString("wav", ""), Base64.DEFAULT);
-        OnDevice.transcribe(getContext(), wav, call.getString("language", "it-IT"), new OnDevice.Result() {
+        String language = call.getString("language", "it-IT");
+        if (Whisper.hears(language) && Whisper.isDownloaded(getContext())) {
+            // What is shown while listening: only once the model is in memory (never making the sentence wait).
+            if (language.startsWith("quick:") && !Whisper.isReady()) {
+                JSObject o = new JSObject();
+                o.put("text", "");
+                o.put("language", "");
+                call.resolve(o);
+                return;
+            }
+            Whisper.transcribe(getContext(), wav, new OnDevice.Result() {
+                @Override public void ok(String text) {
+                    JSObject o = new JSObject();
+                    o.put("text", text);
+                    o.put("language", ""); // it finds Russian and English by itself; the app does not ask
+                    o.put("by", "gigaam");
+                    call.resolve(o);
+                }
+                @Override public void fail(String why) { call.reject(why); }
+            });
+            return;
+        }
+        OnDevice.transcribe(getContext(), wav, language, new OnDevice.Result() {
             @Override public void ok(String text) { JSObject o = new JSObject(); o.put("text", text); call.resolve(o); }
             @Override public void fail(String why) { call.reject(why); }
         });

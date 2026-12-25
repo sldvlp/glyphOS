@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Whisper.java: the model comes from Hugging Face once; its Wi-Fi wait listens to the network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application>
         <!-- The phone's notifications, for the glasses' Dashboard (the user allows it in the settings). -->
         <service

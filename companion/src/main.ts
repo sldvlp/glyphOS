@@ -1814,9 +1814,9 @@ async function setup(): Promise<void> {
       ? t("Fitting the transcription to this phone's chip: once only after an update. Juno says when it is ready.")
       : t("Loading the transcription on this phone. Juno says when it is ready.");
     said("#whisper-state", w.downloaded
-      ? w.ready ? t("Whisper is on this phone: it hears every language, with no network.")
+      ? w.ready ? t(w.langs ? "Whisper is on this phone: it hears Russian and English, with no network." : "Whisper is on this phone: it hears every language, with no network.")
         : wait
-      : `${t("glyphOS's own speech recognition: Whisper large-v3-turbo")} (${w.size}). ${t("Download it once, on Wi-Fi: until then Juno, Transcribe and Translate cannot hear.")}`);
+      : `${t("glyphOS's own speech recognition")}: ${w.name || "Whisper large-v3-turbo"} (${w.size}). ${t("Download it once, on Wi-Fi: until then Juno, Transcribe and Translate cannot hear.")}`);
     said("#whisper-dl", t(w.downloaded ? "Delete" : w.downloading ? "Downloading…" : "Download"));
     ($("#whisper-dl") as HTMLButtonElement).disabled = w.downloading;
     ($("#whisper-dl") as HTMLButtonElement).dataset.state = w.downloaded ? "delete" : "download";

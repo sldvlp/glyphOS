@@ -121,6 +121,32 @@ for perm in ("READ_CALENDAR", "WRITE_CALENDAR"):
         s = s.replace("</manifest>", f"    {line}\n</manifest>")
 open(p, "w").write(s)
 PY
+  # GigaAM on the phone (the plugin's Whisper.java): its library, sherpa-onnx, comes from JitPack,
+  # so the generated project has to know that repository; and R8 must not rename sherpa's classes,
+  # which its native library looks up by name (the app would break at run time, not at build time).
+  python3 - android/build.gradle android/app/proguard-rules.pro <<'PY'
+import sys
+p, q = sys.argv[1], sys.argv[2]
+s = open(p).read()
+block = "allprojects {\n    repositories {\n        google()\n        mavenCentral()\n    }\n}"
+if "jitpack.io" not in s and block in s:
+    s = s.replace(block, block.replace("mavenCentral()", "mavenCentral()\n        maven { url 'https://jitpack.io' }"), 1)
+    open(p, "w").write(s)
+t = open(q).read()
+if "sherpa" not in t:
+    open(q, "w").write(t + "\n# sherpa-onnx (GigaAM, the plugin's Whisper.java): its native library reads\n# these classes and their fields by name.\n-keep class com.k2fsa.sherpa.onnx.** { *; }\n")
+PY
+  # Every phone we run on is arm64: its own code only, not the four kinds of processor sherpa's
+  # package carries (the APK keeps the recogniser without doubling its size).
+  python3 - android/app/build.gradle <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if "abiFilters" not in s:
+    s = s.replace('applicationId "com.gabrielevierti.glyphos"',
+        'applicationId "com.gabrielevierti.glyphos"\n        ndk {\n            abiFilters \'arm64-v8a\'\n        }', 1)
+    open(p, "w").write(s)
+PY
 fi
 
 if [ "$target" = ios ] && [ "$open_only" = 0 ]; then

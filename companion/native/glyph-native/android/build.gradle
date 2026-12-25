@@ -29,6 +29,7 @@ android {
 repositories {
     google()
     mavenCentral()
+    maven { url 'https://jitpack.io' } // sherpa-onnx's Android package (GigaAM: Whisper.java)
 }
 
 dependencies {
@@ -37,4 +38,8 @@ dependencies {
     // The phone's own model (Gemini Nano, through ML Kit's Prompt API; on the phones that have it).
     implementation "com.google.mlkit:genai-prompt:1.0.0-beta5"
     implementation "com.google.guava:guava:33.3.1-android"
+    // GigaAM v4 on the phone (Whisper.java): ONNX Runtime and the recogniser, with their own
+    // native libraries (Apache-2.0; the model itself is MIT, downloaded by the app, not in the APK).
+    implementation "com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.3"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21" // its package is Kotlin, and declares no dependency
 }

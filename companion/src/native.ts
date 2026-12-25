@@ -7,8 +7,8 @@ export interface GlyphNativePlugin {
   chat(o: { messages?: { role: string; content: string }[]; system: string; prompt: string; model?: string; fallback?: string; local?: boolean; maxTokens?: number }): Promise<{ text: string; stopped?: boolean }>;
   /** Whisper on the phone (glyphOS's own recognizer, the only one). */
   transcribe(o: { wav: string; language: string }): Promise<{ text: string; language?: string; error?: string; by?: string }>;
-  /** Whisper on the phone (WhisperKit): glyphOS's own recognizer, every language. */
-  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; expected?: number; model: string; size: string; ane?: boolean; aneUsed?: boolean; stage?: string; aneWhy?: string; aneTries?: number; memFree?: number }>;
+  /** glyphOS's own recognizer on the phone: WhisperKit on the iPhone, GigaAM v4 on Android (`name`, `langs`). */
+  whisperStatus(): Promise<{ downloaded: boolean; downloading: boolean; ready?: boolean; preparing?: boolean; error?: string; seconds?: number; expected?: number; model: string; name?: string; langs?: string; size: string; ane?: boolean; aneUsed?: boolean; stage?: string; aneWhy?: string; aneTries?: number; memFree?: number }>;
   /** On Wi-Fi now: the gigabytes of setting up do not go over the phone's own data. */
   onWifi(): Promise<{ value: boolean }>;
   /** iPhone: keep the app running with the phone locked (coarse position, the GPS off). */
