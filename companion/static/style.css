@@ -481,3 +481,20 @@ button.danger { color: #ff8a7a; border-color: #5a2a24; margin-top: 12px; }
 /* The glasses on the phone: the app's lens is them, its bars always at hand. */
 #glasses-card.on-phone .lens-view { outline: 1px solid rgba(124, 255, 124, 0.35); }
 #ask-mic.live { background: var(--green, #7cff7c); color: #000; }
+
+/* The ring (QRing R08), in Settings: its battery, and what it just did. */
+/* Its head row: status text and the state chip sit inline, and when there is no status text
+   the chip takes the first place — so the row never shows an empty gap. */
+#ring-card .ring-head { display: flex; align-items: baseline; gap: 10px; }
+#ring-card #ring-status:empty { display: none; }
+#ring-card .ring-state { color: var(--green-3); text-transform: uppercase; letter-spacing: .08em; font-size: 11px; flex: none; }
+#ring-card .ring-batt { display: flex; align-items: baseline; gap: 10px; margin-top: 10px; }
+#ring-card .ring-batt b { font-weight: 300; font-size: 34px; letter-spacing: -0.03em; color: var(--green); font-variant-numeric: tabular-nums; }
+#ring-card .ring-batt b.low { color: #ffb347; }
+#ring-card .ring-batt #ring-charging { color: var(--green-2); font-size: 13px; }
+#ring-card #ring-a11y { margin: 12px 0 0; }
+#ring-card .ring-events { margin-top: 10px; display: flex; flex-direction: column; gap: 3px; max-height: 170px; overflow-y: auto; }
+#ring-card .ring-events div { font-size: 12px; color: var(--green-2); font-variant-numeric: tabular-nums; }
+#ring-card .ring-events div.event { color: var(--green); }
+#ring-card .ring-events div.warn { color: #ffb347; }
+#ring-card .ring-events div.error { color: #ff7a6e; }

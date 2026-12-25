@@ -35,6 +35,7 @@ import { AUTO_BIG, AUTO_SMALL, cities, geocode, GEMMA_4B, canKeepRunning, keepRu
 import { GlyphNative, toBase64 } from "./native.ts";
 import { Lens } from "./lens.ts";
 import { setLanguage, t } from "./i18n.ts";
+import { initRing } from "./ring.ts"; // кольцо QRing R08: карточка в Settings > R08 (подключение, батарея, клавиши)
 import { Preferences } from "@capacitor/preferences";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -520,6 +521,26 @@ function splash(ready: Promise<unknown>): void {
   })();
 }
 
+// One touch-bar gesture from the phone: the right arm decides for both ([0x12, gesture, side],
+// firmware/src/server.c). The main screen's buttons and the ring (ring.ts, via initRing) send
+// through this: 1 tap, 2 double tap, 3 hold, 4 let go; side 1 is the left bar.
+function sendBar(g: number, side: number): void {
+  if (onPhone) return lens.gesture(g, side === 1); // the glasses on the phone: its own bars
+  const arm = pair.arms.R?.connected ? pair.arms.R : null;
+  if (!arm) return toast(t("Connect the glasses first"));
+  arm.send(Uint8Array.of(0x12, g, side));
+  log(`bar ${side ? "L" : "R"} from the phone: ${["", "tap", "double tap", "hold", "let go"][g]}`);
+}
+
+// The glasses' screen, from the phone ([0x11, on], firmware/src/server.c): the main screen's
+// wake/sleep buttons and the ring (its triple tap turns it off, a touch on the ring wakes it).
+function sendScreen(on: boolean): void {
+  const arm = pair.arms.R?.connected ? pair.arms.R : null;
+  if (!arm) return;
+  arm.send(Uint8Array.of(0x11, on ? 1 : 0));
+  log(`screen ${on ? "on" : "off"}, from the phone`);
+}
+
 async function setup(): Promise<void> {
   // Resolved once the phone has all it needs (or the user asked to go in regardless).
   let letIn: () => void = () => {};
@@ -543,13 +564,7 @@ async function setup(): Promise<void> {
   // the right arm (it decides for both), with the side. Held: the long press at 550 ms, as the bar.
   for (const b of document.querySelectorAll<HTMLButtonElement>(".bars .bar")) {
     const side = Number(b.dataset.side);
-    const send = (g: number) => {
-      if (onPhone) return lens.gesture(g, side === 1); // the glasses on the phone: its own bars
-      const arm = pair.arms.R?.connected ? pair.arms.R : null;
-      if (!arm) return toast(t("Connect the glasses first"));
-      arm.send(Uint8Array.of(0x12, g, side));
-      traced(`bar ${side ? "L" : "R"} from the phone: ${["", "tap", "double tap", "hold", "let go"][g]}`);
-    };
+    const send = (g: number) => sendBar(g, side);
     let holdTimer: ReturnType<typeof setTimeout> | null = null, tapTimer: ReturnType<typeof setTimeout> | null = null;
     let held = false, taps = 0;
     b.onpointerdown = e => {
@@ -2071,3 +2086,8 @@ async function connect(): Promise<void> {
 }
 
 setup();
+
+// Кольцо: строит свою карточку под карточкой очков и подключается само, если кольцо уже связано.
+// Что кольцо делает с очками — здесь: жесты кольца идут в тач-панели (sendBar), тройное
+// нажатие выключает экран очков, касание кольца его будит (sendScreen — как кнопки Wake/Sleep).
+initRing(log, { bar: (g, left) => sendBar(g, left ? 1 : 0), screen: sendScreen });
