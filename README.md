@@ -1,5 +1,8 @@
 # glyphOS
 
+> [!IMPORTANT]
+> **This is a personal fork** of [gabrielevierti/glyphOS](https://github.com/gabrielevierti/glyphOS), kept in sync with upstream (`git fetch upstream && git merge upstream/main`). Everything here is upstream's work, plus the few things listed in [In this fork](#in-this-fork).
+
 **An open operating system for Even Realities G1 smart glasses: its own firmware on the glasses, its own apps and its own assistant on your phone, and nothing in the cloud.**
 
 <p align="center"><img src="docs/logo.svg" width="96" alt="glyphOS: an open ring with four bars of sound in it"></p>
@@ -20,6 +23,14 @@
 glyphOS is a complete firmware for the G1 on Zephyr (nRF Connect SDK): the application core written from scratch, the network core (Bluetooth controller and the radio link between the two arms) taken from [JohnRThomas](https://github.com/JohnRThomas)'s open-source firmware for the G1 ([Even-G1-Firmware](https://github.com/JohnRThomas/Even-G1-Firmware)) so that it stays compatible with what is on the glasses. Its heart is the same idea as [Glyph CFW](https://github.com/gabrielevierti/glyph/blob/main/docs/CFW.md): a screen is a **display list**, a list of drawing calls whose coordinates can be small programs of time. The glasses keep the list and redraw it themselves, frame by frame, for as long as anything in it moves. A slide, a scroll, a bar filling up: sent once, played on the lens, at up to 60 frames a second.
 
 > **Status: one person's project, worn every day.** I wear it on my own G1 and try each release there before publishing it. It also runs in the [Renode G1 simulator](https://github.com/JohnRThomas/Even-G1-Simulator), which emulates the G1's chips, and in its own real-time simulator (`make sim`), where the films here were made. What has and has not been checked on real glasses is in [What is verified, and how](#what-is-verified-and-how).
+
+## In this fork
+
+Three changes on top of upstream, each also written in the [changelog](CHANGELOG.md):
+
+- **QRing R08 ring support** (the phone app): the phone connects to a QRing R08 smart ring over Bluetooth LE and turns its touch pad into the glasses' **left bar** — one tap on the ring is a tap on the left bar, two taps a double tap, three taps a long press, four taps turn the lenses' screen off; touching the ring when it sleeps wakes the screen back up. The card in Settings → R08 connects and reconnects by itself and shows the ring's battery. Touches arrive as ring notifications, not as phone buttons, so they reach the glasses with the phone locked and while music is playing.
+- **Cyrillic on the lenses**: the reading fonts carry the full Cyrillic block (Russian with ё, Ukrainian, Belarusian, Serbian), so notifications, Dashboard lines and Juno's answers in Cyrillic are drawn as they come.
+- **No home integrations**: the LG television and fridge, the Iliadbox/Freebox router and the iPhone Shortcuts tool are removed; Settings → Home is gone.
 
 ## Install
 
