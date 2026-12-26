@@ -159,6 +159,7 @@ async function transcribeRaw(pcm: Int16Array, language?: string, quick = false):
   if (language && !language.startsWith("any:") && language !== "auto") form.append("language", language);
   const r = await reach(`${base}/audio/transcriptions`, {
     method: "POST",
+    ...(s.key ? { headers: { Authorization: `Bearer ${s.key}` } } : {}), // a home server may ask for one
     body: form,
   });
   if (!r.ok) throw new Error(`speech: ${r.status} ${(await r.text()).slice(0, 120)}`);
@@ -240,7 +241,10 @@ async function server(c: AiConfig["chat"], system: string, turns: Turn[], tools:
   for (let round = 0; round < 5; round++) {
     const r = await reach(`${base}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(c.key ? { Authorization: `Bearer ${c.key}` } : {}), // a home server may ask for one
+      },
       body: JSON.stringify({
         model: c.model || DEFAULT_MODEL[c.provider],
         messages,

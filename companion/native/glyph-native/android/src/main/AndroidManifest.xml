@@ -2,7 +2,19 @@
     <!-- Whisper.java: the model comes from Hugging Face once; its Wi-Fi wait listens to the network. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <application>
+    <!-- Juno without the glasses (the app's Speak): the page takes the phone's microphone, and the
+         WebView only lets it after the user allows it (Capacitor asks on the first use). It asks for
+         MODIFY_AUDIO_SETTINGS along with it: left undeclared, the system denies it quietly and
+         Capacitor then denies the microphone too — the page reads it as "microphone forbidden". -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Android 16+ keeps apps off the local network by default; "At home" models live there, so the
+         app asks for it (the system otherwise drops the connections quietly: "Can't reach"). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <application
+        android:usesCleartextTraffic="true">
+        <!-- The models at home: "Where it runs → At home" takes any http address on the home
+             network (Ollama, llama.cpp...); Android would otherwise refuse it (cleartext). -->
         <!-- The phone's notifications, for the glasses' Dashboard (the user allows it in the settings). -->
         <service
             android:name="com.gabrielevierti.glyphos.nativeplugin.GlyphNotificationListener"

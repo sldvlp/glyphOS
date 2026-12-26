@@ -76,8 +76,8 @@ export interface Config {
  *              (faster-whisper-server / speaches, LocalAI...)
  */
 export interface AiConfig {
-  chat: { provider: "local" | "device"; model?: string; url?: string };
-  speech: { provider: "local" | "device"; model?: string; url?: string; language?: string };
+  chat: { provider: "local" | "device"; model?: string; url?: string; /** the home server may ask for a key (sent as Bearer) */ key?: string };
+  speech: { provider: "local" | "device"; model?: string; url?: string; key?: string; language?: string };
   /** Keys for the services Juno uses, each optional: with nothing here everything runs on this phone. */
   keys?: { /** The air conditioners: "Living room=192.168.1.40, Bedroom=192.168.1.41". */ aircon?: string };
   /** The translator's language ("it", "en"...); and the one to translate into when you speak it. */
@@ -153,8 +153,8 @@ function localOnly(ai: AiConfig): AiConfig {
   const keys = old.keys ? Object.fromEntries(Object.entries(old.keys).filter(([k]) => k !== "openai" && k !== "deepseek")) : undefined;
   return {
     ...rest,
-    chat: local(old.chat) ? { provider: old.chat.provider, model: old.chat.model, url: old.chat.url } : { provider: "device" },
-    speech: local(old.speech) ? { provider: old.speech.provider, model: old.speech.model, url: old.speech.url, language: old.speech.language } : { provider: "device" },
+    chat: local(old.chat) ? { provider: old.chat.provider, model: old.chat.model, url: old.chat.url, key: old.chat.key } : { provider: "device" },
+    speech: local(old.speech) ? { provider: old.speech.provider, model: old.speech.model, url: old.speech.url, key: old.speech.key, language: old.speech.language } : { provider: "device" },
     ...(keys ? { keys: keys as AiConfig["keys"] } : {}),
   };
 }

@@ -1658,9 +1658,11 @@ async function setup(): Promise<void> {
   const v = (id: string) => $<HTMLInputElement>(`#${id}`);
   v("chat-provider").value = ai.chat.provider;
   v("chat-url").value = ai.chat.url ?? "";
+  v("chat-key").value = ai.chat.key ?? "";
   v("chat-model").value = ai.chat.model ?? "";
   v("speech-provider").value = ai.speech.provider;
   v("speech-url").value = ai.speech.url ?? "";
+  v("speech-key").value = ai.speech.key ?? "";
   v("speech-model").value = ai.speech.model ?? "";
   v("to").value = ai.translateTo;
   $<HTMLSelectElement>("#me").value = ai.me || "it";
@@ -1953,7 +1955,7 @@ async function setup(): Promise<void> {
     for (const [sel, card] of [["chat-provider", 0], ["speech-provider", 1]] as const) {
       const p = v(sel).value, box = v(sel).closest(".card") as HTMLElement;
       void card;
-      (box.querySelector(".for-url") as HTMLElement).hidden = p !== "local";
+      for (const e of box.querySelectorAll<HTMLElement>(".for-url, .for-key")) e.hidden = p !== "local";
       (box.querySelector(".for-model") as HTMLElement).hidden = p === "device";
       const dev = box.querySelector(".for-device") as HTMLElement | null;
       if (dev) dev.hidden = p !== "device";
@@ -1981,11 +1983,13 @@ async function setup(): Promise<void> {
         chat: {
           provider: chatProvider,
           url: chatProvider === "local" ? v("chat-url").value.trim() : undefined,
+          key: chatProvider === "local" ? v("chat-key").value.trim() || undefined : undefined,
           model: chatProvider === "device" ? resolved : v("chat-model").value.trim() || undefined,
         },
         speech: {
           provider: speechProvider,
           url: speechProvider === "local" ? v("speech-url").value.trim() : undefined,
+          key: speechProvider === "local" ? v("speech-key").value.trim() || undefined : undefined,
           model: speechProvider === "local" ? v("speech-model").value.trim() || undefined : undefined,
           language: undefined, // found by itself
         },
