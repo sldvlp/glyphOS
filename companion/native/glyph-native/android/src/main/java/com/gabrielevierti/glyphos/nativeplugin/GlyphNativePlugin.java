@@ -6,16 +6,22 @@ import android.content.Intent;
 import android.provider.Settings;
 import android.util.Base64;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import java.util.Map;
 
 /**
  * glyphOS companion on Android: the phone's notifications for the glasses' Dashboard, and the
  * phone's own model (Gemini Nano, where there is one) and speech recognizer (Android 13+).
  */
-@CapacitorPlugin(name = "GlyphNative")
+@CapacitorPlugin(name = "GlyphNative", permissions = {
+    @Permission(alias = "termux", strings = { "com.termux.permission.RUN_COMMAND" })
+})
 public class GlyphNativePlugin extends Plugin {
 
     @Override
@@ -145,5 +151,48 @@ public class GlyphNativePlugin extends Plugin {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(i);
         call.resolve();
+    }
+
+    /** The pi app (apps/pi): Termux runs commands for us. Termux 0.118 makes this a service,
+     * RunCommandService, guarded by its own dangerous permission - so the plugin holds that
+     * permission (alias "termux"), asks for it once, and starts the service. Termux itself also
+     * needs allow-external-apps = true (the user sets it in Termux' settings). The command starts
+     * detached inside Termux (nohup), so it outlives the call. */
+    @PluginMethod
+    public void runTermux(PluginCall call) {
+        String command = call.getString("command", "");
+        if (command.isEmpty()) { call.reject("command"); return; }
+        if (getPermissionState("termux") != PermissionState.GRANTED) {
+            requestPermissionForAlias("termux", call, "runTermuxAfterAsk"); // one system dialog, then on
+            return;
+        }
+        runTermuxNow(call);
+    }
+
+    @PermissionCallback
+    private void runTermuxAfterAsk(PluginCall call, Map<String, PermissionState> states) {
+        if (states.get("termux") == PermissionState.GRANTED) runTermuxNow(call);
+        else call.reject("Termux commands: permission not granted");
+    }
+
+    private void runTermuxNow(PluginCall call) {
+        // Termux 0.118's plugin API: not a command line but an executable + arguments, run in a
+        // Termux session of its own (background: no window). bash -lc gives the command a login
+        // shell, so $HOME, PATH and everything are Termux' own.
+        Intent i = new Intent("com.termux.RUN_COMMAND");
+        i.setPackage("com.termux");                 // explicit: background starts must be (the manifest also queries it)
+        i.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+        i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[] { "-lc", call.getString("command", "") });
+        String cwd = call.getString("cwd", "/data/data/com.termux/files/home");
+        i.putExtra("com.termux.RUN_COMMAND_WORKDIR", cwd);
+        i.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+        try {
+            getContext().startService(i);
+            JSObject o = new JSObject();
+            o.put("sent", true);
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject(String.valueOf(e.getMessage())); // start refused: the app shows it and tries again
+        }
     }
 }

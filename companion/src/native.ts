@@ -24,6 +24,8 @@ export interface GlyphNativePlugin {
   stopChat(): Promise<void>;
   /** Another app on the phone, by name ("WhatsApp"): opened if it is there. */
   openPhoneApp(o: { name: string }): Promise<{ opened: boolean }>;
+  /** Android: a command to Termux (its RUN_COMMAND service); the user allows it once in Termux' Permissions page. */
+  runTermux(o: { command: string; cwd?: string }): Promise<{ sent: boolean }>;
   /** The way to a place in the phone's Maps (which knows trains and buses). */
   openDirections(o: { lat: number; lon: number; name?: string; mode?: string }): Promise<{ opened: boolean }>;
   /** What the app was doing when it last crashed (once; "" none). */

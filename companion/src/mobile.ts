@@ -18,6 +18,7 @@ import weather from "../../apps/weather/app.ts";
 import translate from "../../apps/translate/app.ts";
 import captions from "../../apps/captions/app.ts";
 import teleprompter from "../../apps/teleprompter/app.ts";
+import pi from "../../apps/pi/app.ts";
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>("BackgroundGeolocation");
 
@@ -32,6 +33,7 @@ const APPS: { dir: string; app: App }[] = [
   { dir: "translate", app: translate },
   { dir: "captions", app: captions },
   { dir: "teleprompter", app: teleprompter },
+  { dir: "pi", app: pi },
 ];
 export const mobileApps: AppLoader = async () => APPS.filter(a => !a.app.desktop);
 

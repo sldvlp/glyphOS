@@ -29,6 +29,7 @@ the runtime reloads the app on the glasses at once.
 | `weather` | Now, the next 12 hours, the next days (Open-Meteo, no key; your place in `runtime/config.json`) |
 | `music` | Spotify or Music on this Mac: the track, its progress, play/pause, next |
 | `mac` | This computer: time, CPU load, memory, battery, updated every 2 s |
+| `pi` | The pi coding agent in Termux: its conversation paged on the lenses, your voice (transcribed on the phone) back to it; it sets up its Termux bridge itself (Android) |
 
 ## Looking like the rest of glyphOS
 
